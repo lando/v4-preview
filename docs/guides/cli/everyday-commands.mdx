@@ -263,9 +263,9 @@ If a `post-stop` or `post-destroy` step fails after cleanup, `lando destroy` sti
 
 If you've deleted or moved app folders before tearing them down, inspect their
 leftovers with `lando apps:gc`. It reports a missing folder even when all that
-remains is a checkpoint, a snapshot, an ownership record, a host worker, the app's
-command cache, or a record of its data identity. A cache that apps share doesn't
-count as a leftover. Lando reports and keeps unreadable records, as well as
+remains is a checkpoint, a snapshot, an ownership record, a host worker it can
+retire, the app's command cache, or a record of its data identity. A cache that
+apps share doesn't count as a leftover. Lando reports and keeps unreadable records, as well as
 older records that name no folder. By themselves, these records don't make a
 prune fail. Listing never starts a runtime.
 
@@ -281,8 +281,11 @@ what to delete.
 Lando can remove host archives without a running engine. For snapshots stored
 as images, Lando checks the engine that recorded them, even if you've changed
 your default provider. If that engine is idle, Lando starts it after you
-approve deletion. For an older snapshot with no engine on record, Lando must
-find and verify the original image before deleting it.
+approve deletion. An older snapshot can have no engine on record, or name a
+Podman engine from before the
+[storage marker](../setup/provider-selection.mdx#keep-the-podman-storage-marker).
+A matching image doesn't settle which engine saved it, so Lando keeps that
+snapshot and its image.
 
 If Lando can't verify the engine's status or start it, it keeps that folder's
 backups and continues with the other folders. Backup approval alone never
@@ -326,6 +329,12 @@ for retained volumes, and keeps the app's data identity unless you request
 With `--provider`, Lando keeps those files and the data-identity records. It also
 skips roots whose only records are data identities, command caches, or workers
 that don't name the selected provider.
+
+If you [told Lando to forget where an app ran](../setup/provider-selection.mdx#recover-an-app-left-on-another-provider),
+containers on the other engine may still use its host workers and private
+copies of mounted files. Even after you delete the folder, pruning leaves those
+workers and copies alone. They don't count as leftovers or prevent Lando from
+clearing the app's command cache.
 
 On Windows, the managed provider checks that each sync volume and helper
 belongs to the deleted project before removing it. Older ownership records

@@ -19,6 +19,7 @@ import {
 } from "@lando/sdk/schema";
 import type { EnvironmentValueResolverSession, ExecChunk, RuntimeProviderShape } from "@lando/sdk/services";
 import { Duration, Effect, Option, Ref, Result, Stream } from "effect";
+import { isAdmissionError } from "../execution/admission.ts";
 import { settleOrdinaryFailure } from "../lifecycle/failure-compensation.ts";
 
 export type DatabaseLogin = "app" | "root";
@@ -175,6 +176,7 @@ const registerCredentialRedaction = Effect.fnUntraced(function* (
   const resolved = yield* settleOrdinaryFailure(
     session.resolveEnvironment({ LANDO_DB_CREDENTIAL_CHECK: password }),
   );
+  if (Result.isFailure(resolved) && isAdmissionError(resolved.failure)) return yield* resolved.failure;
   if (Result.isFailure(resolved)) return;
   const value = resolved.success.LANDO_DB_CREDENTIAL_CHECK;
   if (value === undefined || value.length === 0) return;
@@ -185,6 +187,7 @@ const checkLogin = Effect.fnUntraced(function* (input: DatabaseCredentialCheckIn
   const { creds, ...identity } = check;
   const spec = databaseLocalCheck(check.family, creds);
   const resolved = yield* settleOrdinaryFailure(input.session.resolveEnvironment(spec.environment));
+  if (Result.isFailure(resolved) && isAdmissionError(resolved.failure)) return yield* resolved.failure;
   if (Result.isFailure(resolved))
     return { ...identity, state: "unverified" } satisfies DatabaseCredentialOutcome;
   yield* registerCredentialRedaction(input.plan, creds.password, input.session);

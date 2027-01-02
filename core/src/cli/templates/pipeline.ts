@@ -38,7 +38,7 @@ import {
 import { emptyExistingFileReader } from "./existing-file";
 import { type AddProjectContext, resolveAddProjectRoot } from "./existing-project";
 import { type LoadedTemplate, TEMPLATE_LANDOFILE, checkOutputPath, publish, publishAdd } from "./files";
-import { observeTemplateAcquire, observeTemplatePublication } from "./lifecycle";
+import { observeTemplateAcquire, observeTemplatePublication, observeTemplateRun } from "./lifecycle";
 import { planFiles } from "./plan";
 import { type PlanDigestFile, templatePlanDigest } from "./plan-digest";
 import { planPluginFiles, publishPluginFiles } from "./plugin";
@@ -640,9 +640,11 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
         return yield* missingPlugin(first);
       return yield* installTemplatePlugins(missing, refresh.value);
     });
-    yield* caller !== "embedded"
-      ? observeTemplatePublication(publicationSource(template, id), publishAll)
-      : publishAll;
+    const publication =
+      caller !== "embedded"
+        ? observeTemplatePublication(publicationSource(template, id), publishAll)
+        : publishAll;
+    yield* observeTemplateRun(acquired.location.kind, publication);
     return {
       status: "created" as const,
       ...planResult,

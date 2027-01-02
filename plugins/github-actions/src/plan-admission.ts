@@ -18,6 +18,7 @@ export interface AdmittedRequest {
   readonly workflow?: string;
   readonly mode: "simulated" | "supplied";
   readonly event: EventRequest;
+  readonly headRef?: string;
   readonly payload?: Readonly<Record<string, JsonValue>>;
   readonly comparison?: GitComparison;
   readonly inputs: ReadonlyMap<string, InputValue>;
@@ -136,6 +137,18 @@ const PushMetadata = Schema.Struct({
   deleted: Schema.optionalKey(Schema.Boolean),
   forced: Schema.optionalKey(Schema.Boolean),
 });
+const pullRef = Schema.Struct({ ref: Schema.optionalKey(Schema.NonEmptyString) });
+const validPullRequest = Schema.is(
+  Schema.Struct({
+    action: Schema.optionalKey(Schema.NonEmptyString),
+    pull_request: Schema.optionalKey(
+      Schema.Struct({
+        base: Schema.optionalKey(pullRef),
+        head: Schema.optionalKey(pullRef),
+      }),
+    ),
+  }),
+);
 const validPush = Schema.is(PushMetadata);
 const validComparison = Schema.is(GitComparison);
 
@@ -145,6 +158,7 @@ export const preparePlan = Effect.fnUntraced(function* (input: unknown, diff = f
   const { event } = options;
   const comparing = diff || options.gitComparison !== undefined;
   yield* admitEventFlags(options, comparing);
+  if (options.activity === "") return yield* fail("invalid-options");
   if ((event === "workflow_dispatch" || event === "workflow_call") && options.workflow === undefined)
     return yield* fail("workflow-required");
   const payload = options.eventPath === undefined ? undefined : yield* readPayload(options.eventPath);
@@ -181,7 +195,10 @@ export const admitPlanRequest = Effect.fn("GithubActions.admitPlanRequest")(func
   const comparison = localComparison ?? options.gitComparison;
   const { event } = options;
   const pullRequest = event === "pull_request";
-  const payloadBase = pullRequest ? yield* payloadText(payload, "pull_request", "base", "ref") : undefined;
+  const pr = pullRequest ? payload : undefined;
+  if (pr !== undefined && !validPullRequest(pr)) return yield* fail("event-payload-invalid");
+  const headRef = pr?.pull_request?.head?.ref;
+  const payloadBase = pr?.pull_request?.base?.ref;
   // Git facts may stand in for a missing fact or a --base-ref what-if, never contradict the payload.
   const pathFilters = comparison && "pathFilters" in comparison ? comparison.pathFilters : undefined;
   const target = comparison && "base" in comparison ? comparison.base.branch : undefined;
@@ -197,9 +214,7 @@ export const admitPlanRequest = Effect.fn("GithubActions.admitPlanRequest")(func
   }
   const baseRef = (yield* agree(options.baseRef, payloadBase)) ?? target;
   if (pullRequest && (baseRef === undefined || baseRef.length === 0)) return yield* fail("base-ref-required");
-  const activity = pullRequest
-    ? ((yield* agree(options.activity, yield* payloadText(payload, "action"))) ?? "opened")
-    : undefined;
+  const activity = pullRequest ? ((yield* agree(options.activity, pr?.action)) ?? "opened") : undefined;
   const schedule = yield* agree(
     options.schedule,
     event === "schedule" ? yield* payloadText(payload, "schedule") : undefined,
@@ -220,6 +235,7 @@ export const admitPlanRequest = Effect.fn("GithubActions.admitPlanRequest")(func
     ...(options.workflow === undefined ? {} : { workflow: options.workflow }),
     mode: payload === undefined ? "simulated" : "supplied",
     event: request,
+    ...(headRef === undefined ? {} : { headRef }),
     ...(payload === undefined ? {} : { payload }),
     ...(comparison === undefined ? {} : { comparison }),
     inputs: yield* admitInputs(options.inputs ?? [], event === "workflow_dispatch" ? payload : undefined),

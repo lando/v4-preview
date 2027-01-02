@@ -27,10 +27,13 @@ import {
   makeDockerApiClient as makeRuntimeDockerApiClient,
 } from "@lando/container-runtime/docker/api-client";
 import { compareDockerApiVersion } from "@lando/container-runtime/docker/api-version";
-import type { DockerFeatureApiVersion, ProviderErrorContext } from "@lando/container-runtime/engine-api";
-import { dockerEngineIdentity } from "@lando/container-runtime/engine-identity";
+import type {
+  DockerFeatureApiVersion,
+  EngineApiClient,
+  ProviderErrorContext,
+} from "@lando/container-runtime/engine-api";
+import { dockerEngineIdentity, isPodmanCompat } from "@lando/container-runtime/engine-identity";
 import { isEngineSilent } from "@lando/container-runtime/engine-liveness";
-import { makeEnsureImage } from "@lando/container-runtime/image-ensure";
 import type { ResolveContainerHelper } from "@lando/container-runtime/log-source-binding";
 import {
   type BringUpOptions,
@@ -38,19 +41,28 @@ import {
   isMissingImageCreateResponse,
 } from "@lando/container-runtime/podman/bring-up";
 import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-knobs";
+import { guardApprovedStorage } from "@lando/container-runtime/podman/reclaimable-storage";
+import { makePodmanStorageIdentity } from "@lando/container-runtime/podman/storage-identity";
 import {
+  guardDockerStorage,
   makeResourceOwnershipStore,
   noPlanErrorFactory,
   providerHostInputs,
+  withTeardownStorage,
 } from "@lando/container-runtime/provider-assembly";
 import { preflightRecordedPurge } from "@lando/container-runtime/purge-placement";
-import { runtimeDiagnosticContext, standaloneSecretsRedactor } from "@lando/container-runtime/redact";
+import {
+  httpStatusOf,
+  runtimeDiagnosticContext,
+  standaloneSecretsRedactor,
+} from "@lando/container-runtime/redact";
 import { mapFailures } from "@lando/sdk/command-result";
 import { normalizeNamedPipePath } from "@lando/sdk/engine-placement";
 import { ProviderCapabilityError, ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import type { LogFileAccess } from "@lando/sdk/log-follow";
 import { type PluginStateStore, definePlugin } from "@lando/sdk/plugins";
 import {
+  type AgentSocketBridgeInput,
   type AppPlanBase,
   type HostPlatform,
   PluginManifest,
@@ -59,7 +71,7 @@ import {
   hostPlatformFamily,
 } from "@lando/sdk/schema";
 import { PathsService, RuntimeProvider, type RuntimeProviderShape } from "@lando/sdk/services";
-import { Effect, Layer, Result, Schema } from "effect";
+import { Effect, Layer, Result, Schema, Stream } from "effect";
 import packageJson from "../package.json";
 
 import { AGENT_RELAY_IMAGE, makeDockerDesktopAgentSocketBridge } from "./agent-socket-relay.ts";
@@ -309,7 +321,14 @@ const inspectEngine = (api: DockerApiClient, platform: HostPlatform, dockerHost 
         healthStartInterval: speaks("1.44"),
         volumeSubpath: speaks("1.45"),
       });
-      return { capabilities, engineIdentity: dockerEngineIdentity(info, dockerHost) };
+      const podmanCompat = isPodmanCompat(info);
+      const engineIdentity = dockerEngineIdentity(info, dockerHost);
+      return {
+        capabilities,
+        engineIdentity,
+        podmanCompat,
+        recognized: podmanCompat || engineIdentity !== undefined,
+      };
     }),
   );
 
@@ -338,11 +357,6 @@ const unsupportedEndpointUnavailable = (error: UnsupportedDockerEndpointError) =
     details: { ...unsupportedEndpointDetails(error), reason: error.reason },
     cause: error,
   });
-
-const dockerEnsureImage = (
-  api: DockerApiClient,
-  ctx: ProviderErrorContext,
-): NonNullable<BringUpOptions["ensureImage"]> => makeEnsureImage(api, { ctx, dialect: dockerPullDialect });
 
 const isMissingImageDetails = (details: unknown): boolean => {
   if (typeof details !== "object" || details === null) return false;
@@ -417,37 +431,69 @@ const makeRuntimeProviderWithContext = (
       : options.dockerApiFactory(endpoint.success));
   const defaultFactoryConstruction =
     options.dockerApi === undefined && options.dockerApiFactory === undefined;
-  const capabilities = inspectEngine(dockerApi, platform, resolvedDockerHost).pipe(
-    Effect.catch((failure) =>
-      defaultFactoryConstruction
-        ? Effect.succeed({
-            capabilities: dockerCapabilitiesForHost(platform, resolvedDockerHost),
-            engineIdentity: undefined,
-          })
-        : Effect.fail(failure),
-    ),
-  );
   return Effect.gen(function* () {
-    const { capabilities: baseCapabilities, engineIdentity } = yield* capabilities;
+    const inspect = Effect.result(inspectEngine(dockerApi, platform, resolvedDockerHost));
+    const initial = yield* inspect;
+    if (Result.isFailure(initial) && !defaultFactoryConstruction) return yield* initial.failure;
+    const observation =
+      Result.isFailure(initial) &&
+      initial.failure instanceof ProviderUnavailableError &&
+      initial.failure.operation === "capabilities" &&
+      httpStatusOf(initial.failure.details) === 503
+        ? yield* inspect
+        : initial;
+    const inspected = Result.getOrUndefined(observation);
+    const observed = inspected?.recognized === false ? undefined : inspected;
+    const failure = Result.isFailure(observation) ? observation.failure : undefined;
+    const unavailable =
+      observed === undefined
+        ? Effect.fail(
+            new ProviderUnavailableError({
+              providerId: PROVIDER_ID,
+              operation: "select",
+              message:
+                failure === undefined
+                  ? "Docker /info did not identify Docker or Podman when this provider was selected."
+                  : "Docker engine identification failed when this provider was selected.",
+              remediation: `${failure?.remediation ?? DOCKER_CTX.remediation} Select the provider again before retrying.`,
+              ...(failure === undefined ? {} : { cause: failure }),
+            }),
+          )
+        : undefined;
+    const dockerIdentity = observed?.engineIdentity;
+    // A held unclassified provider has no native or persisted mutation authority, even after recovery.
+    const api: EngineApiClient =
+      unavailable !== undefined
+        ? { info: unavailable, request: () => unavailable, stream: () => Stream.unwrap(unavailable) }
+        : dockerIdentity === undefined
+          ? dockerApi
+          : guardDockerStorage(dockerApi, { providerId: PROVIDER_ID, identity: dockerIdentity });
+    const podmanStorage = observed?.podmanCompat
+      ? makePodmanStorageIdentity(dockerApi, resolvedDockerHost, DOCKER_CTX)
+      : undefined;
+    const readEngineIdentity = podmanStorage?.read().pipe(Effect.catch(() => Effect.succeed(undefined)));
+    const engineIdentity =
+      readEngineIdentity === undefined ? observed?.engineIdentity : yield* readEngineIdentity;
     const assembled = assembleContainerRuntimeProvider({
       providerId: ProviderId.make(PROVIDER_ID),
       providerName: "Docker",
       platform,
       ctx: DOCKER_CTX,
-      api: dockerApi,
-      capabilities: baseCapabilities,
+      api,
+      capabilities: observed?.capabilities ?? dockerCapabilitiesForHost(platform, resolvedDockerHost),
       serviceLogSources: (supported, base) => supported && base.serviceLogSources,
       dialect: {
         lifecycle: dockerLifecycleDialect,
         pull: dockerPullDialect,
         wait: dockerWaitDialect,
         volumeCreationLabels,
-        ensureImage: dockerEnsureImage(dockerApi, DOCKER_CTX),
         retryCreateOnMissingImage: true,
         startFailureRemediation: dockerStartFailureRemediation,
       },
       appliedState: {
-        ...(options.appliedPlanState === undefined ? {} : { store: options.appliedPlanState }),
+        ...(unavailable !== undefined || options.appliedPlanState === undefined
+          ? {}
+          : { store: options.appliedPlanState }),
         ...(options.sanitizeAppliedPlan === undefined ? {} : { sanitize: options.sanitizeAppliedPlan }),
         load: loadAppliedPlanStrict,
         persist: persistAppliedPlan,
@@ -456,6 +502,8 @@ const makeRuntimeProviderWithContext = (
       },
       endpointNamespace: resolvedDockerHost,
       daemonUrl: resolvedDockerHost,
+      ...(podmanStorage === undefined ? {} : { podmanStorage }),
+      ...(unavailable === undefined ? {} : { lifecycle: { wrap: () => unavailable } }),
       ...(engineIdentity === undefined ? {} : { engineIdentity }),
       userDataRoot: options.userDataRoot,
       fileModeStagingRoot: options.fileModeStagingRoot,
@@ -470,26 +518,52 @@ const makeRuntimeProviderWithContext = (
         : { resolveContainerHelper: options.resolveContainerHelper }),
     });
 
+    const makeAgentBridge = (api: EngineApiClient) =>
+      makeDockerDesktopAgentSocketBridge({
+        api,
+        hostGateway: "host.docker.internal",
+        relayImage: AGENT_RELAY_IMAGE,
+        env: effectiveEnv,
+      });
+    const ready = dockerApi.info.pipe(Effect.andThen(unavailable ?? Effect.void));
+    const openAgentSocketBridge = Effect.fnUntraced(function* (input: AgentSocketBridgeInput) {
+      if (unavailable !== undefined) return yield* unavailable;
+      if (readEngineIdentity === undefined) return yield* makeAgentBridge(api)(input);
+      const current = yield* readEngineIdentity;
+      if (
+        current === undefined ||
+        (engineIdentity !== undefined && current.fingerprint !== engineIdentity.fingerprint)
+      )
+        return yield* new ProviderUnavailableError({
+          providerId: PROVIDER_ID,
+          operation: "storage-identity",
+          message: "Could not verify the Podman storage marker for the agent socket bridge.",
+          remediation: "Restore the original Podman storage connection and retry.",
+        });
+      const expected = engineIdentity ?? current;
+      return yield* withTeardownStorage(
+        { providerId: PROVIDER_ID, identity: expected },
+        makeAgentBridge({
+          info: api.info,
+          ...guardApprovedStorage(api, { providerId: PROVIDER_ID, expected, read: readEngineIdentity }),
+        })(input),
+      );
+    });
+
     return {
       id: PROVIDER_ID,
       displayName: "Docker Runtime Provider",
       version: packageJson.version,
       platform,
       runtimeIdentity: resolvedDockerHost,
+      ...(readEngineIdentity === undefined ? {} : { readEngineIdentity }),
       ...(engineIdentity === undefined ? {} : { engineIdentity }),
       ...(plaintextAdvisory === undefined ? {} : { advisories: [plaintextAdvisory] }),
       capabilities: assembled.capabilities,
       ...(agentSocketDelivery(platform, resolvedDockerHost) === "volume-relay"
-        ? {
-            openAgentSocketBridge: makeDockerDesktopAgentSocketBridge({
-              api: dockerApi,
-              hostGateway: "host.docker.internal",
-              relayImage: AGENT_RELAY_IMAGE,
-              env: effectiveEnv,
-            }),
-          }
+        ? { openAgentSocketBridge }
         : {}),
-      isAvailable: dockerApi.info.pipe(
+      isAvailable: ready.pipe(
         Effect.as(true),
         Effect.catch((error) =>
           isDockerApiVersionError(error) ||
@@ -505,7 +579,7 @@ const makeRuntimeProviderWithContext = (
               Effect.map(({ plans }) => plans),
             ),
       setup: Effect.fn("RuntimeProvider.setup")(() => Effect.void),
-      getStatus: dockerApi.info.pipe(Effect.as({ state: "running" as const, message: "ready" })),
+      getStatus: ready.pipe(Effect.as({ state: "running" as const, message: "ready" })),
       getVersions: dockerApi.info.pipe(
         Effect.map((info) => {
           const runtime =
@@ -517,8 +591,9 @@ const makeRuntimeProviderWithContext = (
         Effect.catch(() => Effect.succeed({ provider: packageJson.version })),
       ),
       ...assembled.operations,
+      ...(unavailable === undefined ? {} : { cleanupOwnedResources: () => unavailable }),
       list: makeAppliedPlanServiceList({
-        api: dockerApi,
+        api,
         ctx: DOCKER_CTX,
         providerId: ProviderId.make(PROVIDER_ID),
         loadPlans:
@@ -584,7 +659,7 @@ export const plugin = definePlugin({
             {
               api: dockerApiFor(resolved.success, ctx, input.env),
               endpoint,
-              identify: dockerEngineIdentity,
+              dialect: "docker",
             },
           );
         }),

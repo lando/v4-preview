@@ -12,6 +12,7 @@ import {
   ManagedFileService,
   PathsService,
   RouterService,
+  type RouterServiceShape,
   StateStore,
 } from "@lando/sdk/services";
 import { preparePluginStateRoot } from "@lando/state-store/plugin";
@@ -214,19 +215,18 @@ const layerInstalled = (selected: RouterServiceRegistration) =>
 const withdrawThroughInstalled = (registry: RouterServiceRegistryShape, ids: ReadonlyArray<string>) =>
   Effect.map(
     Effect.context<InstalledRouterServices>(),
-    (captured): UnavailableRouterService.UnavailableRouterWithdrawal =>
-      (owner) =>
-        runAllAndMergeFailures(
-          ids.map((id) =>
-            registry.select({ explicit: id }).pipe(
-              Effect.flatMap((registration) =>
-                Layer.build(registration.layer.pipe(Layer.provide(DeferredCertificateAuthority.layer))),
-              ),
-              Effect.flatMap((context) => Context.get(context, RouterService).removeRoutes(owner)),
-              Effect.scoped,
+    (captured) => (remove: (router: RouterServiceShape) => Effect.Effect<void, ProxyError>) =>
+      runAllAndMergeFailures(
+        ids.map((id) =>
+          registry.select({ explicit: id }).pipe(
+            Effect.flatMap((registration) =>
+              Layer.build(registration.layer.pipe(Layer.provide(DeferredCertificateAuthority.layer))),
             ),
+            Effect.flatMap((context) => remove(Context.get(context, RouterService))),
+            Effect.scoped,
           ),
-        ).pipe(Effect.provide(captured)),
+        ),
+      ).pipe(Effect.provide(captured)),
   );
 
 /**
@@ -242,7 +242,12 @@ export const layerSelected = Layer.unwrap(
             Effect.matchEffect({
               onFailure: (reason) =>
                 Effect.map(withdrawThroughInstalled(registry, ids), (withdraw) =>
-                  UnavailableRouterService.layerUnavailableFor(reason, withdraw),
+                  UnavailableRouterService.layerUnavailableFor(
+                    reason,
+                    (owner) => withdraw((router) => router.removeRoutes(owner)),
+                    (owner) =>
+                      withdraw((router) => UnavailableRouterService.removeRouterRouteFiles(router, owner)),
+                  ),
                 ),
               onSuccess: layerInstalled,
             }),

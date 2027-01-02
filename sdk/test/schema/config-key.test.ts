@@ -170,6 +170,31 @@ describe("config key schema navigation", () => {
     ).toBe("`warn`");
   });
 
+  test("projects kinds of the selected value, not its children or excluded alternatives", () => {
+    const document = {
+      properties: {
+        choice: {
+          allOf: [
+            { type: ["string", "array"] },
+            {
+              oneOf: [{ const: false }, { type: "string" }, { type: "array", items: { type: "object" } }],
+            },
+          ],
+        },
+      },
+    };
+    const result = describeJsonSchemaPath(document, ["choice"], (_description, kinds) => [...kinds]);
+    expect(Result.getOrThrow(result).sort()).toEqual(["array", "string"]);
+  });
+
+  test.each([
+    [{ allOf: [{ type: "integer" }, { type: "number" }] }, ["integer"]],
+    [{ type: ["number", "null"] }, ["null", "number"]],
+  ] as const)("projects numeric and null kinds from %j", (node, expected) => {
+    const result = describeJsonSchemaPath({ properties: { key: node } }, ["key"], (_, kinds) => [...kinds]);
+    expect(Result.getOrThrow(result).sort()).toEqual([...expected]);
+  });
+
   test.each([{ default: false }, { allOf: [{ default: false }] }])(
     "reads defaults from annotations %j",
     (annotation) => {

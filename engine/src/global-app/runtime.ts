@@ -3,6 +3,7 @@ import {
   resolveAppliedGlobalPlan,
 } from "@lando/container-runtime/applied-global-service";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
+import { readCurrentEngine } from "@lando/sdk/engine-placement";
 import { AppPlacementError, DebuggerHostUnavailableError, GlobalAppError } from "@lando/sdk/errors";
 import { type PortNumber, ProviderId, type ServiceName, canonicalBindAddress } from "@lando/sdk/schema";
 import {
@@ -52,8 +53,8 @@ export const layer = Layer.effect(
               appRoot: root,
               dataRoot: paths.roots.userDataRoot,
             });
-            yield* requireOwningEngine(provider, "global", [plan]);
             const online = !onlyRunning || (yield* provider.getStatus).state !== "idle";
+            if (online) yield* requireOwningEngine(provider, "global", [plan]);
             const services =
               online && plan?.provider === provider.id
                 ? (yield* provider.list({ app: plan.id })).filter((service) =>
@@ -68,17 +69,23 @@ export const layer = Layer.effect(
     const publishEngine = Effect.fn("GlobalApp.publishEngine")(
       function* (options: { readonly ready: boolean }) {
         const provider = options.ready
-          ? yield* createProvider.pipe(Effect.flatMap(prepareProvider))
+          ? yield* selectGlobalCreateProvider().pipe(
+              Effect.provide(context),
+              Effect.flatMap(({ provider, plan }) =>
+                prepareProvider(provider).pipe(
+                  Effect.tap((prepared) => requireOwningEngine(prepared, "global", [plan])),
+                ),
+              ),
+            )
           : yield* resolveGlobalPlacement().pipe(
               Effect.provide(context),
               Effect.flatMap(({ desired }) => registry.select(desired)),
             );
+        const engine = yield* readCurrentEngine(provider);
         return {
           providerId: ProviderId.make(provider.id),
           rootless: provider.capabilities.rootless,
-          ...(provider.engineIdentity === undefined
-            ? {}
-            : { fingerprint: provider.engineIdentity.fingerprint }),
+          ...(engine === undefined ? {} : { fingerprint: engine.fingerprint }),
         };
       },
       mapFailures((cause) =>

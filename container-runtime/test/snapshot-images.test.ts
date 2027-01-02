@@ -68,7 +68,11 @@ test("maps labeled and legacy snapshot images and restricts the image query", as
       labels: {},
     },
   ]);
-  expect(JSON.parse(new URL(`http://engine${requests[0]}`).searchParams.get("filters") ?? "null")).toEqual({
+  const imageRequests = requests.filter((path) => path.startsWith("/images/"));
+  expect(imageRequests).toHaveLength(1);
+  expect(
+    JSON.parse(new URL(`http://engine${imageRequests[0]}`).searchParams.get("filters") ?? "null"),
+  ).toEqual({
     reference: ["localhost/lando-volume-snapshot:*"],
   });
 });
@@ -108,7 +112,14 @@ for (const startRuntime of [false, undefined]) {
       const result = await Effect.runPromise(
         Effect.scoped(
           plane.removeVolumeSnapshot(
-            { provider: "lando", id: "approved", digest, sizeBytes: 7, format: "native" },
+            {
+              provider: "lando",
+              id: "approved",
+              digest,
+              sizeBytes: 7,
+              format: "native",
+              engine: fakeEngineIdentity,
+            },
             startRuntime === undefined ? undefined : { startRuntime },
           ),
         ).pipe(Effect.result),

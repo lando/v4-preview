@@ -19,6 +19,7 @@ import {
   isSnapshotImage,
   sendRequest,
 } from "./reclaimable-storage-model.ts";
+import { PODMAN_STORAGE_IDENTITY_VOLUME } from "./storage-identity.ts";
 
 const DiskUsage = Schema.fromJsonString(
   Schema.Struct({
@@ -71,8 +72,9 @@ const listDanglingVolumes = Effect.fnUntraced(function* (
     INSPECT_OPERATION,
     "Dangling volume listing returned invalid volume data.",
   );
-  if (Array.isArray(rows)) return rows;
-  return "Volumes" in rows ? (rows.Volumes ?? []) : [];
+  const volumes: readonly VolumeRow[] =
+    "Volumes" in rows ? (rows.Volumes ?? []) : Array.isArray(rows) ? rows : [];
+  return volumes.filter((row) => row.Name !== PODMAN_STORAGE_IDENTITY_VOLUME);
 });
 
 const diskUsage = Effect.fnUntraced(function* (api: EngineHttpApi) {

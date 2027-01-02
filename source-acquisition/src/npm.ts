@@ -1,5 +1,8 @@
 import { SourceAcquisitionError } from "./errors.ts";
 
+export const npmPackumentUrl = (registry: string, packageName: string) =>
+  `${registry.replace(/\/+$/u, "")}/${packageName.replace(/\//gu, "%2f")}`;
+
 export interface NpmPackageDist {
   readonly tarball: string;
   readonly integrity?: string;

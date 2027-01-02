@@ -1,8 +1,9 @@
 import { withDiscoveryCwd } from "@lando/landofile/operation-discovery";
 import { withAppRootProvenance } from "@lando/landofile/provenance";
 import { canonicalJson } from "@lando/sdk/digest";
+import { observeEnginePlacement } from "@lando/sdk/engine-placement";
 import { type AppPlacementError, GlobalAppError, type LandofileParseError } from "@lando/sdk/errors";
-import { AbsolutePath, type AppPlan, type LoadScopedLandofile } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppPlan, type LoadScopedLandofile } from "@lando/sdk/schema";
 import {
   type AppPlanPurpose,
   AppPlanner,
@@ -16,7 +17,7 @@ import {
   RuntimeProviderRegistry,
   type StateStore,
 } from "@lando/sdk/services";
-import { Effect, Schema } from "effect";
+import { Effect, Schema, type Scope } from "effect";
 
 import { type RootPin, missingProjectApproval } from "../project-approval/authorize.ts";
 import {
@@ -38,6 +39,7 @@ import {
   withGlobalPrimaryExclusions,
   withGlobalResolutionCapabilities,
 } from "./resolution.ts";
+import { GLOBAL_APP_ID } from "./service.ts";
 
 export interface MissingGlobalPlanResult {
   readonly materialized: false;
@@ -194,63 +196,124 @@ export const GlobalInstallResultSchema = Schema.Struct({
 });
 export type GlobalInstallResult = typeof GlobalInstallResultSchema.Type;
 
+type GlobalCreateSelection = Effect.Success<ReturnType<typeof selectGlobalCreateProvider>>;
+type LoadPreparedPlan = Effect.Effect<
+  LoadedGlobalPlanResult,
+  LoadGlobalPlanError,
+  LoadGlobalPlanServices | Scope.Scope
+>;
+type VerifyPreparedInputs = Effect.Effect<void, import("@lando/sdk/errors").LandofileWriteValidationError>;
+
 /** Reconcile defaults and generated configuration without changing explicit user policy. */
-const installPreparedConfiguration = Effect.fn("AppOperation.installPreparedConfiguration")(
-  function* (_options: GlobalInstallOptions = {}) {
-    const globalApp = yield* GlobalAppService;
-    const { providerId, provider } = yield* selectGlobalCreateProvider();
-    const preparation = yield* prepareGlobalConfiguration({
-      providerId,
-      providerCapabilities: provider.capabilities,
-    });
-    const current = yield* preparation.resolve();
-    const prepared = yield* prepareGlobalPolicy(current.policy, current.contributions);
-    const resolved = yield* preparation.resolve(prepared.policy);
-    yield* assertGlobalResolution(resolved, _options.services?.length ? _options.services : undefined, {
-      directOnly: true,
-    });
-    const candidate = yield* preparation.compile(resolved, _options.services);
+const installPreparedConfiguration = Effect.fn("AppOperation.installPreparedConfiguration")(function* <
+  E = never,
+  R = never,
+>(
+  options: GlobalInstallOptions,
+  preflight?: (
+    selection: GlobalCreateSelection,
+    prepared: { readonly loadPlan: LoadPreparedPlan; readonly verify: VerifyPreparedInputs },
+  ) => Effect.Effect<void, E, R>,
+) {
+  const globalApp = yield* GlobalAppService;
+  const selection = yield* selectGlobalCreateProvider();
+  const { providerId, provider } = selection;
+  const preparation = yield* prepareGlobalConfiguration({
+    providerId,
+    providerCapabilities: provider.capabilities,
+  });
+  const current = yield* preparation.resolve();
+  const prepared = yield* prepareGlobalPolicy(current.policy, current.contributions);
+  const resolved = yield* preparation.resolve(prepared.policy);
+  yield* assertGlobalResolution(resolved, options.services?.length ? options.services : undefined, {
+    directOnly: true,
+  });
+  const candidate = yield* preparation.compile(resolved, options.services);
+  const loadPlan = yield* Effect.cached(
+    Effect.gen(function* () {
+      if (candidate.rootPin === undefined) yield* globalApp.ensureRoot;
+      return yield* planGlobalLandofile(
+        candidate,
+        { provider: providerId, capabilities: provider.capabilities },
+        "create",
+      );
+    }),
+  );
+  yield* candidate.verify;
+  if (preflight !== undefined) {
+    yield* preflight(selection, { loadPlan, verify: candidate.verify });
     yield* candidate.verify;
-    const policy = yield* commitGlobalPolicy(current.policy.revision, prepared.policy);
-    yield* candidate.verify;
-    const dist = yield* globalApp.regenerateDist({
-      services: resolved.composableServices,
-      content: candidate.content,
-    });
-    const user = yield* globalApp.ensureUserLandofile;
-    yield* candidate.publishIncludes;
-    if (candidate.resolution.errors.length === 0) yield* recordGlobalGeneration(policy.revision);
-    return {
-      candidate,
-      result: {
-        paths: yield* globalApp.paths,
-        dist,
-        userLandofileCreated: user.created,
-      } satisfies GlobalInstallResult,
-    };
-  },
-  (effect, _options: GlobalInstallOptions = {}) => withGlobalMutation(effect),
-);
+  }
+  const policy = yield* commitGlobalPolicy(current.policy.revision, prepared.policy);
+  yield* candidate.verify;
+  const dist = yield* globalApp.regenerateDist({
+    services: resolved.composableServices,
+    content: candidate.content,
+  });
+  const user = yield* globalApp.ensureUserLandofile;
+  yield* candidate.publishIncludes;
+  if (candidate.resolution.errors.length === 0) yield* recordGlobalGeneration(policy.revision);
+  return {
+    candidate,
+    loadPlan,
+    result: {
+      paths: yield* globalApp.paths,
+      dist,
+      userLandofileCreated: user.created,
+    } satisfies GlobalInstallResult,
+  };
+});
 
 export const globalInstall = Effect.fn("AppOperation.reconcileGlobalConfiguration")(
   (options: GlobalInstallOptions = {}) =>
-    installPreparedConfiguration(options).pipe(Effect.map(({ result }) => result)),
+    withGlobalMutation(installPreparedConfiguration(options)).pipe(Effect.map(({ result }) => result)),
 );
 
-export const installAndLoadGlobalPlan = Effect.fn("GlobalApp.installAndLoadPlan")(
-  function* (options: GlobalInstallOptions = {}) {
-    const { candidate } = yield* installPreparedConfiguration(options);
-    const providerId = candidate.landofile.document.provider ?? (yield* hostProviderId);
-    const { capabilities } = yield* (yield* RuntimeProviderRegistry).select(providerId);
-    if (canonicalJson(capabilities) !== canonicalJson(candidate.providerCapabilities))
-      return yield* Effect.fail(
-        new GlobalAppError({
-          operation: "loadPlan",
-          message: "Provider capabilities changed after global configuration preparation.",
-          remediation: "Retry explicitly to prepare and validate the current provider configuration.",
-        }),
+export const installAndLoadGlobalPlan = <E = never, R = never>(
+  options: GlobalInstallOptions = {},
+  admitIdle?: (plan: AppPlan) => Effect.Effect<boolean, E, R>,
+) =>
+  withGlobalMutation(
+    Effect.gen(function* () {
+      const { candidate, loadPlan } = yield* installPreparedConfiguration(
+        options,
+        ({ providerId, provider, plan }, { loadPlan, verify }) =>
+          Effect.gen(function* () {
+            const registry = yield* RuntimeProviderRegistry;
+            const recorded = yield* registry.readAppliedPlanStrict({
+              id: AppId.make(GLOBAL_APP_ID),
+              provider: providerId,
+            });
+            const ensureReady = provider.ensureReady;
+            const context = yield* Effect.context<LoadGlobalPlanServices | Scope.Scope | R>();
+            const prepareIdle =
+              ensureReady === undefined || admitIdle === undefined
+                ? undefined
+                : Effect.gen(function* () {
+                    if (!(yield* admitIdle((yield* loadPlan).plan))) return;
+                    yield* verify;
+                    yield* ensureReady;
+                  }).pipe(Effect.provide(context));
+            // Refuse unproved existing ownership before publishing generated configuration.
+            const mismatch = yield* observeEnginePlacement({
+              provider,
+              kind: "global",
+              records: [recorded, plan],
+              prepareIdle,
+            });
+            if (mismatch !== undefined) return yield* mismatch;
+          }),
       );
-    return yield* planGlobalLandofile(candidate, { provider: providerId, capabilities }, "create");
-  },
-  (effect, _options: GlobalInstallOptions = {}) => withGlobalMutation(effect),
-);
+      const providerId = candidate.landofile.document.provider ?? (yield* hostProviderId);
+      const { capabilities } = yield* (yield* RuntimeProviderRegistry).select(providerId);
+      if (canonicalJson(capabilities) !== canonicalJson(candidate.providerCapabilities))
+        return yield* Effect.fail(
+          new GlobalAppError({
+            operation: "loadPlan",
+            message: "Provider capabilities changed after global configuration preparation.",
+            remediation: "Retry explicitly to prepare and validate the current provider configuration.",
+          }),
+        );
+      return yield* loadPlan;
+    }),
+  );

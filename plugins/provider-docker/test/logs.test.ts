@@ -71,7 +71,7 @@ const makeFakeApi = (
   const containers = options.containers ?? [];
   const logLine = options.logLine ?? "ready";
   const api: DockerApiClient = {
-    info: Effect.succeed({}),
+    info: Effect.succeed({ ID: "fixture-docker" }),
     request: (request) => {
       calls.push(request);
       if (request.path.startsWith("/containers/json?")) {

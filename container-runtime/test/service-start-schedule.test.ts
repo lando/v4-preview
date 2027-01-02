@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { mergeFailure } from "@lando/sdk/command-result";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { failureOutcomeFromCause, mergeFailure, orDieWithRole } from "@lando/sdk/command-result";
+import {
+  ExecutionPolicyError,
+  ExecutionSessionClosedError,
+  ProviderUnavailableError,
+} from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -145,6 +149,40 @@ test("a disarmed watcher leaves the original retry budget unchanged", async () =
   expect(attempts).toBe(3);
   expect(calls).toEqual(["start:db", "watch:db", "start:web"]);
 });
+
+test.each([true, false])(
+  "readiness masks defects and preserves only an elected typed denial (release=%s)",
+  async (release) => {
+    const calls: string[] = [];
+    const plan = planOf([
+      service("db", { healthcheck: commandHealthcheck }),
+      service("cache", { dependsOn: [dependency("db", "service_healthy", false)] }),
+    ]);
+    const denial = new ExecutionPolicyError({ message: "synthetic denial", remediation: "Check policy." });
+    const exit = await Effect.runPromiseExit(
+      runServiceStartSchedule(plan, {
+        ...recordingHandlers(calls),
+        execHealthcheck: () =>
+          release
+            ? Effect.scoped(
+                Effect.acquireRelease(Effect.void, () =>
+                  Effect.fail(new Error("private detail")).pipe(orDieWithRole("cleanup")),
+                ).pipe(Effect.andThen(Effect.fail(denial))),
+              )
+            : Effect.die(denial),
+      }),
+    );
+    expect(calls).toEqual(["start:db"]);
+    if (Exit.isSuccess(exit)) throw new Error("Expected failure");
+    const outcome = failureOutcomeFromCause(exit.cause);
+    expect(Cause.pretty(exit.cause)).toContain("Readiness command defect.");
+    expect(Cause.pretty(exit.cause)).not.toContain("private detail");
+    if (release) {
+      expect(outcome.error).toBe(denial);
+      expect(outcome.additionalErrors).toMatchObject([{ role: "cleanup" }]);
+    } else expect(Cause.pretty(exit.cause)).not.toContain("synthetic denial");
+  },
+);
 
 test("an exceptional readiness cause cannot admit an optional consumer or leak its payload", async () => {
   const calls: string[] = [];
@@ -683,6 +721,56 @@ describe("runServiceStartSchedule", () => {
     // Then
     expect(result).toEqual({ _tag: "Settled", changed: true, blocked: [] });
   });
+
+  for (const denial of [
+    new ExecutionPolicyError({ message: "Denied.", remediation: "Check policy." }),
+    new ExecutionSessionClosedError({ message: "Closed.", remediation: "Open a session." }),
+  ]) {
+    test(`${denial._tag} stops optional readiness before retries or consumer start`, async () => {
+      const plan = planOf([
+        service("db", {
+          readiness: { ...commandHealthcheck, executionTarget: "host", retries: 4, intervalSeconds: 0 },
+        }),
+        service("cache", { dependsOn: [dependency("db", "service_healthy", false)] }),
+      ]);
+      const calls: string[] = [];
+      const exit = await Effect.runPromiseExit(
+        runServiceStartSchedule(plan, {
+          ...recordingHandlers(calls),
+          execHealthcheck: () =>
+            Effect.suspend(() => {
+              calls.push("attempt");
+              return Effect.fail(denial);
+            }),
+        }),
+      );
+      expect(calls).toEqual(["start:db", "attempt"]);
+      if (Exit.isSuccess(exit)) throw new Error("Expected denial");
+      expect(Cause.squash(exit.cause)).toBe(denial);
+    });
+
+    test(`${denial._tag} on an optional dependency stops its consumer`, async () => {
+      const plan = planOf([
+        service("db"),
+        service("cache", { dependsOn: [dependency("db", "service_started", false)] }),
+      ]);
+      const calls: string[] = [];
+      const outcome = await Effect.runPromise(
+        Effect.flip(
+          runServiceStartSchedule(plan, {
+            ...recordingHandlers(calls),
+            startService: (target) =>
+              Effect.suspend(() => {
+                calls.push(target.name);
+                return Effect.fail(denial);
+              }),
+          }),
+        ),
+      );
+      expect(outcome).toBe(denial);
+      expect(calls).toEqual(["db"]);
+    });
+  }
 
   test("optional start failure retains without cleanup and still starts its dependent", async () => {
     // Given

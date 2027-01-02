@@ -18,6 +18,7 @@ export const failingProvider = (): Required<RuntimeProviderShape> => {
     ...TestRuntimeProvider,
     runtimeIdentity: "test-runtime",
     engineIdentity: { fingerprint: "test", endpoint: "unix:///test.sock" },
+    readEngineIdentity: Effect.succeed(undefined),
     advisories: [],
     healthyDependencyContinuation: true,
     describeCreateConfig: () => ({ status: "invalid", field: canary, reason: canary, remediation: canary }),

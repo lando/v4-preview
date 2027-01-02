@@ -256,12 +256,13 @@ services:
           const target = await inspectCopy(name, root);
           const raw = await readFile(journal, "utf8");
           expect(JSON.parse(raw)).toMatchObject({
-            version: 3,
+            version: 4,
             data: {
               appId: name,
               appRoot: root,
               providerId: "lando",
               engineId: "mutagen",
+              engineIdentity: { fingerprint: expect.stringMatching(/^podman-storage-v1:[a-f0-9]{64}$/u) },
               phase: "apply-intent",
               targets: [{ service: "web", mountKey: "app-mount", volumeName: target.volume }],
               sessions: [{ name: "web/app-mount" }],

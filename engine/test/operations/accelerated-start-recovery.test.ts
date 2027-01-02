@@ -14,6 +14,7 @@ import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
 import { stopApp } from "../../src/operations/stop.ts";
+import { podmanStorage } from "../support/podman-storage.ts";
 import {
   acceleratedPlan,
   app,
@@ -33,6 +34,35 @@ test("retained durable start reuses its two-way session and history", async () =
     await Effect.runPromise(readPendingAcceleratedStart(app).pipe(Effect.provide(harness.layer))),
   ).toBeNull();
 });
+
+test.each([
+  ["start", startApp, false],
+  ["restart", restartApp, false],
+  ["start with matching applied ownership", startApp, true],
+] as const)(
+  "%s refuses to resume a Podman journal without an ownership marker claim",
+  async (_operation, activate, hasAppliedPlan) => {
+    const { identity } = podmanStorage("unix:///podman.sock");
+    const harness = await Effect.runPromise(
+      recoveryHarness({
+        harnessOptions: {
+          appliedPlans: hasAppliedPlan ? [{ ...acceleratedPlan, engineIdentity: identity }] : [],
+          providerOverrides: {
+            readEngineIdentity: Effect.succeed(identity),
+          },
+        },
+      }),
+    );
+    const result = await Effect.runPromise(
+      activate({}, target).pipe(Effect.provide(harness.layer), Effect.result),
+    );
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "AppPlacementError" } });
+    expect(harness.calls).toEqual([]);
+    expect(harness.events.filter(({ _tag }) => _tag === "pre-init" || _tag === "pre-start")).toEqual([]);
+    const { pending } = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
+    expect(pending?.phase).toBe("apply-intent");
+  },
+);
 
 test("unknown retained sessions block init hooks and preserve all sessions", async () => {
   const harness = await Effect.runPromise(recoveryHarness({ extraSession: true }));

@@ -52,10 +52,32 @@ const proofRefusal = (plan: AppPlanBase, entry: SelectedStore, detail: string): 
   });
 };
 
+export const requireFreshResetApp = Effect.fnUntraced(function* (
+  plan: AppPlanBase,
+  stores: readonly string[],
+  provider: Pick<RuntimeProviderShape, "list">,
+) {
+  const observed = yield* provider.list({ app: plan.id, includeUnplanned: true });
+  if (observed.length === 0) return;
+  const service = new Set(observed.map((row) => row.nativeName ?? row.service));
+  return yield* unexpectedHolder(plan, {
+    stores,
+    holders: [...service].sort(),
+    confirmed: false,
+    service,
+    foreign: new Set(),
+    helper: new Set(),
+  });
+});
+
 export const proveOwnedVolume = Effect.fnUntraced(function* (input: {
   readonly plan: AppPlanBase;
   readonly store: DataStorePlan;
-  readonly provider: Pick<RuntimeProviderShape, "id" | "locateVolume">;
+  readonly provider: Pick<
+    RuntimeProviderShape,
+    "id" | "locateVolume" | "engineIdentity" | "readEngineIdentity"
+  >;
+  readonly absenceOnly?: boolean;
 }): Effect.fn.Return<PlannedVolumeProof, ProviderError> {
   const { plan, store } = input;
   const ref: VolumeRef = { app: planDataId(plan), store: store.name, scope: store.scope };
@@ -70,10 +92,15 @@ export const proveOwnedVolume = Effect.fnUntraced(function* (input: {
     });
   // Observe again under the coordination: admission may have proved this store before hooks and
   // builds ran, and the deletion must act on the generation that exists when it is decided.
-  const locator = yield* input.provider.locateVolume(ref);
+  const locator = yield* input.provider.locateVolume(
+    ref,
+    input.absenceOnly === true ? { metadataOnly: true } : undefined,
+  );
+  if (input.absenceOnly === true && locator.presence !== "absent")
+    return { kind: "unproven", detail: "a reset without an engine identity requires explicit absence" };
   const receipts =
     locator.presence === "present" && locator.identity?.origin === "created"
-      ? yield* planAdoptionReceipts(plan, store, locator, input.provider.id)
+      ? yield* planAdoptionReceipts(plan, store, locator, input.provider)
       : [];
   return provePlannedVolume({ plan, store, expected: binding, locator, receipts });
 });
@@ -87,8 +114,12 @@ export const preflightStorageReset = Effect.fn("StorageReset.preflight")(functio
   readonly plan: AppPlanBase;
   readonly applied: AppPlanBase | undefined;
   readonly selection: StorageResetSelection;
-  readonly provider: Pick<RuntimeProviderShape, "id" | "locateVolume" | "list" | "volumeHolders">;
+  readonly provider: Pick<
+    RuntimeProviderShape,
+    "id" | "locateVolume" | "list" | "volumeHolders" | "engineIdentity" | "readEngineIdentity"
+  >;
   readonly admitted?: StorageResetProof;
+  readonly absenceOnly?: boolean;
 }): Effect.fn.Return<
   StorageResetPreflight,
   ProviderError | NoProviderInstalledError | ServiceStorageResetError
@@ -97,7 +128,12 @@ export const preflightStorageReset = Effect.fn("StorageReset.preflight")(functio
   for (const entry of input.selection.reset) {
     const { plan, provider } = input;
     const { store } = entry;
-    const checked = yield* proveOwnedVolume({ plan, store, provider });
+    const checked = yield* proveOwnedVolume({
+      plan,
+      store,
+      provider,
+      ...(input.absenceOnly === true ? { absenceOnly: true } : {}),
+    });
     if (checked.kind === "unproven") return yield* proofRefusal(plan, entry, checked.detail);
     const prior = input.admitted?.find((admitted) => admitted.store === store.name);
     if (checked.kind === "present" && prior !== undefined) {
@@ -117,6 +153,10 @@ export const preflightStorageReset = Effect.fn("StorageReset.preflight")(functio
     });
   }
   const stores = input.selection.reset.map((entry) => entry.store.name);
+  if (input.absenceOnly === true) {
+    yield* requireFreshResetApp(input.plan, stores, input.provider);
+    return { proof, holderRows: new Set<ServiceRuntimeInfo>() };
+  }
   const observed = yield* input.provider.list({ app: input.plan.id, includeUnplanned: true });
   const candidates = ownedContainers(input.plan, observed);
   const serviceRows = candidates.filter((row) => !isHelperRow(row));
@@ -126,7 +166,10 @@ export const preflightStorageReset = Effect.fn("StorageReset.preflight")(functio
     input.plan.identity?.dataRoot !== undefined &&
     serviceRows.some((row) => row.labels?.[LANDO_DATA_ROOT_LABEL] === undefined) &&
     readOwnership !== undefined
-      ? adoptionReceiptsFromSummary(yield* readOwnership(input.plan.provider, input.plan.root))
+      ? yield* adoptionReceiptsFromSummary(
+          yield* readOwnership(input.plan.provider, input.plan.root),
+          input.provider,
+        )
       : [];
   const rows = serviceRows.filter((row) => ownsServiceContainer(input.plan, row, receipts));
   const ownedById = new Map(rows.map((row) => [row.containerId, row]));

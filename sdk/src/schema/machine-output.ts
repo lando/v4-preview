@@ -81,6 +81,10 @@ const taggedErrorFields = {
   reason: Schema.optionalKey(Schema.String).annotate({
     description: "Structured failure reason when supplied as a string by the source error.",
   }),
+  retryAfterMs: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))).annotate({
+    description:
+      "Server-requested Retry-After wait in milliseconds from an HTTP 429 or 503 response, including when hoisted from a wrapped tagged cause.",
+  }),
   issues: Schema.optionalKey(Schema.Array(ValidationIssue)).annotate({
     description: "Structured authored-file problems when the failure carries ValidationIssue values.",
   }),

@@ -78,7 +78,7 @@ for (const role of ["locator", "importer"]) {
         engine.observers.set("volume.inspect", ({ path }) => {
           if (!connection.probes || !path.endsWith(`/${store.store}`)) return;
           engine.observers.delete("volume.inspect");
-          if (when === "switch") connection.hostname = "foreign";
+          if (when === "switch") connection.replace();
           engine.fail("volume.inspect", { status: when === "unknown" ? 503 : 404, body: "" });
         });
         const mover = f.mover({ ...locator.provider, importVolume: importer.plane.importVolume });
@@ -150,9 +150,9 @@ test.each(["extract", "publish", "dispose", "discard"] as const)(
         });
       }
       if (phase === "publish") {
-        engine.observers.set("engine.info", () => {
+        engine.observers.set("storage.identity", () => {
           if (!afterBeforeCommit) return;
-          engine.observers.delete("engine.info");
+          engine.observers.delete("storage.identity");
           engine.assets.volumes.delete(name);
         });
       }

@@ -193,6 +193,34 @@ describe("MCP default allowlist derivation", () => {
     expect(validateToolInput(tool, { flags: { service: ["api"] } }).flags).toEqual({ service: ["api"] });
   });
 
+  test.each([
+    ["meta:config", undefined],
+    ["meta:global:config", undefined],
+    ["meta:global:config:set", ["key", "value"]],
+  ] as const)("%s accepts positional config values but not file input in MCP", (id, required) => {
+    const tool = mcpRegistryFromBuiltIns([{ spec: specFor(id) }]).commandEntries[0]?.spec;
+    if (tool === undefined) throw new Error(`Missing MCP tool for ${id}`);
+    const schema = deriveToolInputSchema(tool);
+    const args = { ...(required === undefined ? { subcommand: "set" } : {}), key: "name", value: "demo" };
+
+    expect(schema).toMatchObject({
+      properties: {
+        args: { properties: { key: { type: "string" }, value: { type: "string" } } },
+        flags: { additionalProperties: false, properties: { type: { type: "string" } } },
+      },
+    });
+    expect(schema).not.toHaveProperty("properties.flags.properties.value-file");
+    if (required === undefined) {
+      expect(schema).not.toHaveProperty("properties.args.required");
+    } else {
+      expect(schema).toHaveProperty("properties.args.required", required);
+    }
+    expect(validateToolInput(tool, { args }).args).toEqual(args);
+    expect(() => validateToolInput(tool, { args, flags: { "value-file": "unused" } })).toThrow(
+      McpToolInputError,
+    );
+  });
+
   test.each(["meta:global:disable", "meta:global:reconcile"])(
     "explicitly allowed %s reports destructive cleanup with invocation-only acknowledgement",
     (id) => {

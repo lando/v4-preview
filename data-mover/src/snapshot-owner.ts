@@ -1,3 +1,4 @@
+import { isPodmanStorageIdentity } from "@lando/sdk/engine-placement";
 import { SnapshotOwnershipError } from "@lando/sdk/errors";
 import {
   type AppIdentity,
@@ -5,9 +6,33 @@ import {
   type SnapshotMetadata,
   type VolumeInfo,
   type VolumeRef,
+  type VolumeSnapshotRef,
   planAppIdentity,
 } from "@lando/sdk/schema";
+import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
+
+/** Finding an image by digest does not establish which managed store originally captured it. */
+export const isUnboundManagedSnapshot = (native: VolumeSnapshotRef): boolean =>
+  native.provider === "lando" && native.engine === undefined;
+
+export const lacksPodmanSnapshotMarker = (
+  { provider, engine }: VolumeSnapshotRef,
+  runtime?: Pick<RuntimeProviderShape, "readEngineIdentity">,
+): boolean => {
+  if (runtime?.readEngineIdentity !== undefined) return !isPodmanStorageIdentity(engine);
+  // Bundled Podman providers used an unprefixed SHA-256 digest before recording storage markers.
+  return (
+    (provider === "lando" || provider === "podman") &&
+    (engine === undefined || /^[a-f0-9]{64}$/u.test(engine.fingerprint))
+  );
+};
+
+export const legacyPodmanSnapshotDetails = (id: string) => ({
+  message: `Snapshot ${id} has no verified Podman storage marker in its record.`,
+  remediation:
+    "Keep the snapshot and its catalog entry. A matching image cannot prove which storage captured it. Use a portable backup if available.",
+});
 
 export const physicalVolumeGeneration = (volume: VolumeInfo | undefined): string | undefined =>
   volume?.identity?.generation ?? (volume?.provenance === "known" ? volume.instanceId : undefined);

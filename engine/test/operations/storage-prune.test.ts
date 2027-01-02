@@ -30,6 +30,7 @@ import { listAppStorage } from "../../src/operations/storage-list.ts";
 import { previewStoragePrune, pruneAppStorage } from "../../src/operations/storage-prune.ts";
 import { layerDefault } from "../../src/services/landofile-live.ts";
 import { beforeBatch, interruptManagedFileBatch } from "../services/interrupted-managed-file-batch.ts";
+import { podmanStorage } from "../support/podman-storage.ts";
 import { target as acceleratedTarget, recoveryHarness } from "./accelerated-start-recovery-support.ts";
 import { web } from "./start-progress-topology-support.ts";
 import {
@@ -81,6 +82,34 @@ const pruneFixture = (options: Parameters<typeof fixture>[0] = {}) => {
     pruneAppStorage(request, f.target).pipe(Effect.provide(f.layer));
   return { ...f, seedUnheld, preview, approve, prune };
 };
+
+test.each(["missing", "replaced"] as const)(
+  "an approved prune keeps identical volume generations when the Podman marker is %s",
+  async (scenario) => {
+    const endpoint = "unix:///podman.sock";
+    const marker = podmanStorage(endpoint).identity;
+    let current: typeof marker | undefined = marker;
+    const app = pruneFixture({
+      prior: { ...desired, ...{ engineIdentity: marker } },
+      harness: {
+        providerOverrides: {
+          engineIdentity: marker,
+          readEngineIdentity: Effect.sync(() => current),
+        },
+      },
+    });
+    await app.seedUnheld();
+    const approved = await Effect.runPromise(app.approve);
+    expect(approved).toHaveLength(2);
+    const before = await app.generations();
+    current = scenario === "missing" ? undefined : podmanStorage(endpoint, true).identity;
+
+    const result = await Effect.runPromise(Effect.result(app.prune({ approved })));
+
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "AppPlacementError" } });
+    expect(await app.generations()).toEqual(before);
+  },
+);
 
 test("removes only unused volumes of this app root and keeps planned and agent relay generations", async () => {
   // Global stores and shared caches never carry this app's owner selector; the matcher's own

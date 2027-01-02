@@ -1,6 +1,7 @@
 import { FileSyncStopError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
+import { requireOwningEngine } from "../providers/app-placement.ts";
 import { observeRuntime, prepareTeardownOwners } from "../providers/runtime-observation.ts";
 import { readJournal } from "./accelerated-start-journal.ts";
 import { recordedStartCommand } from "./accelerated-start-record.ts";
@@ -58,5 +59,6 @@ export const observePruneTarget = Effect.fn("StoragePrune.observeTarget")(functi
         return runtime satisfies never;
     }
   }
+  yield* requireOwningEngine(provider, app.kind, owned.records);
   return { ...owned, rows: yield* unusedAppVolumes(owned) };
 });

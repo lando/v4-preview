@@ -1,11 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { volumeWitnessImage } from "@lando/container-runtime/data-plane";
 import type { EngineHttpRequest, EngineHttpResponse } from "@lando/container-runtime/engine-api";
+import { withTeardownStorage } from "@lando/container-runtime/provider-assembly";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
+import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
+import { makeRuntimeProvider } from "@lando/provider-lando";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
+import { AbsolutePath, AppId, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema, Stream } from "effect";
 import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import {
   type WindowsSyncHelperSpec,
@@ -16,6 +21,7 @@ import {
   removeWindowsSyncHelper,
 } from "../src/windows-sync-helper.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
+import { podmanMarkerResponse, podmanMarkerResponseFor } from "./provider-fixture.ts";
 
 const spec: WindowsSyncHelperSpec = {
   appId: "demo-id",
@@ -31,7 +37,7 @@ const platformImageId = `sha256:${"b".repeat(64)}`;
 type JsonRecord = Record<string, unknown>;
 const clone = <T>(value: T): T => structuredClone(value);
 
-const makeFakeApi = () => {
+const makeFakeApi = (image = spec.image) => {
   let volume: JsonRecord | undefined;
   let container: JsonRecord | undefined;
   const calls: EngineHttpRequest[] = [];
@@ -42,7 +48,7 @@ const makeFakeApi = () => {
     failContainerInspectAfterDelete: false,
     failDelete: false,
     imageId: platformImageId,
-    repoDigests: [spec.image],
+    repoDigests: [image],
   };
   const stateStore = makePluginStateStore(
     makeTestStateStore().service,
@@ -54,6 +60,7 @@ const makeFakeApi = () => {
     body: JSON.stringify(body),
   });
   const api = {
+    verifyStorage: Effect.void,
     request: (request: EngineHttpRequest) =>
       Effect.sync(() => {
         calls.push(request);
@@ -81,7 +88,7 @@ const makeFakeApi = () => {
           };
           return response(201, volume);
         }
-        if (method === "GET" && path === imageInspectPath) {
+        if (method === "GET" && path === `/images/${encodeURIComponent(image)}/json`) {
           return response(200, { Id: controls.imageId, RepoDigests: controls.repoDigests });
         }
         if (method === "GET" && path.startsWith("/containers/") && path.endsWith("/json")) {
@@ -181,13 +188,281 @@ const failureOf = async (effect: ReturnType<typeof ensureWindowsSyncHelper>) => 
   return result.failure;
 };
 
+const recordedTarget = { service: spec.service, mountKey: spec.mountKey, volumeName: "demo-web-app-mount" };
+
+const makePreparedSyncProvider = async (
+  swap?: "pull" | "create" | "missing",
+  respond?: (input: EngineHttpRequest) => EngineHttpResponse | undefined,
+) => {
+  const image = volumeWitnessImage.ref;
+  const fake = makeFakeApi(image);
+  const replacement = podmanMarkerResponse("2d80609e-9ae7-4860-98db-b1b54f2336ed");
+  let marker: EngineHttpResponse = replacement;
+  let imagePulled = false;
+  const nativeWrites: EngineHttpRequest[] = [];
+  const providerId = ProviderId.make("lando");
+  const root = AbsolutePath.make("/tmp/guarded-sync");
+  const appId = AppId.make(spec.appId);
+  const app = { kind: "user", id: appId, root } as const;
+  const service = ServiceName.make(spec.service);
+  const destination = PortablePath.make("/app");
+  const plan = makeAppPlanFixture({
+    id: appId,
+    name: spec.appName,
+    slug: spec.appName,
+    root,
+    provider: providerId,
+    services: {
+      [service]: makeServicePlanFixture({
+        name: service,
+        provider: providerId,
+        mounts: [
+          {
+            type: "bind",
+            role: "app",
+            source: root,
+            target: destination,
+            readOnly: false,
+            realization: "accelerated",
+            excludes: [],
+            includes: [],
+            mountKey: spec.mountKey,
+          },
+        ],
+      }),
+    },
+    fileSync: [
+      {
+        engineId: "mutagen",
+        session: {
+          app,
+          service,
+          mountKey: spec.mountKey,
+          source: root,
+          target: { _tag: "volume", name: recordedTarget.volumeName, path: destination },
+          mode: "two-way-safe",
+          excludes: [".git"],
+        },
+      },
+    ],
+  });
+  const provider = await Effect.runPromise(
+    makeRuntimeProvider({
+      platform: "win32",
+      providerSocketPath: "managed",
+      sanitizeAppliedPlan: stripHostProxyRunLando,
+      appliedPlanState: fake.stateStore,
+      podmanApi: {
+        info: Effect.succeed({ host: { arch: "x64" } }),
+        ping: Effect.void,
+        request: (input) =>
+          Effect.suspend(() => {
+            const response = respond?.(input);
+            if (response !== undefined) return Effect.succeed(response);
+            if (podmanMarkerResponseFor(input) !== undefined) return Effect.succeed(marker);
+            if (input.path === `/libpod/images/${encodeURIComponent(image)}/json`) {
+              if (swap === "pull") marker = replacement;
+              return Effect.succeed(
+                imagePulled
+                  ? { status: 200, body: JSON.stringify({ Id: platformImageId, RepoDigests: [image] }) }
+                  : { status: 404, body: "{}" },
+              );
+            }
+            if (input.method !== "GET") nativeWrites.push(input);
+            if (input.path === "/containers/helper-container-id/exec")
+              return Effect.succeed({ status: 201, body: '{"Id":"chown"}' });
+            if (input.path === "/exec/chown/start") return Effect.succeed({ status: 204, body: "" });
+            if (input.path === "/exec/chown/json")
+              return Effect.succeed({ status: 200, body: '{"Running":false,"ExitCode":0}' });
+            return fake.api.request(input).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  if (input.path !== "/volumes/create") return;
+                  if (swap === "create") marker = replacement;
+                  if (swap === "missing") marker = { status: 404, body: "{}" };
+                }),
+              ),
+            );
+          }),
+        stream: (input) =>
+          Stream.fromEffect(
+            Effect.sync(() => {
+              nativeWrites.push(input);
+              imagePulled = true;
+              return new TextEncoder().encode("{}\n");
+            }),
+          ),
+      },
+    }),
+  );
+  const prepare = provider.prepareFileSyncTargets;
+  const dispose = provider.disposeFileSyncTargets;
+  const prepareRecordedTarget = provider.prepareRecordedFileSyncDisposal;
+  if (
+    prepare === undefined ||
+    dispose === undefined ||
+    prepareRecordedTarget === undefined ||
+    provider.readEngineIdentity === undefined
+  )
+    throw new Error("Expected Windows prepared file-sync support");
+  marker = podmanMarkerResponse();
+  const approval = await Effect.runPromise(provider.readEngineIdentity);
+  if (approval === undefined) throw new Error("Expected an initial storage identity");
+
+  return {
+    fake,
+    nativeWrites,
+    proof: { providerId, identity: approval },
+    prepare: prepare(plan),
+    dispose: dispose(plan),
+    prepareRecordedTarget: prepareRecordedTarget({ app, targets: [recordedTarget] }),
+  };
+};
+
+test.each([
+  { scenario: "same store after provider construction", scope: true, swap: undefined, writes: 6 },
+  { scenario: "replacement before streamed pull", scope: true, swap: "pull", writes: 0 },
+  { scenario: "replacement after volume creation", scope: true, swap: "create", writes: 2 },
+  { scenario: "marker missing after volume creation", scope: true, swap: "missing", writes: 2 },
+  { scenario: "no approved identity", scope: false, swap: undefined, writes: 0 },
+] as const)("guards prepared target mutations: $scenario", async ({ scope, swap, writes }) => {
+  const { fake, nativeWrites, proof, prepare } = await makePreparedSyncProvider(swap);
+  const result = await Effect.runPromise(
+    Effect.result(withTeardownStorage(scope ? proof : undefined, prepare)),
+  );
+
+  if (scope && swap === undefined) {
+    expect(result).toMatchObject({
+      _tag: "Success",
+      success: { targets: [{ endpoint: { containerId: "helper-container-id" } }] },
+    });
+  } else {
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "ProviderUnavailableError",
+        ...(swap === "pull"
+          ? { cause: { operation: "storage-identity" } }
+          : { operation: "storage-identity" }),
+      },
+    });
+    expect(fake.container).toBeUndefined();
+  }
+  expect(nativeWrites).toHaveLength(writes);
+  expect(nativeWrites.filter(({ retryApiVersion }) => retryApiVersion !== false)).toEqual([]);
+});
+
+test("preserves an interrupted cleanup receipt when the replacement store reports absence", async () => {
+  let socket: "original" | "switch-on-inspect" | "replacement" = "original";
+  const replacement = podmanMarkerResponse("2d80609e-9ae7-4860-98db-b1b54f2336ed");
+  const { fake, proof, prepare, dispose } = await makePreparedSyncProvider(undefined, (input) => {
+    if (socket === "switch-on-inspect" && input.path === "/volumes/demo-web-app-mount")
+      socket = "replacement";
+    if (socket !== "replacement") return undefined;
+    expect(input.method).toBe("GET");
+    return podmanMarkerResponseFor(input) === undefined ? { status: 404, body: "{}" } : replacement;
+  });
+  await Effect.runPromise(withTeardownStorage(proof, prepare));
+  const disposeOnApprovedStorage = withTeardownStorage(proof, dispose);
+  fake.controls.failDelete = true;
+  const interrupted = await Effect.runPromise(Effect.result(disposeOnApprovedStorage));
+  expect(interrupted).toMatchObject({
+    _tag: "Failure",
+    failure: { operation: "syncHelper.container.remove" },
+  });
+  expect(fake.container).toMatchObject({ Id: "helper-container-id" });
+  fake.controls.failDelete = false;
+
+  socket = "switch-on-inspect";
+  const foreignAbsence = await Effect.runPromise(Effect.result(disposeOnApprovedStorage));
+  socket = "original";
+  const recovered = await Effect.runPromise(Effect.result(disposeOnApprovedStorage));
+
+  expect({ foreignAbsence, recovered }).toMatchObject({
+    foreignAbsence: {
+      _tag: "Failure",
+      failure: { _tag: "ProviderUnavailableError", operation: "storage-identity" },
+    },
+    recovered: { _tag: "Success" },
+  });
+  expect(fake.container).toBeUndefined();
+  expect(fake.volume).toBeUndefined();
+});
+
+test.each([
+  "before helper deletion",
+  "before volume prune",
+  "when the foreign store reports absence",
+] as const)("guards recorded disposal when the storage marker disappears %s", async (scenario) => {
+  let executing = false;
+  let volumeInspections = 0;
+  let storageLost = false;
+  const { fake, nativeWrites, proof, prepare, prepareRecordedTarget } = await makePreparedSyncProvider(
+    undefined,
+    (input) => {
+      const markerRead = podmanMarkerResponseFor(input) !== undefined;
+      if (executing) {
+        if (input.path === `/volumes/${recordedTarget.volumeName}`) {
+          volumeInspections += 1;
+          if (
+            scenario === "when the foreign store reports absence" ||
+            (scenario === "before helper deletion" && volumeInspections === 2)
+          )
+            storageLost = true;
+        }
+        if (scenario === "before volume prune" && input.method === "DELETE") storageLost = true;
+      }
+      if (!storageLost) return undefined;
+      if (markerRead) return { status: 404, body: "{}" };
+      if (scenario === "when the foreign store reports absence" && input.method === "GET")
+        return { status: 404, body: "{}" };
+      return undefined;
+    },
+  );
+  await Effect.runPromise(withTeardownStorage(proof, prepare));
+  if (scenario === "when the foreign store reports absence") {
+    fake.controls.failDelete = true;
+    const interrupted = await Effect.runPromise(prepareRecordedTarget);
+    expect(await Effect.runPromise(Effect.result(withTeardownStorage(proof, interrupted)))).toMatchObject({
+      _tag: "Failure",
+      failure: { operation: "syncHelper.container.remove" },
+    });
+    fake.controls.failDelete = false;
+  }
+  const disposeRecorded = await Effect.runPromise(prepareRecordedTarget);
+  const before = nativeWrites.length;
+  executing = true;
+
+  const refused = await Effect.runPromise(Effect.result(withTeardownStorage(proof, disposeRecorded)));
+
+  expect(refused).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "ProviderUnavailableError", operation: "storage-identity" },
+  });
+  if (scenario === "before volume prune") {
+    expect(nativeWrites.slice(before)).toMatchObject([{ method: "DELETE", retryApiVersion: false }]);
+    expect(fake.container).toBeUndefined();
+  } else {
+    expect(nativeWrites.slice(before)).toEqual([]);
+    expect(fake.container).toMatchObject({ Id: "helper-container-id" });
+  }
+  expect(fake.volume).toBeDefined();
+  executing = false;
+  storageLost = false;
+  const retry = await Effect.runPromise(prepareRecordedTarget);
+  expect(await Effect.runPromise(withTeardownStorage(proof, retry))).toBe(1);
+  expect(fake.container).toBeUndefined();
+  expect(fake.volume).toBeUndefined();
+  // A receipt-free preflight can list native holdings without an active proof.
+  await Effect.runPromise(prepareRecordedTarget);
+});
+
 const recordedApp = {
   kind: "user",
   id: spec.appId,
   root: AbsolutePath.make("C:\\lando-test\\demo"),
 } as const;
 const boundSpec = { ...spec, root: recordedApp.root };
-const recordedTarget = { service: spec.service, mountKey: spec.mountKey, volumeName: "demo-web-app-mount" };
 
 const prepareRecorded = (
   fake: ReturnType<typeof makeFakeApi>,

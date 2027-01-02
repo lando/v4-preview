@@ -9,6 +9,7 @@ import type { ProviderError } from "@lando/sdk/services";
 import { Cause, Context, Deferred, Effect, Exit, Fiber, Schema, Stream } from "effect";
 import { echoHelperPull } from "./helper-pull-support.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
+import { fakeStorageUuid, storageMarker, storageMarkerName } from "./support/fake-engine-assets.ts";
 
 const bytes = (value: string): Uint8Array => new TextEncoder().encode(value);
 
@@ -606,9 +607,10 @@ const failedCreatePlane = (
     remediation: "retry",
   });
   const api: DataPlaneApiClient = {
-    info: Effect.succeed({ host: { hostname: "test" }, store: { graphRoot: "/storage" } }),
     request: (request) => {
       requests.push({ method: request.method, path: request.path });
+      if (request.method === "GET" && request.path === `/volumes/${storageMarkerName}`)
+        return Effect.succeed({ status: 200, body: JSON.stringify(storageMarker(fakeStorageUuid)) });
       if (request.method === "DELETE") {
         const name = decodeURIComponent(request.path.slice("/containers/".length).split("?")[0] ?? "");
         script.created?.delete(name);

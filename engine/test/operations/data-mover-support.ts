@@ -1,14 +1,17 @@
 import { type AppPlanBase, type SnapshotInfo, planAppIdentity } from "@lando/sdk/schema";
 import { DataMover, type RuntimeProviderShape } from "@lando/sdk/services";
 import { DateTime, Effect, Layer, Stream } from "effect";
+import { podmanStorage } from "../support/podman-storage.ts";
 
 export const ownedNativeSnapshot = (app: Pick<AppPlanBase, "id" | "root">, present = () => true) => {
+  const { identity: engine } = podmanStorage("/run/managed");
   const native = {
     provider: "lando",
     id: "owned",
     digest: "sha256:snapshot",
     sizeBytes: 1,
     format: "native",
+    engine,
   } as const;
   const snapshot: SnapshotInfo = {
     id: native.id,
@@ -21,7 +24,7 @@ export const ownedNativeSnapshot = (app: Pick<AppPlanBase, "id" | "root">, prese
   };
   const inspectVolumeSnapshot: RuntimeProviderShape["inspectVolumeSnapshot"] = (ref) =>
     Effect.sync(() => ({
-      engine: { endpoint: "/run/managed", fingerprint: "recording" },
+      engine,
       status:
         present() && ref.id === native.id && ref.digest === native.digest
           ? ("present" as const)

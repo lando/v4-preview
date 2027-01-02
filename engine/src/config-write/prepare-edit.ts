@@ -3,8 +3,13 @@ import { type ValidationIssuePath, validationIssue } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { type DocumentSyntax, resolveDocumentEffect } from "./document";
 import { appendedListPath, getAtPath } from "./dot-path";
-import type { UnsupportedEdit } from "./unsupported-edit";
-import { type ConfigWriteAdvice, editConfigInstruction, replacementSuggestion } from "./write-advice.ts";
+import { type UnsupportedEdit, documentTooLarge } from "./unsupported-edit";
+import {
+  type ConfigWriteAdvice,
+  documentSizeRemediation,
+  editConfigInstruction,
+  replacementSuggestion,
+} from "./write-advice.ts";
 import { writeValidationErrorFromIssues } from "./write-core";
 import { type YamlEdit, spliceYamlEdit } from "./yaml-edit";
 import { readEditDocument } from "./yaml-locate";
@@ -37,12 +42,12 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
         message: "The edited serialization does not round-trip to the intended authored tree.",
         path: edit.path,
       };
-  const fail = (suggestion: string | undefined, remediation: string) =>
+  const fail = (suggestion: string | undefined, remediation: string, issue = refusal) =>
     Effect.fail(
       writeValidationErrorFromIssues({
         file: input.file,
         path: input.key,
-        issues: [{ ...validationIssue(refusal.path, refusal.message, suggestion), reason: refusal.reason }],
+        issues: [{ ...validationIssue(issue.path, issue.message, suggestion), reason: issue.reason }],
         remediation: `${remediation} The file was left unchanged.`,
       }),
     );
@@ -66,10 +71,11 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
     return yield* fail(suggestion, suggestion);
   }
   // The nearest ancestor below the root whose whole replacement passes the same splice and verifier.
-  // The splice itself refuses a document-wide scanner problem and a replaced subtree that defines an anchor.
+  // A document-wide size refusal can still have a smaller ancestor replacement.
   let replaceable: ValidationIssuePath | undefined;
+  const start = refusal.reason === "document-too-large" ? edit.path.length : refusal.path.length;
   for (
-    let length = Math.min(refusal.path.length, edit.path.length);
+    let length = Math.min(start, edit.path.length);
     length > 0 && Result.isSuccess(document);
     length -= 1
   ) {
@@ -86,5 +92,16 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
     }
   }
   const suggestion = replaceable === undefined ? undefined : replacementSuggestion(input, replaceable);
-  return yield* fail(suggestion, `${suggestion === undefined ? "" : `${suggestion} `}${fallback}.`);
+  const issue =
+    suggestion === undefined &&
+    Result.isSuccess(document) &&
+    Result.isSuccess(spliced) &&
+    Buffer.byteLength(spliced.success, "utf8") > document.success.limits.maxBytes
+      ? documentTooLarge(document.success.limits.maxBytes)
+      : refusal;
+  const remediation =
+    suggestion === undefined && issue.reason === "document-too-large"
+      ? documentSizeRemediation
+      : `${suggestion === undefined ? "" : `${suggestion} `}${fallback}.`;
+  return yield* fail(suggestion, remediation, issue);
 });

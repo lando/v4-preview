@@ -43,9 +43,9 @@ const plan = (id: string, appRoot: AbsolutePath = root, provider: ProviderId = p
     },
   });
 
-const fixture = async () => {
+const fixture = async (recorded = engineA) => {
   const state = makeTestStateStore();
-  const storeFor = (engine: EngineIdentity | undefined) =>
+  const storeFor = (engine: EngineIdentity | undefined, exact?: "exact") =>
     makeResourceOwnershipStore(
       "test",
       makePluginStateStore(state.service, AbsolutePath.make("/data"), {
@@ -53,8 +53,9 @@ const fixture = async () => {
         verify: async () => undefined,
       }),
       engine,
+      exact === undefined ? undefined : {},
     );
-  await Effect.runPromise(storeFor(engineA).prepare(plan("app")));
+  await Effect.runPromise(storeFor(recorded).prepare(plan("app")));
   return { state, storeFor };
 };
 
@@ -95,14 +96,12 @@ test("cleanup refuses a root whose only records belong to another engine", async
     Effect.flip(cleanupWith(storeFor(engineB), calls)(root, { volumes: true })),
   );
   expect(failure).toMatchObject({ operation: "resource-ownership" });
-  // The named command works whatever kind owns the root, because no owner kind reaches this layer.
-  // No owner kind reaches this layer and `--root` refuses an existing folder, so both forms appear.
-  expect((failure as { readonly remediation: string }).remediation).toContain(
-    `\`lando destroy --provider=test --keep-data --yes\` from ${root}`,
-  );
-  expect((failure as { readonly remediation: string }).remediation).toContain(
+  expect(failure.remediation.match(/`lando [^`]+`/gu)).toEqual([
+    "`lando destroy --provider=test --keep-data --yes`",
     `\`lando destroy --root ${root} --provider=test --keep-data --yes\``,
-  );
+    "`lando global:destroy --provider=test --yes`",
+    "`lando scratch:destroy <scratch-id> --keep-volumes --yes`",
+  ]);
   expect((failure as { readonly details?: unknown }).details).toMatchObject({
     reason: "foreign-engine",
     endpoint: engineEndpointDisplay(engineA.endpoint),
@@ -110,6 +109,29 @@ test("cleanup refuses a root whose only records belong to another engine", async
   });
   expect(calls).toEqual([]);
 });
+
+test.each([
+  { current: undefined, canForget: false },
+  { current: engineB, canForget: false },
+  {
+    current: { ...engineB, fingerprint: `podman-storage-v1:${engineB.fingerprint}` },
+    canForget: true,
+  },
+])(
+  "cleanup only suggests forgetting a Podman claim after proving a different marker ($canForget)",
+  async ({ current, canForget }) => {
+    const recorded = { ...engineA, fingerprint: `podman-storage-v1:${engineA.fingerprint}` };
+    const { storeFor } = await fixture(recorded);
+    const calls: EngineHttpRequest[] = [];
+    const failure = await Effect.runPromise(
+      Effect.flip(cleanupWith(storeFor(current, "exact"), calls)(root, { volumes: true })),
+    );
+
+    expect(failure.remediation.includes("`lando ")).toBe(canForget);
+    if (!canForget) expect(failure.remediation).toContain(recorded.endpoint);
+    expect(calls).toEqual([]);
+  },
+);
 
 test("cleanup acts on the connected engine and reports another engine's holdings as skipped", async () => {
   const { storeFor } = await fixture();
@@ -135,6 +157,50 @@ test("cleanup without engine identity removes unattributed resources", async () 
   const result = await Effect.runPromise(cleanupWith(storeFor(undefined), calls)(root, { volumes: true }));
   expect(result.servicesRemoved).toEqual([ServiceName.make("web")]);
   expect(result.skipped ?? []).toEqual([]);
+});
+
+test.each([
+  { appIds: ["app", "adopted"], skipped: ["lando-adopted--web", "lando-app", "lando-app--web"] },
+  { appIds: ["app", "previous"], skipped: ["lando-app", "lando-app--web"] },
+] as const)("mixed cleanup deduplicates foreign holdings ($appIds)", async ({ appIds, skipped }) => {
+  const { storeFor } = await fixture();
+  const foreign = storeFor(engineA);
+  const dataRoot = AbsolutePath.make("/data");
+  await Effect.runPromise(
+    foreign.recordAdoption(
+      root,
+      {
+        dataRoot,
+        previousAppId: AppId.make("previous"),
+        receipts: [
+          { appId: AppId.make("adopted"), nativeName: "lando-adopted--web" },
+          { appId: AppId.make("app"), nativeName: "lando-app--web" },
+        ].map((receipt) => ({
+          ...receipt,
+          kind: "container" as const,
+          nativeId: `old-${receipt.nativeName}`,
+          appRoot: root,
+          dataRoot,
+          providerId,
+        })),
+      },
+      [],
+    ),
+  );
+  const currentMarker = { ...engineB, fingerprint: `podman-storage-v1:${engineB.fingerprint}` };
+  const current = storeFor(currentMarker, "exact");
+  await Effect.runPromise(current.prepare(plan("app")));
+  const prior = await Effect.runPromise(current.loadForeign(root));
+  const calls: EngineHttpRequest[] = [];
+
+  const result = await Effect.runPromise(
+    cleanupWith(current, calls)(root, { volumes: false, appIds: appIds.map((id) => AppId.make(id)) }),
+  );
+
+  expect(result.servicesRemoved).toEqual([ServiceName.make("web")]);
+  expect(result.skipped?.map(({ resource }) => resource).sort()).toEqual([...skipped]);
+  expect(calls.filter(({ path }) => path.includes("adopted"))).toEqual([]);
+  expect(await Effect.runPromise(current.loadForeign(root))).toEqual(prior);
 });
 
 test("each provider's refusal names only a root its own records hold", async () => {

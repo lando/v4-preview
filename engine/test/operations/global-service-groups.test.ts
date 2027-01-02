@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { mergeAppliedPlan } from "@lando/container-runtime/plan";
 import { makeLandoPaths } from "@lando/paths";
 import { mergeFailure } from "@lando/sdk/command-result";
-import { GlobalAppError, ServiceStartError, StateStoreError } from "@lando/sdk/errors";
+import { ExecutionPolicyError, GlobalAppError, ServiceStartError, StateStoreError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -713,6 +713,29 @@ describe("global service groups", () => {
       ["LANDO_DOTENV_NOT_WRITTEN", "first"],
       ["LANDO_DOTENV_NOT_WRITTEN", "second"],
     ]);
+  });
+
+  test("a denied readiness callback prevents later global groups from starting", async () => {
+    const plan = planWith([service("first"), service("second")]);
+    const denied = new ExecutionPolicyError({ message: "Denied.", remediation: "Check permissions." });
+    const calls: string[][] = [];
+    const provider: RuntimeProviderShape = {
+      ...TestRuntimeProvider,
+      apply: (group) => {
+        calls.push(Object.keys(group.services));
+        return Effect.fail(denied);
+      },
+    };
+    const exit = await Effect.runPromiseExit(
+      applyGlobalServiceGroups(
+        plan,
+        { provider, services: Object.values(plan.services), options: { reconcile: false } },
+        build,
+      ),
+    );
+    expect(calls).toEqual([["first"]]);
+    if (Exit.isSuccess(exit)) throw new Error("Expected denial");
+    expect(Cause.squash(exit.cause)).toBe(denied);
   });
 
   test("a build failure does not prevent another group from starting", async () => {

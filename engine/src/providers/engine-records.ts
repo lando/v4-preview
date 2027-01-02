@@ -54,7 +54,7 @@ export interface EngineRecordsObservation {
 
 /** A foreign group this run dropped, so its resources are no longer claimed as removed. */
 export interface ForgottenEngineRecords {
-  readonly engine: EngineIdentity;
+  readonly engine: EngineIdentity | undefined;
   readonly resources: ReadonlyArray<string>;
 }
 
@@ -62,6 +62,8 @@ export interface ForgetEngineRecordsInput {
   readonly providerId: ProviderId;
   readonly root: AbsolutePath;
   readonly appIds: ReadonlyArray<AppId>;
+  readonly current: EngineIdentity | undefined;
+  readonly binding: "legacy" | "exact";
 }
 
 export interface EngineRecordsShape {
@@ -97,6 +99,7 @@ export const rootRecordEvidence = (input: {
   readonly root: AbsolutePath;
   readonly runtimeObserved: boolean;
   readonly current: EngineIdentity | undefined;
+  readonly requiresStorageMarker?: boolean;
   readonly plans: ReadonlyArray<{
     readonly identity?: AppPlanBase["identity"];
     readonly engineIdentity?: EngineIdentity;
@@ -120,7 +123,7 @@ export const rootRecordEvidence = (input: {
   ];
   if (!runtimeObserved) return { kind: "unavailable", reason: "runtime", recorded, foreign: [] };
   if (current === undefined)
-    return recorded.length === 0
+    return recorded.length === 0 && !input.requiresStorageMarker
       ? { kind: "observed", foreign: [] }
       : { kind: "unavailable", reason: "identity", recorded, foreign: [] };
   const matches = (engine: EngineIdentity) => engine.fingerprint === current.fingerprint;
@@ -129,6 +132,12 @@ export const rootRecordEvidence = (input: {
   const [first] = foreign;
   if (!matchesConnected && first !== undefined)
     return { kind: "foreign", recorded: first.engine, current, foreign };
+  if (
+    input.requiresStorageMarker &&
+    (plans.some((plan) => plan.engineIdentity === undefined) ||
+      groups.some((group) => group.engine === undefined))
+  )
+    return { kind: "unavailable", reason: "identity", recorded, foreign };
   return { kind: "observed", foreign };
 };
 
@@ -163,6 +172,8 @@ export const makeEngineRecords = (input: {
             root,
             runtimeObserved,
             current,
+            requiresStorageMarker:
+              runtimeObserved && (yield* provider.requiresStorageMarker ?? Effect.succeed(false)),
             plans: (snapshot?.appliedPlans ?? []).filter(
               (plan) => plan.identity?.appRoot === root && plan.provider === providerId,
             ),
@@ -174,10 +185,12 @@ export const makeEngineRecords = (input: {
   );
   const forget = Effect.fn("EngineRecords.forget")(function* (request: ForgetEngineRecordsInput) {
     const provider = (yield* input.providers).find((candidate) => candidate.id === request.providerId);
-    const current = yield* provider?.readEngineIdentity ?? Effect.succeed(undefined);
-    // Only an accountable engine can be reported as left behind; with no identity nothing is foreign.
-    if (current === undefined) return [];
-    return yield* provider?.forgetForeignRecords?.(request.root, request.appIds) ?? Effect.succeed([]);
+    return yield* provider?.forgetForeignRecords?.(
+      request.root,
+      request.appIds,
+      request.current,
+      request.binding,
+    ) ?? Effect.succeed([]);
   });
   return EngineRecords.of({ groups, forget, observe });
 };

@@ -410,6 +410,10 @@ type LegacyLogsAppError =
   | ProviderUnavailableError
   | ToolingExecError;
 
+type AdmissionError =
+  | import("@lando/sdk/errors").ExecutionPolicyError
+  | import("@lando/sdk/errors").ExecutionSessionClosedError;
+
 describe("SDK plan-carrying error channels", () => {
   // When: extract each public channel. Then: require exact member-set equality under tsc.
   test("AppPlanner.plan adds only provider selection to the planner members", () => {
@@ -422,16 +426,22 @@ describe("SDK plan-carrying error channels", () => {
     expect(true).toBe(true);
   });
 
-  test("BuildOrchestrator.build retains its pre-refactor members", () => {
-    assertType<Equal<ErrOf<ReturnType<ServiceOf<typeof BuildOrchestrator>["build"]>>, LegacyBuildChannel>>(
-      true,
-    );
+  test("BuildOrchestrator.build preserves admission failures", () => {
+    assertType<
+      Equal<
+        ErrOf<ReturnType<ServiceOf<typeof BuildOrchestrator>["build"]>>,
+        LegacyBuildChannel | AdmissionError
+      >
+    >(true);
     expect(true).toBe(true);
   });
 
-  test("BuildOrchestrator.buildApp retains its pre-refactor members", () => {
+  test("BuildOrchestrator.buildApp preserves admission failures", () => {
     assertType<
-      Equal<ErrOf<ReturnType<ServiceOf<typeof BuildOrchestrator>["buildApp"]>>, LegacyBuildAppChannel>
+      Equal<
+        ErrOf<ReturnType<ServiceOf<typeof BuildOrchestrator>["buildApp"]>>,
+        LegacyBuildAppChannel | AdmissionError
+      >
     >(true);
     expect(true).toBe(true);
   });
@@ -455,6 +465,7 @@ describe("SDK plan-carrying error channels", () => {
     assertType<
       Equal<
         StartAppError,
+        | AdmissionError
         | LegacyStartAppError
         | import("@lando/sdk/errors").AppIdCollisionError
         | import("@lando/sdk/errors").RouteUrlBindingError
@@ -480,6 +491,7 @@ describe("SDK plan-carrying error channels", () => {
     assertType<
       Equal<
         StopAppError,
+        | AdmissionError
         | LegacyStopAppError
         | import("@lando/sdk/errors").AppPlacementError
         | import("@lando/sdk/errors").ProxyError
@@ -503,7 +515,9 @@ describe("SDK plan-carrying error channels", () => {
   });
 
   test("ExecAppError retains its pre-refactor members", () => {
-    assertType<Equal<ExecAppError, LegacyExecAppError | import("@lando/sdk/errors").AppPlacementError>>(true);
+    assertType<
+      Equal<ExecAppError, AdmissionError | LegacyExecAppError | import("@lando/sdk/errors").AppPlacementError>
+    >(true);
     expect(true).toBe(true);
   });
 
@@ -570,18 +584,24 @@ describe("SDK named error channels", () => {
     expect(assertType<Equal<AppPlannerError, LegacyAppPlannerChannel>>(true)).toBe(true);
   });
 
-  test("BuildError composes event, approval, and provider failures", () => {
+  test("BuildError composes event, admission, approval, and provider failures", () => {
     expect(
       assertType<
-        Equal<BuildError, EventError | HostApprovalRequiredError | ProviderSelectionError | ProviderError>
+        Equal<
+          BuildError,
+          AdmissionError | EventError | HostApprovalRequiredError | ProviderSelectionError | ProviderError
+        >
       >(true),
     ).toBe(true);
   });
 
-  test("BuildAppError adds only build-phase failures", () => {
+  test("BuildAppError includes build-phase and admission failures", () => {
     expect(
       assertType<
-        Equal<BuildAppError, EventError | ProviderSelectionError | ProviderError | BuildPhaseFailedError>
+        Equal<
+          BuildAppError,
+          AdmissionError | EventError | ProviderSelectionError | ProviderError | BuildPhaseFailedError
+        >
       >(true),
     ).toBe(true);
   });

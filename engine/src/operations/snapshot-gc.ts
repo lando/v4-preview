@@ -1,4 +1,5 @@
 import { APP_LABEL } from "@lando/container-runtime/labels";
+import { readCurrentEngine } from "@lando/sdk/engine-placement";
 import type { CommandConfirmationError } from "@lando/sdk/errors";
 import { SnapshotGcReport, type VolumeSnapshotArtifact } from "@lando/sdk/schema";
 import {
@@ -84,6 +85,19 @@ export const snapshotGc = Effect.fn("Operations.snapshotGc")(function* (options:
           status: "unavailable",
           orphans: [],
           ...(running._tag === "Failure" ? { error: running.failure.message } : {}),
+        },
+        artifacts: [],
+      });
+      continue;
+    }
+    if (provider.readEngineIdentity !== undefined && (yield* readCurrentEngine(provider)) === undefined) {
+      found.push({
+        row: {
+          provider: provider.id,
+          status: "unavailable",
+          orphans: [],
+          error:
+            "Could not verify the running provider's storage identity. Run `lando doctor` to check the runtime and reconnect the engine that holds the snapshots.",
         },
         artifacts: [],
       });

@@ -3,6 +3,9 @@ import { diagnostic, location } from "./diagnostics.ts";
 import type { DiagnosticCode, DiagnosticField, WorkflowDiagnostic } from "./schema.ts";
 import { type WorkflowSourceIndex, sourceContext } from "./source-context.ts";
 
+export const isDuplicateKey = (error: TemplateValidationError) =>
+  error.rawMessage.startsWith("'") && error.rawMessage.endsWith("' is already defined");
+
 export const parserDiagnostic = (
   name: string,
   error: TemplateValidationError,
@@ -20,7 +23,7 @@ export const parserDiagnostic = (
     path = [...sourceContext(index, error.range?.start, true).path, required];
     code = "workflow-required";
     rule = "required";
-  } else if (/^'[^\r\n]*' is already defined$/u.test(error.rawMessage)) {
+  } else if (isDuplicateKey(error)) {
     code = "workflow-duplicate-key";
     rule = "duplicate-key";
   } else if (error.rawMessage.startsWith("Unexpected value '") && context.key) {

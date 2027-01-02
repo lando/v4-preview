@@ -12,10 +12,9 @@ import {
   capturedSource,
   sourceCacheIdentity,
   sourceLimits,
-  validateResolvedReference,
   verifyFixtureSource,
 } from "./fixture.ts";
-import type { ResolvedRepositoryReference } from "./reference.ts";
+import { type ResolvedRepositoryReference, validateResolvedReference } from "./reference.ts";
 
 const CachedSelection = Schema.Struct({
   manifest: TrustedManifestSchema,

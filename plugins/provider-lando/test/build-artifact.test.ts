@@ -12,6 +12,7 @@ import {
 } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
+import { podmanMarkerResponseFor } from "./provider-fixture.ts";
 import { runScoped } from "./scope-helpers.ts";
 
 const providerId = ProviderId.make("lando");
@@ -48,6 +49,8 @@ test("provider-lando buildArtifact uses the managed Podman build API seam", asyn
     ping: Effect.succeed(undefined),
     request: (request) =>
       Effect.sync(() => {
+        const marker = podmanMarkerResponseFor(request);
+        if (marker !== undefined) return marker;
         requests.push(request);
         return { status: 200, body: "{}" };
       }),
@@ -75,7 +78,10 @@ test("provider-lando buildArtifact uses the managed Podman build API seam", asyn
     path: "/images/chosen-by-engine%3Alando/json",
   });
   expect(await Effect.runPromise(provider.removeArtifact(artifact))).toEqual({ kind: "removed" });
-  expect(requests.slice(2).every((request) => request.method === "DELETE")).toBe(true);
+  expect(requests.slice(2)).toEqual([
+    { method: "GET", path: "/images/chosen-by-engine%3Alando/json" },
+    { method: "DELETE", path: "/images/chosen-by-engine%3Alando?noprune=true", retryApiVersion: false },
+  ]);
 });
 
 test("artifact removal reports a stopped managed runtime without starting it", async () => {
@@ -97,7 +103,10 @@ test("artifact removal reports a stopped managed runtime without starting it", a
             : Effect.fail(offline),
         ),
         ping: Effect.suspend(() => (running ? Effect.void : Effect.fail(offline))),
-        request: () => Effect.fail(offline),
+        request: (request) => {
+          const marker = running ? podmanMarkerResponseFor(request) : undefined;
+          return marker === undefined ? Effect.fail(offline) : Effect.succeed(marker);
+        },
       },
       providerSocketPath: "/unused/socket",
       providerPidPath: "/unused/pid",

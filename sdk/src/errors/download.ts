@@ -17,6 +17,19 @@ export class DownloadFetchError extends Schema.TaggedError<DownloadFetchError>()
     }),
   ),
   status: Schema.optional(Schema.Number),
+  /**
+   * Wait the origin asked for via `Retry-After` on a `429`/`503`, in
+   * milliseconds measured when the response arrived. Present only when the
+   * header parsed; the downloader honors it up to its cap between attempts
+   * and fails immediately, naming the wait, when it is longer. Absurd hints
+   * saturate at Number.MAX_SAFE_INTEGER rather than overflowing.
+   */
+  retryAfterMs: Schema.optional(
+    Schema.Number.annotate({
+      description:
+        "Server-requested Retry-After wait in milliseconds from a 429/503 response; absent when no valid hint was sent.",
+    }),
+  ),
   trustCause: Schema.optional(HttpTrustErrorKind),
   /** Transfer attempts begun through HttpClient, including client-side rejections; redirects add none. Absent when no transfer began. */
   attempts: Schema.optional(Schema.Int),

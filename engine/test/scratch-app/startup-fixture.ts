@@ -1,9 +1,24 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { appStorageActivationMember } from "@lando/container-runtime/provider-assembly";
 import { makeLandoPaths } from "@lando/paths";
-import type { EventError, LandofileValidationError, ScratchAppError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, type AppPlan, GlobalConfig, type ServicePlan } from "@lando/sdk/schema";
+import {
+  type EventError,
+  type LandofileValidationError,
+  ProviderUnavailableError,
+  type ScratchAppError,
+} from "@lando/sdk/errors";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  type AppliedAppPlan,
+  GlobalConfig,
+  type ServicePlan,
+  appliedPlanRecord,
+  planAppIdentity,
+} from "@lando/sdk/schema";
 import {
   AppPlanner,
   ConfigService,
@@ -40,6 +55,7 @@ import { testEnvironmentResolverLayer } from "../environment-values.ts";
 import { emptySnapshotsLayer } from "../operations/data-mover-support.ts";
 import { plan, web } from "../operations/start-progress-topology-support.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
+import { podmanStorage } from "../support/podman-storage.ts";
 
 interface StartupFixtureOptions {
   readonly runtimeCwd?: false;
@@ -57,11 +73,15 @@ interface StartupFixtureOptions {
   readonly web?: Partial<Pick<ServicePlan, "dotenv" | "environment">>;
   /** Model a replaced volume whose planful removal is skipped. */
   readonly changedVolume?: boolean;
+  readonly strictStorage?: boolean;
 }
 
 export const withStartupFixture = async (
   overrides: Partial<
-    Pick<RuntimeProviderShape, "inspect" | "exec" | "execStream" | "apply" | "ensureReady" | "previewApply">
+    Pick<
+      RuntimeProviderShape,
+      "inspect" | "exec" | "execStream" | "runEphemeralService" | "apply" | "ensureReady" | "previewApply"
+    >
   >,
   use: (fixture: Awaited<ReturnType<typeof makeFixture>>) => Promise<void>,
   options: StartupFixtureOptions = {},
@@ -105,6 +125,7 @@ const makeFixture = async (
     web: webOverrides,
     changedVolume,
     runtimeCwd,
+    strictStorage,
   }: StartupFixtureOptions,
 ) => {
   const sourceRoot = AbsolutePath.make(join(root, "source"));
@@ -115,9 +136,15 @@ const makeFixture = async (
   const events: LandoEvent[] = [];
   const destroyed: string[] = [];
   const applied: AppPlan[] = [];
+  const receipts = new Map<AppId, AppliedAppPlan>();
+  let inventory: AppPlan | undefined;
+  const nativeCalls: string[] = [];
+  const marker = podmanStorage("unix:///scratch/podman.sock").identity;
+  let connectedMarker: typeof marker | undefined;
   const base = makeAppPlanFixture({
     ...plan,
     root: sourceRoot,
+    identity: planAppIdentity({ root: sourceRoot }),
     routes:
       router === undefined
         ? []
@@ -148,18 +175,80 @@ const makeFixture = async (
     primaryService: plan.primaryService,
   });
   const source: AppPlan = routes === undefined ? base : { ...base, routes };
+  const { apply, ...otherOverrides } = overrides;
   const provider: RuntimeProviderShape = {
     ...TestRuntimeProvider,
+    id: source.provider,
     setup: () => Effect.die("Host setup is forbidden in scratch startup tests"),
     planHostChanges: () => Effect.die("Host setup planning is forbidden in scratch startup tests"),
     apply: (plan, options) =>
       Effect.sync(() => {
-        applied.push(plan);
-      }).pipe(Effect.andThen(TestRuntimeProvider.apply(plan, options))),
-    bringDown: (target, options) =>
+        inventory = plan;
+        if (apply === undefined) applied.push(plan);
+      }).pipe(
+        Effect.andThen(() => (apply ?? TestRuntimeProvider.apply)(plan, options)),
+        Effect.tap(() =>
+          Effect.sync(() => {
+            receipts.set(
+              plan.id,
+              appliedPlanRecord({ ...plan, ...(strictStorage ? { engineIdentity: marker } : {}) }),
+            );
+          }),
+        ),
+      ),
+    ...(strictStorage
+      ? {
+          ...appStorageActivationMember((_plan, body) =>
+            Effect.sync(() => {
+              connectedMarker = marker;
+            }).pipe(Effect.andThen(body)),
+          ),
+          readEngineIdentity: Effect.sync(() => connectedMarker),
+        }
+      : {}),
+    cleanupOwnedResources: (_root, options) =>
       Effect.sync(() => {
-        if (options.removeState === true) destroyed.push(String(target.app));
-        return {
+        const volumesRemoved = { data: 0, cache: 0 };
+        if (inventory !== undefined && options.appIds?.includes(inventory.id)) {
+          nativeCalls.push("inventory cleanup");
+          if (changedVolume === true && options.volumes)
+            return {
+              servicesRemoved: [],
+              networksRemoved: 0,
+              volumesRemoved,
+              skipped: [
+                {
+                  appId: inventory.id,
+                  kind: "volume" as const,
+                  resource: "data",
+                  reason: "volume changed after enumeration",
+                },
+              ],
+            };
+          if (!receipts.has(inventory.id)) destroyed.push(inventory.id);
+          inventory = undefined;
+        }
+        return { servicesRemoved: [], networksRemoved: 0, volumesRemoved };
+      }),
+    bringDown: (target, options) =>
+      Effect.suspend(() => {
+        if (strictStorage && !receipts.has(target.app) && inventory?.id !== target.app) {
+          nativeCalls.push("unproven bringDown");
+          return Effect.fail(
+            new ProviderUnavailableError({
+              providerId: "lando",
+              operation: "storage-identity",
+              message: "No recorded ownership for native bringDown.",
+              remediation: "Keep ownership records until the storage marker can be verified.",
+            }),
+          );
+        }
+        nativeCalls.push("bringDown");
+        if (options.removeState === true) {
+          destroyed.push(String(target.app));
+          receipts.delete(target.app);
+        }
+        return Effect.succeed({
           kind: "removed" as const,
           containers: [],
           volumesRemoved: { data: 0, cache: 0 },
@@ -175,15 +264,33 @@ const makeFixture = async (
                 ],
               }
             : {}),
-        };
+        });
       }),
-    ...overrides,
+    ...otherOverrides,
   };
   const providers = Layer.succeed(
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([source.provider]),
-      select: () => Effect.succeed(provider),
+      select: (target) =>
+        Effect.succeed({
+          ...provider,
+          id: typeof target === "string" ? target : (target?.provider ?? source.provider),
+        }),
+      readAppliedPlanStrict: ({ id }) => Effect.sync(() => receipts.get(id)),
+      pruneAppliedPlan: (provider, { appId, appRoot }) =>
+        Effect.sync(() => {
+          const receipt = receipts.get(appId);
+          if (receipt?.provider !== provider || receipt.root !== appRoot) return { status: "kept" as const };
+          receipts.delete(appId);
+          return { status: "removed" as const };
+        }),
+      resourceOwnership: (providerId, root) =>
+        Effect.sync(() =>
+          inventory?.root === root && inventory.provider === providerId
+            ? { ...planAppIdentity(inventory), providerId, appIds: [inventory.id] }
+            : undefined,
+        ),
     }),
   );
   const registry = ScratchRegistry.of({
@@ -272,6 +379,18 @@ const makeFixture = async (
     events,
     destroyed,
     applied,
+    nativeCalls,
+    readMarker: provider.readEngineIdentity ?? Effect.succeed(undefined),
+    replaceStorage: () => {
+      connectedMarker = podmanStorage(marker.endpoint, true).identity;
+    },
+    makeReceiptPreMarker: (id: string) => {
+      const key = AppId.make(id);
+      const receipt = receipts.get(key);
+      if (receipt === undefined) throw new Error(`Scratch ${id} has no receipt`);
+      const { engineIdentity: _engineIdentity, ...unbound } = receipt;
+      receipts.set(key, unbound);
+    },
     dependencies,
     layer: Scratch.layer.pipe(Layer.provideMerge(dependencies)),
   };

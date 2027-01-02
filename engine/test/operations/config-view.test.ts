@@ -70,7 +70,7 @@ for (const [key, value] of [
   test(`get returns ${key} when set persisted a map`, async () => {
     await run({ subcommand: "set", key, value: JSON.stringify(value), type: "json" });
     const result = await run({ subcommand: "get", key });
-    expect(result.value).toEqual(value);
+    expect(result.subcommand === "get" ? result.value : undefined).toEqual(value);
     const encoded = Schema.encodeSync(ConfigResultSchema)(result);
     expect("value" in encoded ? encoded.value : undefined).toEqual(value);
   });
@@ -78,12 +78,12 @@ for (const [key, value] of [
     const written = await run({ subcommand: "set", key, value: JSON.stringify(value), type: "json" });
     const result = await run({});
     const field = key === "serviceDefaults.environment" ? "environment" : "labels";
-    expect(result.config?.serviceDefaults?.[field]).toEqual(value);
+    expect("config" in result ? result.config?.serviceDefaults?.[field] : undefined).toEqual(value);
     expect(Schema.encodeSync(ConfigResultSchema)(result)).toMatchObject({
       config: { serviceDefaults: { [field]: value } },
     });
     const encoded = Schema.encodeSync(ConfigResultSchema)(written);
-    expect("value" in encoded ? encoded.value : undefined).toEqual(value);
+    expect(encoded).not.toHaveProperty("value");
   });
 }
 
@@ -96,8 +96,9 @@ test("view excludes persisted internal bookkeeping when loading effective config
   // When
   const result = await run({});
   // Then
-  expect(result.config).not.toHaveProperty("setup");
-  expect(result.config).toMatchObject({
+  const config = "config" in result ? result.config : undefined;
+  expect(config).not.toHaveProperty("setup");
+  expect(config).toMatchObject({
     telemetry: { enabled: false },
     serviceDefaults: { environment: { TEAM: "platform" } },
   });
@@ -109,7 +110,7 @@ test("view includes hostEvents written in config.yml", async () => {
     'hostEvents:\n  pre-start:\n    - cmd: echo host\n      service: ":host"\n',
   );
   const result = await run({});
-  expect(result.config?.hostEvents).toEqual({
+  expect("config" in result ? result.config?.hostEvents : undefined).toEqual({
     "pre-start": [{ cmd: "echo host", service: ":host" }],
   });
 });
@@ -120,7 +121,7 @@ test("get projects telemetry without the full config tree", async () => {
   // When
   const result = await run({ subcommand: "get", key: "telemetry.enabled" });
   // Then
-  expect(result.value).toBe(false);
+  expect(result.subcommand === "get" ? result.value : undefined).toBe(false);
   expect(Schema.encodeSync(ConfigResultSchema)(result)).toEqual({
     subcommand: "get",
     key: "telemetry.enabled",

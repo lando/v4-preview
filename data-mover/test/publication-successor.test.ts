@@ -46,16 +46,16 @@ test.each(["foreign", "adopted volume", "missing proof", "redirected import", "s
     withCatalog(async (f) => {
       const { provider, read, record, connection, mutations, engine } = await interrupted(f);
       const redirected = client(f);
-      redirected.connection.hostname = "foreign";
-      if (when === "foreign") connection.hostname = "foreign";
+      redirected.connection.replace();
+      if (when === "foreign") connection.replace();
       if (when === "adopted volume") {
         engine.assets.volumes.set(store.store, { Name: store.store, Driver: "local" });
-        connection.hostname = "foreign";
+        connection.replace();
       }
-      if (when === "missing proof") connection.hostname = "";
+      if (when === "missing proof") connection.removeMarker();
       if (when === "switch during staging") {
         engine.observers.set("container.attach", () => {
-          connection.hostname = "foreign";
+          connection.replace();
         });
       }
       const mover = f.mover(
@@ -117,10 +117,10 @@ test.each(["original", "redirected", "switch during attach"])(
     withCatalog(async (f) => {
       const { provider, read, record } = await interrupted(f);
       const loader = client(f);
-      if (when === "redirected") loader.connection.hostname = "foreign";
+      if (when === "redirected") loader.connection.replace();
       if (when === "switch during attach") {
         loader.engine.observers.set("container.attach", () => {
-          loader.connection.hostname = "foreign";
+          loader.connection.replace();
         });
       }
       const result = await Effect.runPromiseExit(
@@ -137,7 +137,7 @@ test.each(["original", "redirected", "switch during attach"])(
           operation: "restoreVolume",
         });
       }
-      if (when === "switch during attach") expect(loader.connection.hostname).toBe("foreign");
+      if (when === "switch during attach") expect(loader.connection.changed()).toBe(true);
       expect(await read()).toEqual(when === "original" ? null : record);
     }),
 );
@@ -154,7 +154,7 @@ test.each(["beforeCommit", "onCommitting"] as const)(
           .upgradeVolume(store, () => Effect.void, {
             expectedGeneration: generation,
             [phase]: Effect.sync(() => {
-              importer.connection.hostname = "foreign";
+              importer.connection.replace();
             }),
           })
           .pipe(Effect.result),
@@ -174,7 +174,7 @@ test("a volume-to-volume import cannot reconcile through a redirected source hel
   withCatalog(async (f) => {
     const { provider, read, record } = await interrupted(f);
     const source = client(f);
-    source.connection.hostname = "foreign";
+    source.connection.replace();
     const mover = f.mover({ ...provider, exportVolume: source.plane.exportVolume });
     const result = await runScoped(mover.transfer(transfer).pipe(Effect.result));
     expect(result._tag).toBe("Failure");
@@ -190,7 +190,7 @@ test("an archive restore cannot use a target generation from a switched listing 
     );
     const listing = client(f);
     listing.engine.observers.set("volume.list", () => {
-      listing.connection.hostname = "foreign";
+      listing.connection.replace();
     });
     const mover = f.mover({ ...provider, listVolumes: listing.plane.listVolumes });
     const result = await runScoped(mover.restore(handle, store).pipe(Effect.result));
@@ -206,7 +206,7 @@ test.each(["mounted witness", "holders"])("upgrade cannot recheck %s on a redire
     const { engine, plane, connection, mutations } = client(f);
     engine.seedContainer("db", { Image: "fixture", HostConfig: { Binds: [`${store.store}:/data`] } });
     engine.assets.volumes.set(store.store, { Name: store.store, Driver: "local" });
-    connection.hostname = "foreign";
+    connection.replace();
     const beforeCommit =
       step === "holders"
         ? plane.volumeHolders(store).pipe(Effect.asVoid)
@@ -234,7 +234,7 @@ test.each(["mounted witness", "holders"])("upgrade cannot recheck %s on a redire
 test("an unbound predecessor needs no new engine identity observation", () =>
   withCatalog(async (f) => {
     const { provider, read, connection } = await interrupted(f, false);
-    connection.hostname = "";
+    connection.removeMarker();
     await runScoped(
       f.mover(provider).upgradeVolume(store, () => Effect.void, { expectedGeneration: generation }),
     );

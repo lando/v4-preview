@@ -11,6 +11,7 @@ import {
 } from "./inspection-schema.ts";
 import { ContextRoot, languageCodes } from "./language/errors.ts";
 import { planError } from "./plan-errors.ts";
+import { unsupportedFeatures } from "./planning/compatibility.ts";
 import { PlanningCode } from "./planning/errors.ts";
 
 // ==== Planning input: one simulated or supplied event. CLI and library share it.
@@ -101,15 +102,7 @@ export const WorkflowTrigger = Schema.Struct({
   crons: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export const FeatureFinding = Schema.Struct({
-  feature: Schema.Literals([
-    "concurrency",
-    "environment",
-    "snapshot",
-    "oidc-token",
-    "reusable-workflow",
-    "composite-action",
-    "step-kind",
-  ]),
+  feature: Schema.Literals(unsupportedFeatures.map(({ feature }) => feature)),
   scope: Schema.Literals(["workflow", "job", "step"]),
   source: SourceLocation,
   assessment: Schema.Literal("unsupported"),

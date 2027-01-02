@@ -10,11 +10,11 @@ const TinyResultSchema = Schema.Struct({ name: Schema.String });
 const decodeEnvelope = (line: string) => Schema.decodeUnknownSync(CommandResultEnvelope)(JSON.parse(line));
 
 beforeEach(() => {
-  process.exitCode = undefined;
+  process.exitCode = 0;
 });
 
 afterEach(() => {
-  process.exitCode = undefined;
+  process.exitCode = 0;
 });
 
 describe("runWithRendererHandling jqExpression", () => {

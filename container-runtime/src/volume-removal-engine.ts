@@ -20,7 +20,7 @@ import {
   withPublicationEngine,
 } from "./snapshot-engine.ts";
 import type { TeardownVolumeRuntime } from "./teardown-volumes.ts";
-import { type RemovalProof, volumeCleanupAdvice } from "./volume-settlement.ts";
+import { type RemovalProof, isUnboundNativePublication, volumeCleanupAdvice } from "./volume-settlement.ts";
 
 export { settleVolumeRecords } from "./volume-settlement.ts";
 
@@ -69,6 +69,7 @@ export const volumeRemovalEngine = Effect.fnUntraced(function* (providerId: stri
   if (Option.isNone(state)) return yield* refusal();
   const read = readVolumePublication(state.value, key).pipe(mapFailures(refusal));
   const record = yield* read;
+  if (isUnboundNativePublication(record)) return yield* refusal();
   if (
     record?.engine &&
     (record.providerId !== providerId ||

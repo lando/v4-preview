@@ -1,5 +1,5 @@
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
-import { PluginPackageOperationError } from "@lando/sdk/errors";
+import { DownloadFetchError, PluginPackageOperationError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import type { BunChildNetworkPolicyError } from "./bun-child-network-policy";
@@ -43,6 +43,23 @@ export const redactPluginPackageError = Effect.fnUntraced(function* (
     remaining -= Buffer.byteLength(safe) + (retained.length === 1 ? 0 : 1);
   }
   const detail = retained.length === 0 ? undefined : retained.join("\n");
+  const redactedCause =
+    error.cause instanceof DownloadFetchError
+      ? new DownloadFetchError({
+          message: redactor.redactString(error.cause.message),
+          urlOrigin: redactor.redactString(error.cause.urlOrigin),
+          reason: error.cause.reason,
+          transportCode:
+            error.cause.transportCode === undefined
+              ? undefined
+              : redactor.redactString(error.cause.transportCode),
+          status: error.cause.status,
+          retryAfterMs: error.cause.retryAfterMs,
+          trustCause: error.cause.trustCause,
+          attempts: error.cause.attempts,
+          remediation: redactor.redactString(error.cause.remediation),
+        })
+      : undefined;
   return new PluginPackageOperationError({
     message: redactor.redactString(error.message),
     remediation: redactor.redactString(error.remediation),
@@ -52,6 +69,8 @@ export const redactPluginPackageError = Effect.fnUntraced(function* (
     cwd: redactor.redactString(error.cwd),
     ...(error.exitCode === undefined ? {} : { exitCode: error.exitCode }),
     ...(detail === undefined ? {} : { detail }),
+    ...(error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }),
+    ...(redactedCause === undefined ? {} : { cause: redactedCause }),
   });
 });
 

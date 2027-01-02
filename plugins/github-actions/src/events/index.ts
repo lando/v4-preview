@@ -20,6 +20,7 @@ export interface EventFilter {
   readonly source: LanguageSource;
 }
 export interface InputDefinition {
+  readonly source?: LanguageSource;
   readonly type: "boolean" | "number" | "string" | "choice" | "environment";
   readonly required: boolean;
   readonly default?: string | number | boolean;
@@ -57,6 +58,11 @@ export type NotMatchedReason =
   | "schedule-not-declared";
 export type UndeterminedReason = "changed-files-required" | "schedule-required" | "filter-unsupported";
 export type TriggerDecision =
+  | {
+      readonly status: "invalid";
+      readonly reason: "ref-required" | "base-ref-required" | "invalid-options";
+      readonly source: LanguageSource;
+    }
   | { readonly status: "matched"; readonly reason: "event-matched"; readonly source: LanguageSource }
   | { readonly status: "not-matched"; readonly reason: NotMatchedReason; readonly source: LanguageSource }
   | {
@@ -168,17 +174,20 @@ const decide = (trigger: EventTrigger, request: EventRequest, budget: FilterBudg
         ? matched
         : notMatched("schedule-not-declared", trigger.source);
     case "pull_request": {
+      if (!request.baseRef) return { status: "invalid", reason: "base-ref-required", source: trigger.source };
+      if (!request.activity) return { status: "invalid", reason: "invalid-options", source: trigger.source };
       const types = trigger.filters.types;
-      if (!(types?.patterns ?? defaultActivities).includes(request.activity ?? ""))
+      if (!(types?.patterns ?? defaultActivities).includes(request.activity))
         return notMatched("activity-filter", types?.source ?? trigger.source);
       return (
-        refFilters(trigger, "branch", request.baseRef ?? "", budget) ??
+        refFilters(trigger, "branch", request.baseRef, budget) ??
         pathFilters(trigger, request.changedFiles, budget) ??
         matched
       );
     }
     case "push": {
-      const ref = request.ref ?? "";
+      const ref = request.ref;
+      if (!ref) return { status: "invalid", reason: "ref-required", source: trigger.source };
       const tag = ref.startsWith("refs/tags/");
       const name = ref.slice(tag ? "refs/tags/".length : "refs/heads/".length);
       // Tags and pushes of more than 1,000 commits bypass only the path filters.

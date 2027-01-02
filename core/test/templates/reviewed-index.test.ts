@@ -5,9 +5,10 @@ import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { makeJsonRenderer, makePlainRenderer } from "@lando/renderer/runtime";
-import { InteractionService, Renderer } from "@lando/sdk/services";
+import { InteractionService, OnlineAcquisition, Renderer } from "@lando/sdk/services";
+import { CurrentTaskDetail } from "@lando/sdk/task-progress";
 import { layerAt } from "@lando/state-store";
-import { Deferred, Effect, Fiber, Layer } from "effect";
+import { Deferred, Effect, Fiber, Layer, Queue } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { TestClock } from "effect/testing";
@@ -136,6 +137,103 @@ test("a temporary server error uses the cached index and otherwise reports the s
   await site.cache();
   const { index } = await Effect.runPromise(loading);
   expect(index.lookup("static-site").status).toBe("found");
+});
+
+test("retries HTTP 429 honoring Retry-After under OnlineAcquisition when no fallback exists", async () => {
+  await using site = await fixture();
+  let calls = 0;
+  const notices = Effect.runSync(Queue.unbounded<string>());
+  const rateLimitedThenOk = HttpClient.make((request) =>
+    Effect.sync(() => {
+      calls += 1;
+      if (calls === 1) {
+        return HttpClientResponse.fromWeb(
+          request,
+          new Response("rate limited", { status: 429, headers: { "retry-after": "5" } }),
+        );
+      }
+      return HttpClientResponse.fromWeb(request, new Response(reviewed));
+    }),
+  );
+
+  let callsBeforeWait = -1;
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        site
+          .withClient(rateLimitedThenOk)(loadReviewedIndex(undefined, () => false))
+          .pipe(
+            Effect.provideService(OnlineAcquisition, true),
+            Effect.provideService(CurrentTaskDetail, (detail) =>
+              Queue.offer(notices, detail).pipe(Effect.asVoid),
+            ),
+          ),
+      );
+      const notice = yield* Queue.take(notices);
+      expect(notice).toBe("Waiting 5 seconds before retrying reviewed template index (attempt 2 of 3).");
+      yield* TestClock.adjust("4 seconds");
+      callsBeforeWait = calls;
+      yield* TestClock.adjust("1 second");
+      return yield* Fiber.join(fiber);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  expect(callsBeforeWait).toBe(1);
+  expect(calls).toBe(2);
+  expect(result.index.lookup("static-site").status).toBe("found");
+});
+
+test("fails fast with retryAfterMs when Retry-After exceeds the 15 s index deadline, and skips retry when a fallback exists", async () => {
+  await using site = await fixture();
+  let overDeadlineCalls = 0;
+  const overDeadline = HttpClient.make((request) =>
+    Effect.sync(() => {
+      overDeadlineCalls += 1;
+      return HttpClientResponse.fromWeb(
+        request,
+        new Response("rate limited", { status: 429, headers: { "retry-after": "20" } }),
+      );
+    }),
+  );
+
+  const error = await Effect.runPromise(
+    Effect.flip(
+      site
+        .withClient(overDeadline)(loadReviewedIndex(undefined, () => false))
+        .pipe(Effect.provideService(OnlineAcquisition, true)),
+    ).pipe(Effect.provide(TestClock.layer())),
+  );
+  expect(overDeadlineCalls).toBe(1);
+  expect(error).toMatchObject({
+    _tag: "TemplateSourceError",
+    kind: "index-unavailable",
+    reason: "http-status",
+    retryAfterMs: 20_000,
+    remediation: "The origin asked Lando to wait 20 seconds before retrying; wait at least that long.",
+  });
+
+  await site.cache();
+  let fallbackCalls = 0;
+  const shortRetryAfter = HttpClient.make((request) =>
+    Effect.sync(() => {
+      fallbackCalls += 1;
+      return HttpClientResponse.fromWeb(
+        request,
+        new Response("rate limited", { status: 429, headers: { "retry-after": "5" } }),
+      );
+    }),
+  );
+  const fallbackResult = await Effect.runPromise(
+    site
+      .withClient(shortRetryAfter)(loadReviewedIndex(undefined, () => true))
+      .pipe(Effect.provideService(OnlineAcquisition, true), Effect.provide(TestClock.layer())),
+  );
+  expect(fallbackCalls).toBe(1);
+  expect(fallbackResult.index.lookup("static-site").status).toBe("found");
+  expect(fallbackResult.staleBecause).toMatchObject({
+    _tag: "TemplateSourceError",
+    retryAfterMs: 5_000,
+  });
 });
 
 test.each([

@@ -17,6 +17,7 @@ export const cleanupAgentRelayState = Effect.fnUntraced(
       {
         kind,
         privateFileAccess,
+        preserveRetained: intent === "retire",
         ...(paths === undefined ? {} : { paths }),
       },
       intent,

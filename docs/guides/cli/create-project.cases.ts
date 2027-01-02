@@ -731,6 +731,67 @@ version: 1.0.0
       }),
   },
   {
+    id: "reviewed-index-retry-after",
+    reason:
+      "Retry transient reviewed-index 429 responses within budget and fail fast with retryAfterMs above it.",
+    tags: ["cli", "template"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const counts = new Map<string, number>();
+        const { origin, env } = yield* serveTrusted(context.testDir, (request) => {
+          const { pathname } = new URL(request.url);
+          const count = (counts.get(pathname) ?? 0) + 1;
+          counts.set(pathname, count);
+          if (pathname === "/retry.json") {
+            return count === 1
+              ? new Response("rate limited", { status: 429, headers: { "retry-after": "1" } })
+              : Response.json({ schemaVersion: 1, entries: [] });
+          }
+          return new Response("rate limited", { status: 429, headers: { "retry-after": "30" } });
+        });
+
+        const retried = yield* context.runCli(
+          [
+            "create",
+            "index:missing-demo",
+            "--index-url",
+            `${origin}/retry.json`,
+            "--describe",
+            "--format=json",
+          ],
+          { env },
+        );
+        expect(retried.exitCode).toBe(1);
+        expect(counts.get("/retry.json")).toBe(2);
+        expect(JSON.parse(retried.stdout).error).toMatchObject({
+          _tag: "TemplateSourceError",
+          kind: "index-missing",
+        });
+
+        const overBudget = yield* context.runCli(
+          [
+            "create",
+            "index:missing-demo",
+            "--index-url",
+            `${origin}/over-budget.json`,
+            "--describe",
+            "--format=json",
+          ],
+          { env },
+        );
+        expect(overBudget.exitCode).toBe(1);
+        expect(counts.get("/over-budget.json")).toBe(1);
+        expect(JSON.parse(overBudget.stdout).error).toMatchObject({
+          _tag: "TemplateSourceError",
+          kind: "index-unavailable",
+          reason: "http-status",
+          retryAfterMs: 30_000,
+          remediation: expect.stringContaining("wait 30 seconds"),
+        });
+      }),
+  },
+  {
     tags: ["cli", "template"],
     layer: "scenario",
     platforms: ["linux", "darwin"],

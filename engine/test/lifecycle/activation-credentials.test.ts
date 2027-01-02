@@ -6,7 +6,7 @@ import { databaseAdminSeedPath, makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { FailureRoleAnnotation, mergeFailure, taggedErrorJson } from "@lando/sdk/command-result";
 import { mssqlBootRecoveredFragment } from "@lando/sdk/database-creds";
-import { ProviderInternalError, StateStoreError } from "@lando/sdk/errors";
+import { ExecutionSessionClosedError, ProviderInternalError, StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, type AppPlan, ServiceName } from "@lando/sdk/schema";
 import {
   type CommandSpec,
@@ -1845,4 +1845,17 @@ test("keeps public default passwords out of substring redaction", async () => {
   await run("started");
   const secrets = await Effect.runPromise(redaction.forProfile("secrets"));
   expect(secrets.redactString("Run lando start for lando_admin.")).toBe("Run lando start for lando_admin.");
+});
+
+test("a closed session survives credential attempt classification unchanged", async () => {
+  const closed = new ExecutionSessionClosedError({ message: "Closed.", remediation: "Open a new session." });
+  const attempt = Effect.gen(function* () {
+    const clock = yield* makeCredentialClock({ budgetMs: 10000, startupBudgetMs: 10000 });
+    return yield* boundCredentialAttempt({ providerId: "fixture", clock, work: () => Effect.fail(closed) });
+  });
+  expect(
+    await Effect.runPromise(
+      Effect.flip(attempt).pipe(Effect.provideService(RedactionService, makeRedactionService())),
+    ),
+  ).toBe(closed);
 });

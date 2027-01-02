@@ -13,7 +13,7 @@ import {
 } from "@lando/sdk/yaml";
 import { Result } from "effect";
 import { setAtPath } from "./dot-path";
-import { unsupported } from "./unsupported-edit";
+import { documentTooLarge, unsupported } from "./unsupported-edit";
 import { fragment } from "./yaml-fragment";
 import { authoredTreesEqual } from "./yaml-verify";
 
@@ -93,6 +93,7 @@ export const projectDefinitionEdit = (
     }
   } catch (error) {
     if (!(error instanceof YamlReadError)) throw error;
+    if (error.problem.code === "size") return Result.fail(documentTooLarge(error.problem.limit));
     return refuse("The edit would invalidate a YAML reference or exceed the document's projection limits.");
   }
   return Result.succeed(undefined);

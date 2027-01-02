@@ -5,10 +5,7 @@ import {
   assembleContainerRuntimeProvider,
   makeAppliedPlanServiceList,
 } from "@lando/container-runtime/container-provider";
-import {
-  preflightDataRootPurge,
-  preflightDataRootPurgeRecords,
-} from "@lando/container-runtime/data-root-purge";
+import { preflightDataRootPurgeRecords } from "@lando/container-runtime/data-root-purge";
 import { libpodPullDialect, libpodWaitDialect } from "@lando/container-runtime/dialect";
 import type {
   EngineHttpRequest,
@@ -20,7 +17,6 @@ import { buildImagePullRequest, parseImagePullFrame } from "@lando/container-run
 import type { ResolveContainerHelper } from "@lando/container-runtime/log-source-binding";
 import { serviceContainerName } from "@lando/container-runtime/plan";
 import { makePodmanApiClient as makeRuntimePodmanApiClient } from "@lando/container-runtime/podman/api-client";
-import { bringDown as runtimeBringDown } from "@lando/container-runtime/podman/bring-down";
 import {
   type BringUpOptions,
   podmanVolumeCreationLabels,
@@ -31,6 +27,7 @@ import { parseContainerEventPayloads } from "@lando/container-runtime/podman/con
 import type { MachineSshBridgeHost } from "@lando/container-runtime/podman/machine-ssh-bridge";
 import { makeMachineSshBridge } from "@lando/container-runtime/podman/machine-ssh-bridge";
 import { prepareManagedRuntimeDir } from "@lando/container-runtime/podman/managed-runtime-dir";
+import { makePodmanStorageIdentity } from "@lando/container-runtime/podman/storage-identity";
 import {
   MINIMUM_PODMAN_VERSION,
   podmanVersionMeetsFloor,
@@ -46,6 +43,7 @@ import {
   noPlanErrorFactory,
   providerHostInputs,
 } from "@lando/container-runtime/provider-assembly";
+import { preflightRecordedPurge } from "@lando/container-runtime/purge-placement";
 import { runtimeDiagnosticContext, withApiReason } from "@lando/container-runtime/redact";
 import { inspectPodmanSnapshot } from "@lando/container-runtime/snapshot-images";
 import { runtimeLayoutPaths } from "@lando/paths";
@@ -370,7 +368,7 @@ const readFreshPlanForTeardown = Effect.fnUntraced(function* (input: {
 }): Effect.fn.Return<AppPlanBase | undefined, ProviderUnavailableError | AppliedStateVersionError> {
   const { providerId, state, target, requireReceipt, resolveCachedPlan } = input;
   if (state === undefined) {
-    if (!requireReceipt) return target.plan ?? (yield* resolveCachedPlan(target.app));
+    if (!requireReceipt) return yield* resolveCachedPlan(target.app);
     return yield* Effect.fail(
       new ProviderUnavailableError({
         providerId,
@@ -400,7 +398,7 @@ const readFreshPlanForTeardown = Effect.fnUntraced(function* (input: {
       }),
     );
   }
-  if (prior.status === "missing") return target.plan;
+  if (prior.status === "missing") return undefined;
   if (target.plan !== undefined && prior.plan.root !== target.plan.root) {
     return yield* Effect.fail(
       new ProviderUnavailableError({
@@ -602,6 +600,10 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
     ...(options._catatonitPackage === undefined ? {} : { _catatonitPackage: options._catatonitPackage }),
   };
   const managedEnsure = makeManagedRuntimeEnsure(managedDeps);
+  const podmanStorage =
+    podmanApi === undefined ? undefined : makePodmanStorageIdentity(podmanApi, socketPath ?? "", LANDO_CTX);
+  // Reading identity observes a reachable store; it does not start the managed runtime.
+  const readEngineIdentity = podmanStorage?.read().pipe(Effect.catch(() => Effect.succeed(undefined)));
   const windowsPublished = makeWindowsPublishedLifecycle({
     providerId,
     platform,
@@ -621,9 +623,13 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
       ...managedDeps,
       canEnsure: managedEnsure.canEnsure,
       hasExplicitPodmanApi: options.podmanApi !== undefined,
+      ...(readEngineIdentity === undefined ? {} : { readEngineIdentity }),
     });
     const privateStorageReclaim =
-      shouldManageRuntime && family === "linux" && socketPath !== undefined && podmanApi !== undefined;
+      shouldManageRuntime &&
+      family === "linux" &&
+      podmanApi !== undefined &&
+      readEngineIdentity !== undefined;
     const baseCapabilities = {
       ...resolvedBaseCapabilities,
       ...(privateStorageReclaim ? { privateStorageReclaim: true as const } : {}),
@@ -716,6 +722,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
             daemonUrl: socketPath,
           }),
       ...(engineIdentity === undefined ? {} : { engineIdentity }),
+      ...(podmanStorage === undefined ? {} : { podmanStorage }),
       userDataRoot: options.userDataRoot,
       env: effectiveEnv,
       ...(options.eventService === undefined ? {} : { eventService: options.eventService }),
@@ -767,7 +774,10 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
               }),
         resolveBringDownPlan: (target, { resolvePlan }) =>
           freshPlanFor(target, false, resolvePlan).pipe(
-            Effect.map((plan) => ({ plan, ...(plan === undefined ? {} : { recordedPlan: plan }) })),
+            Effect.map((recordedPlan) => ({
+              plan: recordedPlan ?? target.plan,
+              ...(recordedPlan === undefined ? {} : { recordedPlan }),
+            })),
           ),
       },
       serviceOverrides: {
@@ -807,7 +817,9 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
       platform,
       shouldManageRuntime,
       ctx: LANDO_CTX,
-      ...(podmanApi === undefined ? {} : { podmanApi }),
+      ...(podmanApi === undefined || readEngineIdentity === undefined
+        ? {}
+        : { podman: { api: podmanApi, readEngineIdentity } }),
       ...(options.appliedPlanState === undefined ? {} : { appliedPlanState: options.appliedPlanState }),
       ensureEffect: managedEnsure.ensureEffect,
     });
@@ -856,7 +868,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
           ctx: LANDO_CTX,
           platform,
           runtimeStorageDir: options.runtimeStorageDir,
-          socketPath,
+          readEngineIdentity,
         })
       : {};
 
@@ -868,6 +880,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
         platform,
         runtimeIdentity: socketPath ?? `lando:${platform}`,
         ...(engineIdentity === undefined ? {} : { engineIdentity }),
+        ...(readEngineIdentity === undefined ? {} : { readEngineIdentity }),
         capabilities: {
           ...assembled.capabilities,
           ...(windowsFileSync.supportsPreparedVolume ? { fileSyncTargets: "prepared-volume" as const } : {}),
@@ -965,20 +978,20 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
                   }),
                 );
               }
-              const physicalPlan = yield* windowsPublished.physicalNetworkPlan(plan);
-              return yield* runtimeBringDown(physicalPlan, {
-                adoptionReceipts: yield* planState.ownership.receiptsFor(physicalPlan),
-                ...(podmanApi === undefined ? {} : { api: podmanApi }),
-                ctx: LANDO_CTX,
-                volumes: false,
-                purgeCaches: false,
-              }).pipe(
-                Effect.tap(() => reapPlanExecConmons(runtimeBinDir, physicalPlan)),
-                Effect.map(({ receipts, shutdownObservations }) => ({
-                  containers: receipts,
-                  shutdownObservations,
-                })),
-              );
+              return yield* assembled
+                .bringDownResolved({
+                  app: target.app,
+                  plan,
+                  selectedPlan: target.plan,
+                  recordedPlan: plan,
+                  options: { containers: "remove", volumes: false, removeState: false },
+                })
+                .pipe(
+                  Effect.map(({ containers, shutdownObservations }) => ({
+                    containers,
+                    ...(shutdownObservations === undefined ? {} : { shutdownObservations }),
+                  })),
+                );
             }),
           ),
         list: makeAppliedPlanServiceList({
@@ -1076,11 +1089,12 @@ export const plugin = definePlugin({
               reason:
                 "the verified Lando-created machine is removed whole, so its resources are not listed or swept",
             });
-          return yield* preflightDataRootPurge(makeRuntimePodmanApiClient(endpoint, ctx), ctx, {
-            ...input,
-            endpoint,
-            pluginId: PLUGIN_NAME,
-          });
+          return yield* preflightRecordedPurge(
+            ctx,
+            { ...input, pluginId: PLUGIN_NAME },
+            { list: listAppliedPlans, remove: removeAppliedPlan },
+            { api: makeRuntimePodmanApiClient(endpoint, ctx), endpoint, dialect: "podman" },
+          );
         }),
         declaredCapabilities: (platform, arch) =>
           declaredProviderLandoCapabilities(platform, arch, systemDelegatedScopeHost),

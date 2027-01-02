@@ -1,14 +1,27 @@
 import { stepNamesHost } from "@lando/landofile/host-code";
+import type { EnginePlacementRecord } from "@lando/sdk/engine-placement";
 import { MessageInfoEvent } from "@lando/sdk/events";
-import type { AppPlan, EventStepPlan } from "@lando/sdk/schema";
-import { EventService } from "@lando/sdk/services";
+import type { AppPlan, AppRef, EventStepPlan } from "@lando/sdk/schema";
+import { EventService, type RuntimeProviderShape } from "@lando/sdk/services";
 import { DateTime, Effect, Option } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
+import { requireOwningEngine } from "../providers/app-placement.ts";
 import { acceleratedStartStopError } from "./accelerated-start-disposal.ts";
 import { cleanupAppWorkers } from "./destroy-provider.ts";
 import { eventStepLabel } from "./event-step-identity.ts";
 import type { StopPlan } from "./stop-internal.ts";
+
+/** Stop must act on the same status that let its placement check defer an idle marker read. */
+export const observeStopRuntime = Effect.fnUntraced(function* (
+  provider: RuntimeProviderShape,
+  kind: AppRef["kind"],
+  records: readonly (EnginePlacementRecord | undefined)[],
+) {
+  const getStatus = yield* Effect.cached(provider.getStatus);
+  yield* requireOwningEngine({ ...provider, getStatus }, kind, records, "before-preparation");
+  return (yield* getStatus).state;
+});
 
 export const idleStopEventPlan = Effect.fnUntraced(function* (
   plan: AppPlan,

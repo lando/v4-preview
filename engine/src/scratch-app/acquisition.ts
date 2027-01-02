@@ -8,7 +8,8 @@ import {
 } from "@lando/sdk/errors";
 import type { AbsolutePath, AppPlan } from "@lando/sdk/schema";
 import type { EventService, FileSystem } from "@lando/sdk/services";
-import { type Cause, Effect } from "effect";
+import { type Cause, Effect, Exit } from "effect";
+import { type AdmissionError, hasAdmissionFailure } from "../execution/admission.ts";
 import { compensateFailure } from "../lifecycle/failure-compensation.ts";
 import { HeldAppLockKeys } from "../operations/app-mutation-lock.ts";
 import { withRemediation } from "../operations/tooling-start-advice.ts";
@@ -55,7 +56,7 @@ export const withScratchAcquisition = <A, E, R>(
 ) => {
   const { id } = entry;
   const target = { id, instanceRoot };
-  const cleanupFailure = (cause: Cause.Cause<ScratchAppError>) =>
+  const cleanupFailure = (cause: Cause.Cause<ScratchAppError | AdmissionError>) =>
     new ScratchAppError({
       operation: "cleanup",
       scratchId: id,
@@ -71,11 +72,18 @@ export const withScratchAcquisition = <A, E, R>(
         yield* services.registry.upsert("acquire", entry);
         let plan: AppPlan | undefined;
         let retain = keepOnFailure;
+        let denied = false;
         const work = Effect.suspend(() =>
           acquire((validated) => {
             plan = validated;
           }),
         ).pipe(
+          Effect.tapCause((cause) =>
+            Effect.sync(() => {
+              denied = hasAdmissionFailure(cause);
+              if (denied) retain = false;
+            }),
+          ),
           Effect.tapError((error) =>
             Effect.sync(() => {
               // This top-level refusal has no scratch identity to hand back to the caller.
@@ -106,11 +114,12 @@ export const withScratchAcquisition = <A, E, R>(
             : publishCommandWarnings(scratchRetainedWarnings(id, result.skipped), {
                 events: services.events,
               }).pipe(Effect.catchCause(() => Effect.void));
-        const reap = (reason: "acquire-failure" | "scope-close") =>
+        const reap = (reason: "acquire-failure" | "scope-close", skipHooks: boolean) =>
           Effect.suspend(() =>
             services.reap({
               ...target,
               reason,
+              ...(skipHooks ? { skipHooks: true } : {}),
               ...(plan === undefined ? { materializationOnly: true } : { plan }),
             }),
           ).pipe(Effect.tap(warnRetained), Effect.asVoid);
@@ -119,14 +128,16 @@ export const withScratchAcquisition = <A, E, R>(
           Effect.suspend(() =>
             retain
               ? Effect.void
-              : reap("acquire-failure").pipe(
-                  Effect.catchCause((cause) => Effect.fail(cleanupFailure(cause))),
+              : reap("acquire-failure", denied).pipe(
+                  Effect.catchCause((cause) =>
+                    hasAdmissionFailure(cause) ? Effect.failCause(cause) : Effect.fail(cleanupFailure(cause)),
+                  ),
                 ),
           ),
           "cleanup",
         );
         if (!entry.detached) {
-          yield* Effect.addFinalizer(() =>
+          yield* Effect.addFinalizer((exit) =>
             services
               .withLock(
                 target,
@@ -140,7 +151,9 @@ export const withScratchAcquisition = <A, E, R>(
                           .pipe(Effect.catch(() => Effect.succeed(true))),
                   ),
                   Effect.flatMap((owned) =>
-                    owned && !services.retainedIds.has(id) ? reap("scope-close") : Effect.void,
+                    owned && !services.retainedIds.has(id)
+                      ? reap("scope-close", Exit.isFailure(exit) && hasAdmissionFailure(exit.cause))
+                      : Effect.void,
                   ),
                 ),
               )

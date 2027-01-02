@@ -9,6 +9,8 @@ import type { VolumeFill, VolumeImportSpec } from "@lando/sdk/services";
 import { Deferred, Effect, Exit, Fiber, Option, Stream } from "effect";
 import { ContainerTransportError } from "../src/transport-error.ts";
 import { classifyVolumeArchiveCommand } from "../src/volume-archive.ts";
+import { fakeEngineIdentity } from "./support/fake-engine.ts";
+import { fakeStorageUuid, storageMarker, storageMarkerName } from "./support/fake-engine-assets.ts";
 
 const app = AppId.make("bridge-app");
 const store = "data";
@@ -534,16 +536,25 @@ describe("beforeCommit boundary ordering and helper removal", () => {
     const events: string[] = [];
     const liveContainers = new Set<string>();
     const containers = new Map<string, string>();
-    const snapshotDigest = `sha256:${"b".repeat(64)}`;
+    const snapshot = {
+      provider: ProviderId.make("bridge"),
+      engine: fakeEngineIdentity,
+      id: "snap-1",
+      format: "native",
+      digest: `sha256:${"b".repeat(64)}`,
+      sizeBytes: 128,
+    } as const;
     const generation = "vol-gen-1";
 
     const request = (req: DataPlaneHttpRequest) => {
+      if (req.method === "GET" && req.path === `/volumes/${storageMarkerName}`)
+        return Effect.succeed({ status: 200, body: JSON.stringify(storageMarker(fakeStorageUuid)) });
       if (req.path.startsWith("/images/") && req.path.endsWith("/json")) {
         return Effect.succeed({
           status: 200,
           body: JSON.stringify({
-            Id: snapshotDigest,
-            Size: 128,
+            Id: snapshot.digest,
+            Size: snapshot.sizeBytes,
             RepoTags: ["localhost/lando-volume-snapshot:snap-1"],
           }),
         });
@@ -622,7 +633,7 @@ describe("beforeCommit boundary ordering and helper removal", () => {
         }),
     });
 
-    return { plane, events, liveContainers, snapshotDigest, generation };
+    return { plane, events, liveContainers, snapshot, generation };
   };
 
   test("importVolume verifies helper image and removes extract helper before beforeCommit", async () => {
@@ -661,13 +672,7 @@ describe("beforeCommit boundary ordering and helper removal", () => {
       Effect.scoped(
         f.plane.restoreVolume(
           {
-            snapshot: {
-              provider: ProviderId.make("bridge"),
-              id: "snap-1",
-              format: "native",
-              digest: f.snapshotDigest,
-              sizeBytes: 128,
-            },
+            snapshot: f.snapshot,
             target,
             expectedTargetGeneration: f.generation,
             overwrite: true,
@@ -706,13 +711,7 @@ describe("beforeCommit boundary ordering and helper removal", () => {
       Effect.scoped(
         f.plane.restoreVolume(
           {
-            snapshot: {
-              provider: ProviderId.make("bridge"),
-              id: "snap-1",
-              format: "native",
-              digest: f.snapshotDigest,
-              sizeBytes: 128,
-            },
+            snapshot: f.snapshot,
             target,
             expectedTargetGeneration: f.generation,
             overwrite: true,
@@ -749,13 +748,7 @@ describe("beforeCommit boundary ordering and helper removal", () => {
       Effect.scoped(
         native.plane.restoreVolume(
           {
-            snapshot: {
-              provider: ProviderId.make("bridge"),
-              id: "snap-1",
-              format: "native",
-              digest: native.snapshotDigest,
-              sizeBytes: 128,
-            },
+            snapshot: native.snapshot,
             target,
             expectedTargetGeneration: native.generation,
             overwrite: true,
@@ -769,6 +762,7 @@ describe("beforeCommit boundary ordering and helper removal", () => {
       ),
     );
     expect(Exit.isFailure(nativeExit)).toBe(true);
+    expect(native.events).toContain("delete-failed:snapshot-extract");
     expect(nativeBeforeCommit).toBe(0);
   });
 });

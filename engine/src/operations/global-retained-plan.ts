@@ -47,7 +47,7 @@ export const prepareGlobalReplacement = Effect.fn("GlobalApp.prepareReplacement"
   const registry = yield* RuntimeProviderRegistry;
   yield* registry.readAppliedPlanStrict(desired);
   const { plan: placed } = yield* resolveGlobalPlacement();
-  yield* requireOwningEngine(selectedProvider, "global", [placed]);
+  yield* requireOwningEngine(selectedProvider, "global", [placed], "before-preparation");
   const renamed = placed !== undefined && landoNativeAppSlug(placed) !== landoNativeAppSlug(desired);
   const prior = renamed ? undefined : placed;
   if (
@@ -72,6 +72,7 @@ export const prepareGlobalReplacement = Effect.fn("GlobalApp.prepareReplacement"
       }),
     );
   const provider = yield* prepareProvider(selectedProvider);
+  yield* requireOwningEngine(provider, "global", [placed]);
   // `placed` is the whole record, not the observation-filtered view: an absent container must not
   // hide a volume the record still names.
   return { prior, provider, replacement: renamed ? placed : undefined, strictPlan: placed };
@@ -92,8 +93,9 @@ export const retireGlobalReplacement = Effect.fn("GlobalApp.retireReplacement")(
   const registry = yield* Effect.serviceOption(RuntimeProviderRegistry);
   const receipts =
     adopting && Option.isSome(registry)
-      ? adoptionReceiptsFromSummary(
+      ? yield* adoptionReceiptsFromSummary(
           yield* registry.value.resourceOwnership?.(prior.provider, prior.root) ?? Effect.succeed(undefined),
+          provider,
         )
       : [];
   const cleanup = retained.filter(({ name }) =>
@@ -151,9 +153,10 @@ export const reconcileGlobalSiblings = Effect.fn("GlobalApp.reconcileSiblings")(
   const receipts =
     dataRoot === undefined
       ? []
-      : adoptionReceiptsFromSummary(
+      : (yield* adoptionReceiptsFromSummary(
           yield* registry.resourceOwnership?.(desired.provider, desired.root) ?? Effect.succeed(undefined),
-        ).filter(
+          provider,
+        )).filter(
           (receipt) =>
             receipt.providerId === desired.provider &&
             receipt.appRoot === desired.root &&

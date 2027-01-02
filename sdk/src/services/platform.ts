@@ -94,6 +94,12 @@ export class RouterService extends Context.Service<
     ) => Effect.Effect<ProxyApplyResult, ProxyApplyError>;
     readonly removeRoutes: (owner: AppRouteOwner) => Effect.Effect<void, ProxyError>;
     /**
+     * Remove the owner's persisted host route artifacts without contacting the native runtime.
+     * Success proves persisted cleanup, not live route absence. If absent, record-only withdrawal
+     * cannot use this router to prove cleanup.
+     */
+    readonly removeRouteFiles?: (owner: AppRouteOwner) => Effect.Effect<void, ProxyError>;
+    /**
      * Answer every applied app's exact route hostnames (`landoRouterNetworkAliases`) on the private
      * network of each applied app on the router's provider, and leave every other app network, so
      * Lando containers reach the router by public names. The desired state is read under the

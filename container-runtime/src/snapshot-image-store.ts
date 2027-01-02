@@ -149,18 +149,17 @@ export const inspectSnapshotImage = Effect.fnUntraced(function* (
     !Schema.is(ImageSize)(snapshot.sizeBytes)
   )
     return yield* Effect.fail(failure("The saved native snapshot reference is invalid."));
+  if (snapshot.engine === undefined)
+    return yield* new VolumeOperationError({
+      providerId: connection.providerId,
+      operation,
+      store: connection.store,
+      message: "This older snapshot has no recorded storage identity.",
+      remediation: "Keep the snapshot and its catalog entry. Use a portable archive backup if you have one.",
+    });
   const engine = yield* bindSnapshotEngine(connection, operation, snapshot.engine);
   const image = yield* readSnapshotImage(engine, snapshot.id, operation);
   if (!image) {
-    if (snapshot.provider === "lando" && snapshot.engine === undefined)
-      return yield* new VolumeOperationError({
-        providerId: connection.providerId,
-        operation,
-        store: connection.store,
-        message: "This older snapshot has no recorded engine, and Lando couldn't find its image here.",
-        remediation:
-          "Reconnect the engine that still holds the original snapshot image. If the image is permanently gone, Lando can't verify its engine and must keep the catalog entry.",
-      });
     if (operation !== "restoreVolume")
       yield* requireMissingImage(engine, { id: snapshot.id, digest: snapshot.digest }, operation);
     return { engine, digest: undefined };
@@ -213,8 +212,7 @@ export const listNativeSnapshots = Effect.fn("ProviderDataPlane.listVolumeSnapsh
     verificationFailure(options, "listVolumeSnapshots", "Provider snapshot image listing failed.");
   if (options.api.request === undefined) return yield* Effect.fail(failure());
   // Orphans have no capture record. Bind approval to the engine where we found the image.
-  const engine =
-    options.providerId === "lando" ? yield* bindSnapshotEngine(options, "listVolumeSnapshots") : undefined;
+  const engine = yield* bindSnapshotEngine(options, "listVolumeSnapshots");
   const response = yield* options.api.request({
     method: "GET",
     path: `/images/json?filters=${encodeURIComponent(JSON.stringify({ reference: [`${nativeSnapshotRepo}:*`] }))}`,
@@ -225,7 +223,7 @@ export const listNativeSnapshots = Effect.fn("ProviderDataPlane.listVolumeSnapsh
   const images = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(ImageList))(response.body).pipe(
     mapFailures(failure),
   );
-  if (engine) yield* confirmSnapshotEngine(engine, "listVolumeSnapshots");
+  yield* confirmSnapshotEngine(engine, "listVolumeSnapshots");
   const artifacts: VolumeSnapshotArtifact[] = [];
   for (const image of images) {
     const tag = image.RepoTags?.find((tag) => tag.startsWith(`${nativeSnapshotRepo}:`));
@@ -234,7 +232,7 @@ export const listNativeSnapshots = Effect.fn("ProviderDataPlane.listVolumeSnapsh
     artifacts.push({
       ref: {
         provider: options.providerId,
-        ...(engine ? { engine: engine.identity } : {}),
+        engine: engine.identity,
         id: labels[SNAPSHOT_ID_LABEL] ?? tag.slice(nativeSnapshotRepo.length + 1),
         digest: catalogImageId(image.Id),
         sizeBytes: image.Size,

@@ -222,7 +222,7 @@ describe("provider-docker applied state persistence", () => {
               appliedPlanState: state,
               appliedPlanStateDir: stateDir,
               dockerApi: {
-                info: Effect.succeed({}),
+                info: Effect.succeed({ ID: "fixture-docker" }),
                 request: (input) =>
                   Effect.sync(() => {
                     requests.push(input.path);
@@ -303,7 +303,7 @@ describe("provider-docker applied state persistence", () => {
             appliedPlanState: state,
             appliedPlanStateDir: stateDir,
             dockerApi: {
-              info: Effect.succeed({}),
+              info: Effect.succeed({ ID: "fixture-docker" }),
               request: () => Effect.succeed({ status: 200, body: "[]" }),
             },
           }),

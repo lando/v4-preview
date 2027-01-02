@@ -40,7 +40,7 @@ test("a stopped app with no live resources still reserves its name without autho
         env: {},
         appliedPlanState: state,
         dockerApi: {
-          info: Effect.succeed({}),
+          info: Effect.succeed({ ID: "fixture-docker" }),
           request: (request) =>
             Effect.sync(() => {
               if (request.method !== "GET") mutations.push(request);
@@ -151,7 +151,7 @@ test("starting a second app with a running app's name names the other app's root
         env: {},
         appliedPlanState: state,
         dockerApi: {
-          info: Effect.succeed({}),
+          info: Effect.succeed({ ID: "fixture-docker" }),
           request: (request) =>
             Effect.sync(() => {
               if (request.method !== "GET") mutations.push(request);

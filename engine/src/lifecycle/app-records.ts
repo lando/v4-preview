@@ -1,16 +1,15 @@
-import { chmod, lstat, readdir, rm, rmdir } from "node:fs/promises";
+import { chmod, lstat, readdir, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import {
+  retainProviderPrivateCopies,
+  retireOwnerPrivateCopies,
+} from "@lando/container-runtime/private-copy-retirement";
 import { makeManagedFileBatches } from "@lando/managed-file/batch";
 import { managedStateDirForRoot } from "@lando/managed-file/publish";
-import {
-  appRootFingerprint,
-  isPathWithin,
-  makeLandoPaths,
-  privateMountsOwnerDir,
-  privateMountsProviderDir,
-} from "@lando/paths";
+import { appRootFingerprint, isPathWithin, makeLandoPaths, privateMountsOwnerDir } from "@lando/paths";
 import { orDieWithRole } from "@lando/sdk/command-result";
 import { errnoCode, isErrnoCode } from "@lando/sdk/errno";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { commandWarningEvent } from "@lando/sdk/events";
 import {
   AbsolutePath,
@@ -27,8 +26,12 @@ import { forgetConfigUpgradeApp } from "../config-upgrade/state.ts";
 import { PLUGIN_COMMAND_INPUTS_NAMESPACE } from "../plugins/plugin-package-root.ts";
 import { BuildOwner } from "../services/build-owner.ts";
 import { makeBuildTranscriptAppDir } from "../services/build-transcript.ts";
-import { removeUnclaimedRunDirectory } from "../subsystems/detached-worker/claim.ts";
+import { WorkerClaimError, removeUnclaimedRunDirectory } from "../subsystems/detached-worker/claim.ts";
+import { readWorkerSessionRetention } from "../subsystems/detached-worker/retention.ts";
+import { isOwnerOnlyRecordFile, readDetachedWorkerRecord } from "../subsystems/detached-worker/state-file.ts";
 import { removeHostProxyRunDirectory } from "../subsystems/host-proxy/run-directory.ts";
+import { readWorkerRecordStateAt } from "../subsystems/host-proxy/worker-state-file.ts";
+import { TerminableAgentRelayWorkerRecord } from "../subsystems/ssh-agent/worker-protocol.ts";
 import { forgetCredentialConvergenceFailures } from "./credential-convergence-failures.ts";
 import { serviceCertificatesOwnerDir } from "./service-certificate-paths.ts";
 
@@ -49,6 +52,27 @@ export type AppRecordRetirementScope =
 const resolvePaths = Effect.fnUntraced(function* () {
   const paths = yield* Effect.serviceOption(PathsService);
   return Option.isSome(paths) ? paths.value : makeLandoPaths();
+});
+
+/** Preserve existing private bind sources before forgetting the storage evidence that protected them. */
+export const retainPrivateMounts = Effect.fn("AppRecords.retainPrivateMounts")(function* (
+  root: AbsolutePath,
+  providerId: ProviderId,
+) {
+  const {
+    roots: { userDataRoot },
+  } = yield* resolvePaths();
+  yield* Effect.tryPromise({
+    try: () =>
+      retainProviderPrivateCopies({ userDataRoot, ownerKey: appIdentityKey("owner", root) }, providerId),
+    catch: () =>
+      new ProviderUnavailableError({
+        providerId,
+        operation: "retain-private-mounts",
+        message: "Lando could not protect existing private mount copies and kept the storage record.",
+        remediation: "Check access to the Lando user data directory, then retry.",
+      }),
+  });
 });
 
 const clearReadOnlyTree = async (dir: string): Promise<void> => {
@@ -165,7 +189,7 @@ const RUN_DIRECTORY_KINDS = [
   { suffix: "-gpg-agent", label: "agent-relay-worker" },
 ] as const;
 
-/** Teardown stops an app's workers first, so a record still here names one Lando could not stop. */
+/** Retained workers are not failed cleanup and do not keep the command cache discoverable. */
 const retireRunDirectories = Effect.fnUntraced(function* (
   paths: LandoPaths,
   root: string,
@@ -183,22 +207,52 @@ const retireRunDirectories = Effect.fnUntraced(function* (
     return removeUnclaimedRunDirectory(
       { path: record, label, paths: { ...paths.roots, platform: paths.platform }, privateFileAccess },
       removeHostProxyRunDirectory,
+      readWorkerSessionRetention(
+        record,
+        Effect.gen(function* () {
+          const [run, entry] = yield* Effect.tryPromise(() => Promise.all([lstat(directory), lstat(record)]));
+          if (
+            !run.isDirectory() ||
+            !entry.isFile() ||
+            !(yield* isOwnerOnlyRecordFile(record, privateFileAccess))
+          )
+            return undefined;
+          if (label === "agent-relay-worker")
+            return yield* readDetachedWorkerRecord(record, TerminableAgentRelayWorkerRecord);
+          const state = yield* readWorkerRecordStateAt(record);
+          switch (state._tag) {
+            case "current":
+            case "legacy":
+              return state.record;
+            case "absent":
+            case "malformed":
+              return undefined;
+          }
+        }),
+      ).pipe(
+        Effect.catch(() =>
+          Effect.fail(
+            new WorkerClaimError({
+              message: "Worker retention could not be verified.",
+              remediation: "Check the worker record and retention mark, then retry.",
+            }),
+          ),
+        ),
+      ),
     ).pipe(
-      Effect.as(true),
+      Effect.map((outcome) => (outcome === "removed" ? true : undefined)),
       Effect.catch((error) =>
         reported.includes(directory)
           ? Effect.succeed(false)
           : warnNotRemoved(
               directory,
-              error._tag === "WorkerClaimError"
-                ? `Run the same command again. If the warning repeats, end the process named in ${record}, then remove that directory.`
-                : error._tag === "StateStoreError"
-                  ? error.remediation
-                  : undefined,
+              error._tag === "WorkerClaimError" || error._tag === "StateStoreError"
+                ? error.remediation
+                : undefined,
             ).pipe(Effect.as(false)),
       ),
     );
-  });
+  }).pipe(Effect.map((results) => results.filter((result) => result !== undefined)));
 });
 
 /** Their names end in a digest of the folder's path or their content names it, so renames match and another folder's app never does. */
@@ -220,7 +274,7 @@ const retireFolderRecords = Effect.fnUntraced(function* (
   yield* forgetConfigUpgradeApp(root);
   for (const kind of RUN_DIRECTORY_KINDS)
     results.push(...(yield* retireRunDirectories(paths, root, kind, reportedRunDirectories)));
-  // Last, and only once nothing else is left: its command cache is how `apps:gc` finds a deleted app.
+  // Last, and only once actionable cleanup is settled: the command cache is how `apps:gc` finds a deleted app.
   if (ownerRecordsGone && !results.includes(false)) {
     const caches = dirname(paths.appCacheDir("app", root));
     const tooling = basename(dirname(appToolingCompilationCachePath(paths.roots.userCacheRoot, root)));
@@ -238,28 +292,32 @@ const folderIsGone = Effect.fnUntraced(function* (root: string) {
   return !(yield* fileSystem.value.exists(root).pipe(Effect.catch(() => Effect.succeed(true))));
 });
 
+type PrivateCopyRetirement = {
+  readonly providerId?: ProviderId | undefined;
+  readonly keptProviders?: ReadonlySet<string> | undefined;
+};
+
 const removePrivateCopies = Effect.fnUntraced(function* (
   { roots: { userDataRoot } }: LandoPaths,
   ownerKey: string,
-  providerId?: ProviderId,
+  retirement: PrivateCopyRetirement,
 ) {
-  const ownerDir = privateMountsOwnerDir(userDataRoot, ownerKey);
-  if (providerId === undefined) return yield* removeRecord(ownerDir);
-  const removed = yield* removeRecord(privateMountsProviderDir(userDataRoot, ownerKey, providerId));
-  // Fails while another provider still has copies there.
-  yield* Effect.tryPromise(() => rmdir(ownerDir)).pipe(Effect.ignore);
-  return removed;
+  return yield* Effect.tryPromise(() =>
+    retireOwnerPrivateCopies({ userDataRoot, ownerKey }, retirement),
+  ).pipe(
+    Effect.catch(() => warnNotRemoved(privateMountsOwnerDir(userDataRoot, ownerKey)).pipe(Effect.as(false))),
+  );
 });
 
-/** `true` once none of them is left. */
+/** `true` once actionable owner-record cleanup is settled. */
 const retireOwnerRecords = Effect.fnUntraced(function* (
   paths: LandoPaths,
   ownerKey: string,
-  copiesOf?: ProviderId,
+  privateCopies: PrivateCopyRetirement = {},
 ) {
   const certificates = yield* removeRecord(serviceCertificatesOwnerDir(paths.certsDir, ownerKey));
   const failures = yield* forgetCredentialConvergenceFailures(ownerKey);
-  const copies = yield* removePrivateCopies(paths, ownerKey, copiesOf);
+  const copies = yield* removePrivateCopies(paths, ownerKey, privateCopies);
   return certificates && failures && copies;
 });
 
@@ -286,21 +344,29 @@ export const leavesContainers = (skipped: OwnedResourcesCleanupResult["skipped"]
  * Shell history, app caches, plugin inputs, worker logs, and managed-file journals outlive a destroy while the app
  * folder exists; `true` means some of those went with a folder that is gone. A provider-scoped
  * teardown removes only that provider's private mount copies, because another provider's realization
- * may still use the rest. `meta:sources:gc` alone removes a gone folder's include root record.
+ * may still use the rest. Providers that may still have foreign containers keep their copies in either
+ * scope. `meta:sources:gc` alone removes a gone folder's include root record.
  */
 export const retireAppRecords = Effect.fn("AppRecords.retire")(function* (
   ownerKey: string,
   scope: AppRecordRetirementScope,
+  keepPrivateMountsFor?: ReadonlySet<ProviderId>,
 ) {
   const paths = yield* resolvePaths();
+  // Provider directories can be case-insensitive on disk.
+  const keptProviders =
+    keepPrivateMountsFor === undefined
+      ? undefined
+      : new Set(Array.from(keepPrivateMountsFor, (id) => id.toLowerCase()));
   switch (scope.kind) {
     case "app": {
-      const ownerGone = yield* retireOwnerRecords(paths, ownerKey, scope.copiesOf);
+      const privateCopies = { providerId: scope.copiesOf, keptProviders };
+      const ownerGone = yield* retireOwnerRecords(paths, ownerKey, privateCopies);
       let removed = false;
       for (const root of new Set(scope.roots)) {
         if (!(yield* folderIsGone(root))) continue;
         const rootKey = appIdentityKey("owner", root);
-        const rootGone = rootKey === ownerKey || (yield* retireOwnerRecords(paths, rootKey, scope.copiesOf));
+        const rootGone = rootKey === ownerKey || (yield* retireOwnerRecords(paths, rootKey, privateCopies));
         const outputGone = yield* buildOutputGone(paths, root);
         if (
           yield* retireFolderRecords(
@@ -317,7 +383,7 @@ export const retireAppRecords = Effect.fn("AppRecords.retire")(function* (
     case "scratch":
       return yield* retireFolderRecords(paths, scope.managedRoot, yield* retireOwnerRecords(paths, ownerKey));
     case "provider":
-      yield* removePrivateCopies(paths, ownerKey, scope.providerId);
+      yield* removePrivateCopies(paths, ownerKey, { providerId: scope.providerId, keptProviders });
       return false;
     default:
       return scope satisfies never;

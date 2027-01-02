@@ -18,14 +18,27 @@ import {
   ownershipFailure,
 } from "./resource-ownership-inventory.ts";
 
-const groupBelongsToEngine = (group: InventoryGroup, engine: EngineIdentity | undefined): boolean =>
-  group.engine === undefined || group.engine.fingerprint === engine?.fingerprint;
+const groupBelongsToEngine = (
+  group: InventoryGroup,
+  engine: EngineIdentity | undefined,
+  binding: "legacy" | "exact",
+): boolean =>
+  group.engine === undefined ? binding === "legacy" : group.engine.fingerprint === engine?.fingerprint;
 
-export const ownedGroups = (inventory: ResourceInventory, engine: EngineIdentity | undefined) =>
-  inventory.groups.filter((group) => groupBelongsToEngine(group, engine));
+export const ownedGroups = (
+  inventory: ResourceInventory,
+  engine: EngineIdentity | undefined,
+  binding: "legacy" | "exact" = "legacy",
+) => inventory.groups.filter((group) => groupBelongsToEngine(group, engine, binding));
 
-export const foreignGroups = (inventory: ResourceInventory, engine: EngineIdentity | undefined) =>
-  engine === undefined ? [] : inventory.groups.filter((group) => !groupBelongsToEngine(group, engine));
+export const foreignGroups = (
+  inventory: ResourceInventory,
+  engine: EngineIdentity | undefined,
+  binding: "legacy" | "exact" = "legacy",
+) =>
+  engine === undefined && binding === "legacy"
+    ? []
+    : inventory.groups.filter((group) => !groupBelongsToEngine(group, engine, binding));
 
 const groupIndex = (groups: readonly InventoryGroup[], engine: EngineIdentity | undefined) =>
   groups.findIndex((group) => group.engine?.fingerprint === engine?.fingerprint);
@@ -49,10 +62,11 @@ const networkSlot = (item: OwnedResource) =>
 export const mergePlanGroups = (input: {
   readonly groups: readonly InventoryGroup[];
   readonly engine: EngineIdentity | undefined;
+  readonly binding?: "legacy" | "exact";
   readonly resources: readonly OwnedResource[];
   readonly plan: AppPlanBase;
 }): InventoryGroup[] => {
-  const { groups, engine, resources, plan } = input;
+  const { groups, engine, binding = "legacy", resources, plan } = input;
   const owner = planAppIdentity(plan);
   const slotKey = (item: OwnedResource, slot = networkSlot(item)) =>
     slot === undefined ? `resource:${item.identityDigest}` : `network:${slot}`;
@@ -79,7 +93,7 @@ export const mergePlanGroups = (input: {
   const targetIndex = groupIndex(groups, engine);
   const target = groups[targetIndex];
   // Only unattributed records can be claimed by a different group, not records from another engine.
-  const donorIndex = engine === undefined ? -1 : groupIndex(groups, undefined);
+  const donorIndex = engine === undefined || binding === "exact" ? -1 : groupIndex(groups, undefined);
   const donor = groups[donorIndex];
   const unionByKey = new Map<string, OwnedResource>();
   for (const item of [...(target?.resources ?? []), ...resources]) {
@@ -163,10 +177,11 @@ export const retireGroupResource = (
   groups: readonly InventoryGroup[],
   resource: OwnedResource,
   engine: EngineIdentity | undefined,
+  binding: "legacy" | "exact" = "legacy",
 ) =>
   groups
     .map((group) => {
-      if (!groupBelongsToEngine(group, engine)) return group;
+      if (!groupBelongsToEngine(group, engine, binding)) return group;
       return {
         ...group,
         resources: group.resources.filter((item) => item.identityDigest !== resource.identityDigest),
@@ -193,21 +208,36 @@ export type ForeignRecordRelease = {
   readonly resources: string[];
 };
 
+type StorageRecordRelease = {
+  readonly engine: EngineIdentity | undefined;
+  readonly resources: string[];
+};
+
 export const forgetForeignGroups = (
   groups: readonly InventoryGroup[],
-  engine: EngineIdentity,
-  appIds: readonly AppId[],
+  input: {
+    readonly engine: EngineIdentity | undefined;
+    readonly binding: "legacy" | "exact";
+    readonly appIds: readonly AppId[];
+  },
 ) => {
+  const { appIds, engine, binding } = input;
   const waived = new Set(appIds);
-  const released: ForeignRecordRelease[] = [];
+  const released: StorageRecordRelease[] = [];
   const remaining = groups
     .map((group) => {
-      if (group.engine === undefined || group.engine.fingerprint === engine.fingerprint) return group;
+      if (groupBelongsToEngine(group, engine, binding)) return group;
       const removed = group.resources.filter((item) => waived.has(item.appId));
-      if (removed.length > 0)
+      const adopted =
+        binding === "legacy"
+          ? []
+          : (group.adoptions ?? []).flatMap((batch) =>
+              batch.receipts.filter((receipt) => waived.has(receipt.appId)),
+            );
+      if (removed.length > 0 || adopted.length > 0)
         released.push({
           engine: group.engine,
-          resources: [...new Set(removed.map((item) => item.nativeName))],
+          resources: [...new Set([...removed, ...adopted].map((item) => item.nativeName))],
         });
       return {
         ...group,
@@ -215,10 +245,15 @@ export const forgetForeignGroups = (
         ...(group.adoptions === undefined
           ? {}
           : {
-              adoptions: group.adoptions.map((batch) => ({
-                ...batch,
-                receipts: batch.receipts.filter((receipt) => !waived.has(receipt.appId)),
-              })),
+              adoptions: group.adoptions
+                .map((batch) => ({
+                  ...batch,
+                  receipts: batch.receipts.filter((receipt) => !waived.has(receipt.appId)),
+                }))
+                .filter(
+                  (batch) =>
+                    binding === "legacy" || !waived.has(batch.previousAppId) || batch.receipts.length > 0,
+                ),
             }),
       };
     })

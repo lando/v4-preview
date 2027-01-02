@@ -417,6 +417,7 @@
       "planHostChanges?:(config:ProxyConfig) => Effect.Effect<ReadonlyArray<HostChangeProposal>,ProxyError>",
       "portSelection?:Effect.Effect<RouterPortSelection|undefined,ProxyError>",
       "reconcileAppNetworks?:Effect.Effect<AppNetworkReconcile|undefined,ProxyError>",
+      "removeRouteFiles?:(owner:AppRouteOwner) => Effect.Effect<void,ProxyError>",
       "removeRoutes:(owner:AppRouteOwner) => Effect.Effect<void,ProxyError>",
       "revalidateStartup:Effect.Effect<void,ProxyError|RouterWatcherError>",
       "routeAuthorities?:(routes:ReadonlyArray<RoutePlan>) => Effect.Effect<ReadonlyArray<ProxyAuthority>,ProxyError>",
@@ -429,7 +430,7 @@
       "adoptVolume?:(target:ServiceSelector,destination:PortablePath) => Effect.Effect<VolumeInfo,ProviderError>",
       "advisories?:ReadonlyArray<CommandWarning>",
       "appliedPlans?:Effect.Effect<ReadonlyArray<AppliedAppPlan>,ProviderError>",
-      "apply:(plan:AppPlan,options:ApplyOptions) => Effect.Effect<ApplyResult,ProviderError,Scope.Scope>",
+      "apply:(plan:AppPlan,options:ApplyOptions) => Effect.Effect<ApplyResult,ProviderError|ExecutionPolicyError|ExecutionSessionClosedError,Scope.Scope>",
       "bringDown:(target:AppSelector,options:BringDownOptions) => Effect.Effect<BringDownOutcome,ProviderError>",
       "bringDownObserved:(observed:ServiceRuntimeInfo,containers:ContainerDisposition) => Effect.Effect<ObservedBringDown,ProviderError>",
       "buildArtifact:(spec:ArtifactBuildRequest) => Effect.Effect<ProviderArtifactRef,ProviderError,Scope.Scope>",
@@ -478,11 +479,12 @@
       "platform:HostPlatform",
       "prepareFileSyncTargets?:(plan:AppPlanBase) => Effect.Effect<{ targets:ReadonlyArray<PreparedFileSyncTarget>;},ProviderError>",
       "prepareRecordedFileSyncDisposal?:(input:{ app:AppRef; targets:ReadonlyArray<{ service:string; mountKey:string; volumeName:string;}>;}) => Effect.Effect<Effect.Effect<number,ProviderError>,ProviderError>",
-      "previewApply?:(plan:AppPlan,options:PreviewApplyOptions) => Effect.Effect<Readonly<Record<string,ServiceChangePreview>>,ProviderError>",
+      "previewApply?:(plan:AppPlan,options:PreviewApplyOptions) => Effect.Effect<Readonly<Record<string,ServiceChangePreview>>,ProviderError|ExecutionPolicyError|ExecutionSessionClosedError>",
       "pullArtifact:(spec:ArtifactPullSpec) => Effect.Effect<PulledArtifact,ProviderError>",
       "quiesceForFileSync?:(target:AppSelector) => Effect.Effect<FileSyncQuiesceResult,ProviderError>",
       "quiesceRetainedFileSync?:(input:{ plan:AppPlanBase;containers:ContainerDisposition;}) => Effect.Effect<RetainedFileSyncQuiescence,ProviderError>",
       "readContainerSecrets:(target:AppSelector,request:ContainerSecretsRequest) => Effect.Effect<ReadonlyArray<ContainerSecrets>,ProviderError>",
+      "readEngineIdentity?:Effect.Effect<EngineIdentity|undefined>",
       "reconcileAppNetworks?:(target:ServiceSelector,apps:ReadonlyArray<AppPlanBase>,aliases:ReadonlyArray<string>) => Effect.Effect<AppNetworkReconcile,ProviderError>",
       "removeArtifact:(request:ArtifactRemovalRequest) => Effect.Effect<ArtifactRemoval,ProviderError>",
       "removeDataRootResource?:(resource:DataRootResource,stillOrphaned:Effect.Effect<boolean>) => Effect.Effect<DataRootResourceRemoval,ProviderError>",
@@ -493,7 +495,7 @@
       "restoreVolume:<E = never>(spec:VolumeRestoreSpec,options?:{ beforeCommit?:Effect.Effect<void,E>;onCommit?:() => void }) => Effect.Effect<void,ProviderError|E,Scope.Scope>",
       "resume?:(target:ServiceSelector,identity:ServiceRuntimeIdentity) => Effect.Effect<void,ProviderError>",
       "run:(spec:EphemeralRunSpec) => Effect.Effect<ExecResult,ProviderError,Scope.Scope>",
-      "runEphemeralService?:(target:EphemeralServiceTarget,command:CommandSpec) => Stream.Stream<ExecChunk,ProviderError,Scope.Scope>",
+      "runEphemeralService?:(target:EphemeralServiceTarget,command:CommandSpec) => Stream.Stream<ExecChunk,ProviderError|ExecutionPolicyError|ExecutionSessionClosedError,Scope.Scope>",
       "runStream:(spec:EphemeralRunSpec) => Stream.Stream<ExecChunk,ProviderError,Scope.Scope>",
       "runtimeIdentity?:string",
       "engineIdentity?:EngineIdentity",
@@ -519,18 +521,18 @@
     ],
     "SchemaValidator": ["id:string"],
     "ScratchAppService": [
-      "acquire:(input:ScratchAcquireInput) => Effect.Effect<ScratchHandle,ScratchSourceUnresolvedError|ScratchAppError|RouteUrlBindingError|AppPlacementError|DebuggerHostUnavailableError|LandofileVersionConstraintError,Scope.Scope>",
-      "destroy:(id:string,options?:ScratchDestroyOptions) => Effect.Effect<ScratchHandle,ScratchAppNotFoundError|ScratchAppError>",
+      "acquire:(input:ScratchAcquireInput) => Effect.Effect<ScratchHandle,ExecutionPolicyError|ExecutionSessionClosedError|ScratchSourceUnresolvedError|ScratchAppError|RouteUrlBindingError|AppPlacementError|DebuggerHostUnavailableError|LandofileVersionConstraintError,Scope.Scope>",
+      "destroy:(id:string,options?:ScratchDestroyOptions) => Effect.Effect<ScratchHandle,ScratchAppNotFoundError|ScratchAppError|ExecutionPolicyError|ExecutionSessionClosedError>",
       "ensureRoot:Effect.Effect<AbsolutePath,ScratchAppError,Scope.Scope>",
-      "gc:(options?:ScratchGcOptions) => Effect.Effect<ScratchGcReport,ScratchAppError>",
+      "gc:(options?:ScratchGcOptions) => Effect.Effect<ScratchGcReport,ScratchAppError|ExecutionPolicyError|ExecutionSessionClosedError>",
       "info:(id:string) => Effect.Effect<ScratchInfo,ScratchAppNotFoundError|ScratchAppError>",
       "kind:\"scratch\"",
       "list:() => Effect.Effect<ReadonlyArray<ScratchSummary>,ScratchAppError>",
       "paths:(id:string) => Effect.Effect<ScratchAppPaths,ScratchAppError>",
       "resolveById:(id:string) => Effect.Effect<ScratchHandle,ScratchAppNotFoundError|ScratchAppError>",
       "root:Effect.Effect<AbsolutePath,ScratchAppError>",
-      "start:(id:string,options?:ScratchStartOptions) => Effect.Effect<ScratchHandle,ScratchAppNotFoundError|ScratchAppError|RouteUrlBindingError>",
-      "stop:(id:string) => Effect.Effect<ScratchHandle,ScratchAppNotFoundError|ScratchAppError>",
+      "start:(id:string,options?:ScratchStartOptions) => Effect.Effect<ScratchHandle,ScratchAppNotFoundError|ScratchAppError|RouteUrlBindingError|ExecutionPolicyError|ExecutionSessionClosedError>",
+      "stop:(id:string) => Effect.Effect<ScratchHandle,ScratchAppNotFoundError|ScratchAppError|ExecutionPolicyError|ExecutionSessionClosedError>",
       "synthesizeId:(base:string) => Effect.Effect<string,ScratchAppError>"
     ],
     "SecretStore": [
@@ -541,13 +543,13 @@
       "schemes?:ReadonlyArray<string>"
     ],
     "ServiceReadiness": [
-      "wait:(options:{ readonly provider:RuntimeProviderShape;readonly plan:AppPlanBase;readonly services:ReadonlyArray<ServiceName>;}) => Effect.Effect<void,ServiceNotReadyError|HealthcheckTargetUnsupportedError|HostApprovalRequiredError>"
+      "wait:(options:{ readonly provider:RuntimeProviderShape;readonly plan:AppPlanBase;readonly services:ReadonlyArray<ServiceName>;}) => Effect.Effect<void,ServiceNotReadyError|HealthcheckTargetUnsupportedError|HostApprovalRequiredError|ExecutionPolicyError|ExecutionSessionClosedError>"
     ],
     "ShellRunner": [
-      "exec:(command:string,options?:ShellCommandOptions) => Effect.Effect<ProcessResult,ShellExecError>",
-      "interactive:(spec:ShellInteractiveSpec) => Effect.Effect<ShellInteractiveResult,ShellExecError>",
-      "run:(command:string,options?:ShellCommandOptions) => Effect.Effect<ProcessResult,ShellExecError>",
-      "runScript:(path:string,options?:ShellScriptOptions) => Effect.Effect<ProcessResult,ShellExecError>"
+      "exec:(command:string,options?:ShellCommandOptions) => Effect.Effect<ProcessResult,ShellExecError|ExecutionPolicyError|ExecutionSessionClosedError>",
+      "interactive:(spec:ShellInteractiveSpec) => Effect.Effect<ShellInteractiveResult,ShellExecError|ExecutionPolicyError|ExecutionSessionClosedError>",
+      "run:(command:string,options?:ShellCommandOptions) => Effect.Effect<ProcessResult,ShellExecError|ExecutionPolicyError|ExecutionSessionClosedError>",
+      "runScript:(path:string,options?:ShellScriptOptions) => Effect.Effect<ProcessResult,ShellExecError|ExecutionPolicyError|ExecutionSessionClosedError>"
     ],
     "SshService": [
       "getAgentSocket:(appId:AppId) => Effect.Effect<SshAgentSocket,SshError>",
@@ -565,7 +567,7 @@
     ],
     "ToolingEngine": [
       "id:string",
-      "run:(invocation:ToolingInvocation,plan:AppPlanBase,provider:RuntimeProviderShape) => Effect.Effect<ToolingEngineResult,ProviderError|ToolingCompileError|ToolingExecError>"
+      "run:(invocation:ToolingInvocation,plan:AppPlanBase,provider:RuntimeProviderShape) => Effect.Effect<ToolingEngineResult,ExecutionPolicyError|ExecutionSessionClosedError|ProviderError|ToolingCompileError|ToolingExecError>"
     ],
     "TunnelService": [
       "capabilities:TunnelCapabilities",
@@ -784,8 +786,11 @@
       "engineIdentityFor",
       "enginePlacementMismatch",
       "explicitDockerApiPrefixFromHost",
+      "isPodmanStorageIdentity",
       "matchesEnginePlacement",
-      "normalizeNamedPipePath"
+      "normalizeNamedPipePath",
+      "observeEnginePlacement",
+      "readCurrentEngine"
     ],
     "./errors": [
       "AmbiguousCertificateAuthoritiesError",

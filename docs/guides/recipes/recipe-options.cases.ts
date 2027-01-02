@@ -267,7 +267,9 @@ services:
           `lando app:config:set recipe.options '${JSON.stringify(options)}' --type json --format=json`,
         );
         expect(valid.exitCode, valid.stdout).toBe(0);
-        expect(JSON.parse(valid.stdout).result.value).toEqual(options);
+        expect(JSON.parse(valid.stdout).result).not.toHaveProperty("value");
+        const replaced = Bun.YAML.parse(yield* Effect.promise(() => readFile(file, "utf8")));
+        expect(replaced).toHaveProperty("recipe.options", options);
         const typo = yield* context.runCli(
           "lando app:config:set recipe.options.databse mysql:8.0 --format=json",
         );
@@ -286,7 +288,9 @@ services:
             `lando app:config:set recipe.options.composer ${value} --format=json`,
           );
           expect(edited.exitCode, edited.stdout).toBe(0);
-          expect(JSON.parse(edited.stdout).result.value).toBe(value);
+          expect(JSON.parse(edited.stdout).result).not.toHaveProperty("value");
+          const stored = Bun.YAML.parse(yield* Effect.promise(() => readFile(file, "utf8")));
+          expect(stored).toHaveProperty("recipe.options.composer", value);
         }
         for (const external of [
           older.replace("sourceKind: bundled", "sourceKind: local"),

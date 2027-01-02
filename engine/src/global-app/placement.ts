@@ -86,8 +86,8 @@ export const selectGlobalCreateProvider = Effect.fn("GlobalApp.selectCreateProvi
   const { desired: providerId, plan } = yield* globalCreatePlacement();
   const registry = yield* RuntimeProviderRegistry;
   const provider = yield* registry.select(providerId);
-  yield* requireOwningEngine(provider, "global", [plan]);
-  return { providerId, provider };
+  yield* requireOwningEngine(provider, "global", [plan], "before-preparation");
+  return { providerId, provider, plan };
 });
 
 export const globalObserveProviderId = resolveGlobalPlacement().pipe(

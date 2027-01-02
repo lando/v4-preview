@@ -1,11 +1,7 @@
 import { nodeWelcomeHelpers } from "../node-welcome.ts";
-import { starterFiles } from "../starter-files.ts";
+import { starterPackageJson } from "../starter-files.ts";
 
-// Direct init renders the app name, which can differ from the destination directory.
-export const MEAN_PACKAGE_JSON_TEMPLATE = starterFiles("mean")("package.json.tmpl").replace(
-  "{{ json(destination.name) }}",
-  '"{{ app.name }}"',
-);
+export const MEAN_PACKAGE_JSON_TEMPLATE = starterPackageJson("mean");
 
 export const MEAN_SERVER_JS = `"use strict";
 const express = require("express");

@@ -1,6 +1,5 @@
 import { dirname } from "node:path";
 import type { PodmanApiClient } from "@lando/container-runtime/engine-api";
-import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
 import { resolveManagedRuntimeDir } from "@lando/container-runtime/podman/managed-runtime-dir";
 import type { ResolvedProviderOperation } from "@lando/container-runtime/runtime-provider";
 import type { ProviderCapabilityError, ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
@@ -272,6 +271,7 @@ export const resolveManagedProviderCapabilities = Effect.fnUntraced(function* (
   deps: ManagedRuntimeLifecycleDeps & {
     readonly canEnsure: boolean;
     readonly hasExplicitPodmanApi: boolean;
+    readonly readEngineIdentity?: Effect.Effect<EngineIdentity | undefined>;
   },
 ): Effect.fn.Return<ResolvedManagedCapabilities, ProviderCapabilityError | ProviderUnavailableError> {
   const {
@@ -280,7 +280,6 @@ export const resolveManagedProviderCapabilities = Effect.fnUntraced(function* (
     canEnsure,
     hasExplicitPodmanApi,
     externalSocketPath,
-    socketPath,
     ensureSocketPath,
     podmanApi,
     podmanBin,
@@ -334,9 +333,9 @@ export const resolveManagedProviderCapabilities = Effect.fnUntraced(function* (
       ? yield* inspectProviderEngine(podmanApi, platform)
       : undefined;
   const engineIdentity =
-    inspected === undefined || socketPath === undefined
+    inspected === undefined || deps.readEngineIdentity === undefined
       ? undefined
-      : podmanEngineIdentity(inspected.info, socketPath);
+      : yield* deps.readEngineIdentity;
   const baseCapabilities =
     inspected === undefined
       ? (managedCapabilities ?? Effect.succeed(mvpProviderCapabilities(platform, arch)))

@@ -212,7 +212,7 @@ Both `shop-index-a` and `shop-index-b` should show as `active`. They start with 
 
 If the checkpoint is [pending removal](./app-checkpoints.mdx#remove-old-checkpoints) or Lando can't read its removal record, `--from-checkpoint` stops before creating the checkout. Choose another checkpoint. Creating a worktree never finishes an interrupted removal.
 
-If the checkpoint refers to a native volume snapshot, seed the worktree on the same provider and container engine that recorded it.
+If the checkpoint refers to a native volume snapshot, seed the worktree on the same provider and container engine that recorded it. On Podman, Lando checks the engine's [storage marker](../setup/provider-selection.mdx#keep-the-podman-storage-marker) right before it seeds, so a renamed host or another socket path to the same store works. A snapshot with no engine on record, or one saved before Lando used the marker, is refused even on the engine that holds it. Take a new checkpoint in the main app and seed from that.
 
 A checkpoint holds the database's files, not a dump. For a server database, the worktree's service must be the same kind of database and use the exact image the checkpoint was taken on. The checkpoint must record the server version that actually ran. A different patch release of the image is refused. Where the service type ties its data to a version series, that has to match too.
 
@@ -332,7 +332,9 @@ Each flag removes one more thing:
 
 With `--format=json`, check `result.outcome` for the app and `result.removedGitWorktree` for the folder. If you never started the app, the outcome can be `unchanged` even when Git removed the folder. `dataVolumesRemoved` tells you whether Lando removed at least one data volume, and `snapshotsRemoved` counts the snapshots it deleted. Check `skipped` for resources Lando left in place and why.
 
-`--force` doesn't answer the confirmation prompt. Only `--yes` does. It doesn't get past the other refusals either. A worktree you locked with `git worktree lock`, one whose Git record is stale with no removal folder to restore, and one that contains another worktree are refused with or without `--force`. Unlock, repair, or move them with Git first. If an interrupted removal left the checkout in its hidden removal folder and Git still lists the worktree, retrying `worktree:destroy --remove-git-worktree` restores the folder before confirmation and continues; otherwise the error names the folder holding the files. The name is the one you gave `worktree:create`, the app name, or the worktree's exact path. A partial name never matches.
+`--force` doesn't answer the confirmation prompt. Only `--yes` does. It doesn't get past the other refusals either. A worktree you locked with `git worktree lock`, one whose Git record is stale with no removal folder to restore, and one that contains another worktree are refused with or without `--force`. Unlock, repair, or move them with Git first. The name is the one you gave `worktree:create`, the app name, or the worktree's exact path. A partial name never matches.
+
+If removal stops while the checkout is in a hidden folder and Git still lists it, repeat the same command. Lando restores the checkout before confirmation and checks your files again. Even if the checkout reached the temporary folder also used during creation, Lando can restore it when its removal record still matches the original folder and Git registration. If the destination is occupied or the record no longer matches, keep both folders and inspect `git worktree list --porcelain` before moving anything. Use the exact checkout path if the name no longer matches.
 
 `worktree:destroy` never works on the main checkout, with or without `--force`. To tear down the main app, run `lando destroy` in it. It also won't remove the folder you're standing in, which is why you run it from another checkout.
 

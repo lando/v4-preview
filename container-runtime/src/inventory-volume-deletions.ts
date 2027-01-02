@@ -204,6 +204,11 @@ export const planInventoryVolumeDeletions = Effect.fnUntraced(function* (input: 
       ),
     );
     switch (observed.kind) {
+      case "skipped":
+        skipped.push(observed.skip);
+        break;
+      case "reserved":
+        break;
       case "absent": {
         const settlement = yield* settleAbsentInventoryVolume(volumeRuntime, volume);
         if (settlement === "absent") {

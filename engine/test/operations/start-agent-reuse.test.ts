@@ -3,21 +3,117 @@ import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { AbsolutePath, type AppPlan } from "@lando/sdk/schema";
+import { AbsolutePath, type AppPlan, appIdentityKey, appliedPlanRecord } from "@lando/sdk/schema";
 import { ProcessRunner, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Effect, Exit, Scope, Stream } from "effect";
+import { Effect, Exit, Schema, Scope, Stream } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
+import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
 import * as gpgDiscovery from "../../src/subsystems/gpg-agent/discovery.ts";
 import { GPG_AGENT_PLAN_EXTENSION_KEY } from "../../src/subsystems/gpg-agent/intent.ts";
 import { SSH_AGENT_PLAN_EXTENSION_KEY } from "../../src/subsystems/ssh/intent.ts";
 import * as worker from "../../src/subsystems/ssh-agent/detached-worker.ts";
 import * as sshDiscovery from "../../src/subsystems/ssh-agent/host-agent-discovery.ts";
+import { AgentRelayWorkerInput } from "../../src/subsystems/ssh-agent/worker-protocol.ts";
 import { approvedAgentFixture } from "../_support/project-agent-approval.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 import { relayHarness } from "../subsystems/ssh-agent/reuse-harness.ts";
+import { podmanStorage } from "../support/podman-storage.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
+
+test.each([
+  ["start", startApp],
+  ["restart", restartApp],
+  ["rebuild", rebuildApp],
+] as const)(
+  "%s carries the recorded Podman approval into an existing app's detached volume relay",
+  async (_operation, activate) => {
+    const relay = await relayHarness("ssh", "volume-relay");
+    const socketPath = join(relay.root, "upstream.sock");
+    const marker = podmanStorage("unix:///podman.sock").identity;
+    const root = AbsolutePath.make(relay.root);
+    const extension = SSH_AGENT_PLAN_EXTENSION_KEY;
+    const intent = { mode: "host" };
+    const selected = makeAppPlanFixture({
+      ...plan,
+      root,
+      identity: { appRoot: root, ownerKey: appIdentityKey("owner", root), dataName: plan.name },
+      extensions: { [extension]: intent },
+      services: { [web.name]: makeServicePlanFixture({ ...web, extensions: { [extension]: intent } }) },
+      primaryService: plan.primaryService,
+    });
+    const applied = appliedPlanRecord({ ...selected, engineIdentity: marker });
+    const harness = makeHarness({
+      plannedApp: selected,
+      appliedPlans: [applied],
+      resolveAppliedPlan: () => Effect.succeed(applied),
+      providerOverrides: { readEngineIdentity: Effect.succeed(marker) },
+    });
+    const provider = await Effect.runPromise(harness.runtimeProviderRegistry.select());
+    const sshSource = spyOn(sshDiscovery, "discoverHostSshAgent").mockReturnValue(
+      Effect.succeed({ upstream: { _tag: "unix", path: socketPath, source: "explicit" }, identities: 0 }),
+    );
+    const approvals: AgentRelayWorkerInput["approvedStorage"][] = [];
+    const original = worker.startDetachedAgentRelayWorker;
+    const startWorker = spyOn(worker, "startDetachedAgentRelayWorker").mockImplementation((options) =>
+      original({
+        ...options,
+        spawnWorker: (spec) => {
+          const child = relay.options.spawnWorker(spec);
+          return {
+            ...child,
+            writeStdin: async (text) => {
+              approvals.push(
+                Schema.decodeUnknownSync(Schema.fromJsonString(AgentRelayWorkerInput))(text).approvedStorage,
+              );
+              await child.writeStdin(text);
+            },
+          };
+        },
+        isAlive: relay.options.isAlive,
+        identify: relay.options.identify,
+        terminateProcess: relay.options.terminateProcess,
+      }),
+    );
+    try {
+      await Effect.runPromise(
+        activate(
+          {},
+          {
+            plan: selected,
+            root: selected.root,
+            app: { kind: "user", id: selected.id, root: selected.root },
+            landofile: literalTestLandofile(
+              { name: selected.name, services: {}, sshAgent: { mode: "host", socket: socketPath } },
+              selected.root,
+            ),
+          },
+        ).pipe(
+          Effect.provideService(
+            RuntimeProviderRegistry,
+            makeTestRuntimeProviderRegistry({
+              base: harness.runtimeProviderRegistry,
+              select: () =>
+                Effect.succeed({
+                  ...provider,
+                  capabilities: { ...provider.capabilities, agentSocket: { delivery: "volume-relay" } },
+                }),
+            }),
+          ),
+          Effect.provide(approvedAgentFixture(selected.root)),
+          Effect.provide(harness.layer),
+        ),
+      );
+      expect(approvals).toEqual([marker]);
+    } finally {
+      startWorker.mockRestore();
+      sshSource.mockRestore();
+      await relay.cleanup();
+      await rm(harness.userDataRoot, { recursive: true, force: true });
+    }
+  },
+);
 
 for (const failFirst of [false, true]) {
   test.each(["ssh", "gpg"] as const)(

@@ -12,9 +12,10 @@ export const validatePatterns = (patterns: readonly string[], source: LanguageSo
       !pattern ||
       pattern.length > 512 ||
       /[\p{Cc}\p{Cf}\\?[\]{}()+!]/u.test(pattern) ||
-      pattern.split("/").some((p) => p === ".." || p === ".") ||
-      /^(?:\/|[a-z]:)/iu.test(pattern) ||
-      pattern.includes("***")
+      pattern
+        .split("/")
+        .some((part) => part === ".." || part === "." || (part.includes("**") && part !== "**")) ||
+      /^(?:\/|[a-z]:)/iu.test(pattern)
     )
       throw eventError("pattern-unsupported", source);
   }
@@ -39,7 +40,7 @@ export const matchGlob = (
       const end = p + (double ? 2 : 1);
       result =
         visit(end, v) ||
-        (double && pattern[end] === "/" && visit(end + 1, v)) ||
+        (double && pattern[end] === "/" && (v === 0 || value[v - 1] === "/") && visit(end + 1, v)) ||
         (v < value.length && (double || value[v] !== "/") && visit(p, v + 1));
     } else result = v < value.length && pattern[p] === value[v] && visit(p + 1, v + 1);
     cache.set(key, result);

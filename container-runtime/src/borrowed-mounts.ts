@@ -1,9 +1,18 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderCapabilityError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { Effect, Schema } from "effect";
+import { type VolumeReservationRuntime, requireBorrowableVolumeNames } from "./app-volume-reservation.ts";
 import { tryParseJson } from "./engine-json.ts";
 
 const BorrowedMountInspect = Schema.Struct({
+  Mounts: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        Type: Schema.String,
+        Name: Schema.optionalKey(Schema.String),
+      }),
+    ),
+  ),
   HostConfig: Schema.Struct({
     Mounts: Schema.optionalKey(
       Schema.NullOr(
@@ -20,9 +29,10 @@ const BorrowedMountInspect = Schema.Struct({
 });
 
 export const requireBorrowableMounts = Effect.fn("DataPlane.requireBorrowableMounts")(function* (
-  providerId: string,
+  runtime: VolumeReservationRuntime,
   body: string,
 ) {
+  const { providerId } = runtime;
   const failure = () =>
     new ProviderUnavailableError({
       providerId,
@@ -32,6 +42,7 @@ export const requireBorrowableMounts = Effect.fn("DataPlane.requireBorrowableMou
     });
   const parsed = yield* tryParseJson(body, failure);
   const record = yield* Schema.decodeUnknownEffect(BorrowedMountInspect)(parsed).pipe(mapFailures(failure));
+  yield* requireBorrowableVolumeNames(runtime, "run.mountsFrom", { mounts: record.Mounts, missing: failure });
   if (record.HostConfig.Mounts?.some((mount) => (mount.VolumeOptions?.Subpath?.length ?? 0) > 0))
     return yield* Effect.fail(
       new ProviderCapabilityError({

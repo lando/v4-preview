@@ -38,7 +38,11 @@ export interface DownloaderContractHarness {
   /** Scripted transient and HTTP-status failures; required so the retry contract always runs. */
   readonly failures: {
     readonly reset: (url: string, count: number) => Effect.Effect<void>;
-    readonly status: (url: string, status: number) => Effect.Effect<void>;
+    readonly status: (
+      url: string,
+      status: number,
+      options?: { readonly retryAfter?: string; readonly count?: number },
+    ) => Effect.Effect<void>;
     readonly nextRetry: Effect.Effect<void>;
   };
   readonly egress?: {

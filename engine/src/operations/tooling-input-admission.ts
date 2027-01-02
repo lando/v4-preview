@@ -19,6 +19,8 @@ import { RedactionService } from "@lando/redaction/service";
 import { projectToolingDiagnostic } from "@lando/sdk/command-result";
 import { ToolingCompileError, ToolingDisabledError, type ToolingInputError } from "@lando/sdk/errors";
 import type {
+  AppPlan,
+  Environment,
   ParsedPendingSite,
   ToolingInputDeclaration,
   ToolingInputRevision,
@@ -28,6 +30,8 @@ import type {
 } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Option, Result } from "effect";
+import { preflightEnvironment } from "../execution/environment-preflight.ts";
+import { preflightToolingServices } from "../execution/tooling-service.ts";
 import { type ToolingConsent, requireToolingConsent } from "./tooling-consent.ts";
 
 /**
@@ -122,6 +126,8 @@ export const admitToolingTask = Effect.fnUntraced(function* (
   input: ToolingConsent & {
     readonly name: string;
     readonly task: ToolingTaskShape;
+    readonly plan?: AppPlan;
+    readonly env?: Environment;
     readonly source: ToolingNormalizationSource & { readonly task: string };
     readonly input?: ToolingInvocationInput;
     readonly expectedInputRevision?: ToolingInputRevision;
@@ -161,6 +167,9 @@ export const admitToolingTask = Effect.fnUntraced(function* (
       : createRedactor("secrets", { wholeTokenValues: suppliedValues });
     return yield* Effect.fail(new ToolingCompileError(projectToolingDiagnostic(checked.failure, redactor)));
   }
+  if (input.plan) yield* preflightToolingServices(input.plan, checked.success, input.task);
+  // Normalization has applied task and step overrides. Caller bindings were checked at entry.
+  for (const step of checked.success.steps) yield* preflightEnvironment(step.env, input.env);
   const declaration = checked.success.input;
   const subject = { name: input.name, source: input.source };
   const { destructive, summary } = checked.success;

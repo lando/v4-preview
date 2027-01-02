@@ -78,7 +78,7 @@ const seedLocked = Effect.fnUntraced(function* (worktree: WorktreeSeed, sourcePi
         "seed-provider-mismatch",
         "Live seeding requires both apps on the same provider and engine.",
       );
-    yield* requireOwningEngine(selected, "user", [input.source]);
+    yield* requireOwningEngine(selected, "user", [input.source], "before-preparation");
   }
   const databases = new Set(
     input.kind === "live"
@@ -98,6 +98,7 @@ const seedLocked = Effect.fnUntraced(function* (worktree: WorktreeSeed, sourcePi
     ? yield* sqlParticipant()
     : undefined;
   const provider = yield* prepare;
+  if (input.kind === "live") yield* requireOwningEngine(provider, "user", [input.source]);
   if (sourceToSuspend !== undefined)
     yield* requireOrdinarySuspensionRuntime({ plan: sourceToSuspend, provider });
   yield* refuseTakenAppId(target, provider, yield* registry.readAppliedPlanStrict(plan));

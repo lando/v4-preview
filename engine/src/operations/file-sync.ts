@@ -1,11 +1,18 @@
 import { isDeepStrictEqual } from "node:util";
 import { FileSyncStopError } from "@lando/sdk/errors";
-import type { AppPlanBase, AppRef, FileSyncSessionInfo, FileSyncSessionSpec } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  type AppRef,
+  type FileSyncSessionInfo,
+  type FileSyncSessionSpec,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
 import { FileSyncEngine, type FileSyncEngineShape, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 
 import { acquireFileSyncEngine } from "./file-sync-acquire.ts";
 import { sameFileSyncSessionSpec } from "./file-sync-paths.ts";
+import { verifyFileSyncStorage, withFileSyncStorage } from "./file-sync-storage.ts";
 
 /** Prove every saved accelerated mount has exactly one live session before stopping writers. */
 export const hasExactFileSyncSessionCoverage = (
@@ -137,6 +144,7 @@ export const readyFileSyncTargets = (provider: RuntimeProviderShape, plan: AppPl
 type SelectedFileSync = {
   readonly engine: FileSyncEngineShape | undefined;
   readonly sessions: ReadonlyArray<FileSyncSessionInfo>;
+  readonly storage?: Effect.Success<ReturnType<typeof verifyFileSyncStorage>>;
 };
 
 const noSelectedFileSync: SelectedFileSync = { engine: undefined, sessions: [] };
@@ -168,13 +176,21 @@ export const preflightSelectedStopFileSync = Effect.fnUntraced(function* (
   if (applied.status !== "accelerated") return noSelectedFileSync;
   const selectedSpecs = applied.sessions.filter((session) => selected.has(String(session.service)));
   if (selectedSpecs.length === 0) return noSelectedFileSync;
+  const storage = yield* verifyFileSyncStorage(provider, {
+    ...appliedPlanRecord(plan),
+    appId: plan.id,
+    engineId: applied.engineId,
+    source: "applied plan",
+  });
   const maybeEngine = yield* acquireFileSyncEngine(applied.engineId).pipe(
     Effect.map(Option.some),
     Effect.catch(() => Effect.succeed(Option.none())),
   );
   const engine = Option.getOrUndefined(maybeEngine);
   const engineAvailable = engine !== undefined && (yield* engine.isAvailable);
-  const sessions = engineAvailable ? yield* engine.listSessions({ app: ref }) : [];
+  const sessions = engineAvailable
+    ? yield* withFileSyncStorage(storage, engine.listSessions({ app: ref }))
+    : [];
   const selectedSessions = sessions.filter((session) => selected.has(String(session.service)));
   if (
     engine === undefined ||
@@ -202,7 +218,7 @@ export const preflightSelectedStopFileSync = Effect.fnUntraced(function* (
       }),
     );
   }
-  return { engine, sessions: toQuiesce };
+  return { engine, sessions: toQuiesce, storage };
 });
 
 /**
@@ -210,15 +226,24 @@ export const preflightSelectedStopFileSync = Effect.fnUntraced(function* (
  * sessions on a durable engine, which the next start resumes, or terminate them otherwise.
  */
 export const quiesceSelectedStopFileSync = Effect.fnUntraced(function* (
-  { engine, sessions }: SelectedFileSync,
+  { engine, sessions, storage }: SelectedFileSync,
   provider: RuntimeProviderShape,
   plan: AppPlanBase,
 ) {
   if (engine === undefined || sessions.length === 0) return;
-  yield* readyFileSyncTargets(provider, plan);
-  for (const session of sessions) yield* engine.flushSession(session.ref);
-  for (const session of sessions) {
-    if (engine.appLifecycle === undefined) yield* engine.terminateSession(session.ref);
-    else yield* engine.pauseSession(session.ref);
-  }
+  yield* withFileSyncStorage(
+    storage,
+    Effect.gen(function* () {
+      yield* readyFileSyncTargets(provider, plan);
+      for (const session of sessions) {
+        yield* storage?.check ?? Effect.void;
+        yield* engine.flushSession(session.ref);
+      }
+      for (const session of sessions) {
+        yield* storage?.check ?? Effect.void;
+        if (engine.appLifecycle === undefined) yield* engine.terminateSession(session.ref);
+        else yield* engine.pauseSession(session.ref);
+      }
+    }),
+  );
 });

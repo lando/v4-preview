@@ -5,7 +5,8 @@ import {
   EventService,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { Effect, Redacted } from "effect";
+import { Effect, Redacted, Result } from "effect";
+import { admissionAwareResult } from "../lifecycle/failure-compensation.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 
@@ -66,12 +67,14 @@ export const warnStaleSecretFiles = Effect.fnUntraced(function* (input: {
             ? []
             : [staleWarning(service.name, [...new Set(stale.map(({ name }) => name))])];
         }),
-        Effect.orElseSucceed(() => []),
+        admissionAwareResult,
+        Effect.map((result) => Result.getOrElse(result, () => [])),
       ),
     );
   }).pipe(
     Effect.scoped,
-    Effect.orElseSucceed(() => []),
+    admissionAwareResult,
+    Effect.map((result) => Result.getOrElse(result, () => [])),
   );
   const events = yield* EventService;
   yield* publishCommandWarnings(warnings.flat(), { events });

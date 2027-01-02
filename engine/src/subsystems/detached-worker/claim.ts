@@ -16,6 +16,7 @@ const transitions = defineTransitions<WorkerClaimState>()({
   spawn: { from: ["absent"], to: "starting" },
   publish: { from: ["absent", "starting"], to: "ready" },
   reuse: { from: ["ready"] },
+  retain: { from: ["ready"], settledIn: ["absent"] },
   stop: { from: ["ready"], to: "stopping" },
   remove: { from: ["stopping"], to: "absent", settledIn: ["absent"] },
   "reap-stale": { from: ["ready", "starting"], to: "absent", settledIn: ["absent"] },
@@ -131,15 +132,21 @@ export const withDetachedWorkerLock = WorkerClaim.hold;
 /** Checks and mutates inside the locked critical section that `claim` proves. */
 export const changeWorkerClaim = WorkerClaim.change;
 
-/** Removes the run directory around a worker record; fails while the record is still there. */
-export const removeUnclaimedRunDirectory = (
+/** Checks retention under the worker lock; refuses to remove a still-claimed run directory. */
+export const removeUnclaimedRunDirectory = <E>(
   options: WorkerLockOptions,
   remove: (runDir: string, access: PrivateFileAccess) => Promise<void>,
+  isRetained: Effect.Effect<boolean, E>,
 ) =>
-  withDetachedWorkerLock(options, (claim) =>
-    changeWorkerClaim(
-      claim,
-      "remove",
-      Effect.tryPromise(() => remove(dirname(options.path), options.privateFileAccess)),
-    ),
+  withDetachedWorkerLock(
+    options,
+    Effect.fnUntraced(function* (claim) {
+      if (yield* isRetained) return "retained" as const;
+      yield* changeWorkerClaim(
+        claim,
+        "remove",
+        Effect.tryPromise(() => remove(dirname(claim.path), options.privateFileAccess)),
+      );
+      return "removed" as const;
+    }),
   );

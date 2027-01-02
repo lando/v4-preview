@@ -82,6 +82,7 @@ const makeHarness = async (
     }),
   );
   if (provider.matchingPublishPorts === undefined) throw new Error("matchingPublishPorts unavailable");
+  calls.length = 0;
   return { calls, match: provider.matchingPublishPorts };
 };
 

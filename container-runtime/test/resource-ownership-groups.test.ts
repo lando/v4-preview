@@ -117,7 +117,7 @@ test("prepare moves only same-key members out of the unattributed group", async 
 });
 
 test.each([1, 2, 3] as const)(
-  "a version %d inventory loads as one unattributed group and round-trips at version 4",
+  "a version %d inventory loads as one unattributed group and round-trips at version 5",
   async (version) => {
     const state = makeTestStateStore();
     const ownerKey = appIdentityKey("owner", root);
@@ -149,9 +149,9 @@ test.each([1, 2, 3] as const)(
 
     await Effect.runPromise(store.prepare(app));
     const rewritten = Schema.decodeUnknownSync(
-      Schema.fromJsonString(Schema.Struct({ version: Schema.Literal(4), data: ResourceOwnershipInventory })),
+      Schema.fromJsonString(Schema.Struct({ version: Schema.Literal(5), data: ResourceOwnershipInventory })),
     )(new TextDecoder().decode((await Effect.runPromise(state.readRaw(file))) ?? undefined));
-    expect(rewritten.version).toBe(4);
+    expect(rewritten.version).toBe(5);
     // Every resource the apply re-declared is now attributed to the engine that answered.
     const attributed = rewritten.data.groups.filter((group) => group.engine?.fingerprint === "engine-a");
     expect(attributed.flatMap((group) => group.resources)).toHaveLength(resourcesForPlan(app).length);
@@ -170,7 +170,7 @@ test("a newer inventory version fails with the upgrade remediation", async () =>
     state.writeRaw(
       file,
       JSON.stringify({
-        version: 5,
+        version: 6,
         data: { appRoot: root, ownerKey, providerId, appIds: [], groups: [] },
       }),
     ),

@@ -7,6 +7,7 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { Effect, Option, Result } from "effect";
 import { readAppCommandIndexSource } from "../cache/command-index.ts";
 import { appDataIdentityBucketSpecForKey } from "../planner/data-identity.ts";
+import { readWorkerSessionRetention } from "../subsystems/detached-worker/retention.ts";
 import { isOwnerOnlyRecordFile, readDetachedWorkerRecord } from "../subsystems/detached-worker/state-file.ts";
 import { readWorkerRecordStateAt } from "../subsystems/host-proxy/worker-state-file.ts";
 import { TerminableAgentRelayWorkerRecord } from "../subsystems/ssh-agent/worker-protocol.ts";
@@ -24,6 +25,7 @@ export interface WorkerRootRecord {
   readonly appId: AppId;
   readonly providerId: ProviderId | undefined;
   readonly kind: "host-proxy" | "ssh-agent" | "gpg-agent";
+  readonly retained?: "held" | "unreadable";
 }
 
 export interface DataIdentityRootRecord {
@@ -92,6 +94,7 @@ type WorkerRecordRead =
       readonly root: string;
       readonly appId: string;
       readonly providerId?: string;
+      readonly session: { readonly pid: number; readonly sessionId?: string };
     };
 
 // Owners publish records atomically, so reporting reads without waiting on a live worker's lock.
@@ -111,6 +114,7 @@ const readWorker = Effect.fnUntraced(function* (path: string, worker: WorkerRoot
           kind: "attributed",
           root: state.appRoot,
           appId: state.record.appId,
+          session: state.record,
         } satisfies WorkerRecordRead;
       case "current":
         return {
@@ -118,6 +122,7 @@ const readWorker = Effect.fnUntraced(function* (path: string, worker: WorkerRoot
           root: state.record.appRoot,
           appId: state.record.appId,
           providerId: state.record.providerId,
+          session: state.record,
         } satisfies WorkerRecordRead;
     }
   }
@@ -130,6 +135,7 @@ const readWorker = Effect.fnUntraced(function* (path: string, worker: WorkerRoot
     kind: "attributed",
     root: record.appRoot,
     appId: record.appId,
+    session: record,
     ...(record.providerId === undefined ? {} : { providerId: record.providerId }),
   } satisfies WorkerRecordRead;
 });
@@ -214,11 +220,21 @@ const enumerateWorkers = Effect.fnUntraced(function* () {
       continue;
     }
     if (!(yield* claimableRoot(appRoot))) continue;
+    const retention = yield* readWorkerSessionRetention(recordPath, Effect.succeed(record.session)).pipe(
+      Effect.result,
+    );
+    if (Result.isFailure(retention))
+      failures.push(unreadable(recordPath, "worker-state", "Worker retention could not be verified."));
     workers.push({
       root: AbsolutePath.make(appRoot),
       appId: AppId.make(appId),
       providerId: providerId === undefined ? undefined : ProviderId.make(providerId),
       kind,
+      ...(Result.isFailure(retention)
+        ? { retained: "unreadable" }
+        : retention.success
+          ? { retained: "held" }
+          : {}),
     });
   }
   return { workers, failures, unattributable };
