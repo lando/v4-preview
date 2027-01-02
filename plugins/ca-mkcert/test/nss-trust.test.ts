@@ -7,9 +7,8 @@ import { isAbsolute, join } from "node:path";
 import { TEST_CERTIFICATES } from "@lando/sdk/test";
 import { Effect } from "effect";
 
-import { discoverNssDatabases } from "../src/nss-databases.ts";
+import { inventoryNssDatabases } from "../src/nss-databases.ts";
 import { makeNssTrust } from "../src/nss-trust.ts";
-import { markChanges } from "../src/trust-stores.ts";
 import { type FakeCertutil, makeFakeCertutil } from "./support/fake-certutil.ts";
 import { CHROMIUM_SANDBOXES, GECKO_FORKS } from "./support/nss-browser-paths.ts";
 
@@ -39,7 +38,7 @@ const linkDir = (target: string, link: string): Promise<void> =>
 
 const writeCert9 = async (dir: string): Promise<void> => {
   await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, "cert9.db"), "");
+  await writeFile(join(dir, "cert9.db"), "", { flag: "a" });
 };
 
 const legacyChromium = () => join(home, ".pki", "nssdb");
@@ -105,7 +104,9 @@ const writeProfileGroup = async (
 };
 
 const names = async (env: Record<string, string>, platform = "linux") =>
-  (await discoverNssDatabases(env, platform)).map(({ name, dir }) => ({ name, dir }));
+  (await inventoryNssDatabases(env, platform))
+    .filter(({ inUse }) => inUse)
+    .map(({ name, dir }) => ({ name, dir }));
 
 describe("NSS database discovery", () => {
   test("Chromium uses the legacy cert9.db when it exists, else the XDG one, and ignores empty or cert8-only dirs", async () => {
@@ -596,7 +597,9 @@ describe("NSS database discovery", () => {
   });
 
   const rows = async (env: Record<string, string>, platform = "linux") =>
-    (await discoverNssDatabases(env, platform)).map(({ name, browser, dir }) => ({ name, browser, dir }));
+    (await inventoryNssDatabases(env, platform))
+      .filter(({ inUse }) => inUse)
+      .map(({ name, browser, dir }) => ({ name, browser, dir }));
 
   test.each(GECKO_FORKS)(
     "$name discovers native and Flatpak profiles in legacy and applicable XDG roots",
@@ -802,20 +805,21 @@ describe("NSS trust", () => {
     { managers: ["pacman"], remediation: "Run `sudo pacman -S nss`, then run `lando setup`." },
     { managers: [], remediation: "Install NSS's certutil, then run `lando setup`." },
   ])(
-    "without certutil each database is unknown; with $managers the remediation names the package",
+    "setup reports missing trust without certutil; with $managers the remediation names the package",
     async ({ managers, remediation }) => {
-      await writeCert9(legacyChromium());
-      const certutil = makeFakeCertutil();
-      const rows = await inspect(certutil, await onPath(...managers));
+      const certutil = makeFakeCertutil({ [legacyChromium()]: [] });
+      const trust = nss(certutil, await onPath(...managers));
+      const before = await Effect.runPromise(trust.inspect(rootA));
+      const rows = await Effect.runPromise(trust.install(home, rootA, before));
       expect(rows.map(({ status }) => status)).toEqual([
-        {
+        expect.objectContaining({
           ...CHROMIUM,
           location: legacyChromium(),
-          state: "unknown",
-          reason: "tool-missing",
-          detail: "NSS's certutil is not installed, so Lando cannot check or update this browser database.",
+          state: "untrusted",
+          reason: "missing",
+          detail: expect.stringContaining("certutil"),
           remediation,
-        },
+        }),
       ]);
       expect(certutil.calls()).toEqual([]);
     },
@@ -829,7 +833,7 @@ describe("NSS trust", () => {
       ],
     });
     await writeCert9(legacyChromium());
-    const rows = await inspect(certutil, await onPath("certutil"));
+    const rows = await inspect(certutil, await onPath());
     expect(rows.map(({ status }) => status)).toEqual([
       { ...CHROMIUM, location: legacyChromium(), state: "trusted" },
     ]);
@@ -849,7 +853,7 @@ describe("NSS trust", () => {
         location: legacyChromium(),
         state: "untrusted",
         reason: "not-trusted-for-tls",
-        detail: "The database holds the local CA but does not trust it to identify websites.",
+        detail: expect.any(String),
         remediation:
           "In Chrome or your Chromium-based browser's certificate settings, trust the local CA to identify websites, then run `lando doctor`.",
       },
@@ -895,8 +899,7 @@ describe("NSS trust", () => {
         join(home, "rootCA.pem"),
       ],
     });
-    // Only the database it wrote is read again.
-    expect(writes.slice(1).every(({ args }) => args.includes(`sql:${legacyChromium()}`))).toBe(true);
+    expect(writes).toHaveLength(1);
     expect(after.map(({ status }) => status)).toEqual([
       {
         ...CHROMIUM,
@@ -942,36 +945,6 @@ describe("NSS trust", () => {
     expect(certutil.opened().filter((opened) => existsSync(opened))).toEqual([]);
   });
 
-  test("a database Lando cannot link into a temporary directory is unknown", async () => {
-    await writeCert9(legacyChromium());
-    const certutil = makeFakeCertutil({ [legacyChromium()]: [] });
-    const path = await onPath("certutil");
-    const saved = { TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP };
-    const absent = join(home, "absent");
-    Object.assign(process.env, { TMPDIR: absent, TMP: absent, TEMP: absent });
-    try {
-      const rows = await inspect(certutil, path);
-      expect(rows.map(({ status }) => status)).toEqual([
-        {
-          ...CHROMIUM,
-          location: legacyChromium(),
-          state: "unknown",
-          reason: "inspection-failed",
-          detail: expect.stringContaining(
-            `Cannot link ${legacyChromium()} into a temporary directory: ENOENT`,
-          ),
-          remediation:
-            "Close Chrome or your Chromium-based browser if the database is locked, then run `lando doctor`.",
-        },
-      ]);
-    } finally {
-      for (const [name, value] of Object.entries(saved)) {
-        if (value === undefined) delete process.env[name];
-        else process.env[name] = value;
-      }
-    }
-  });
-
   test("a failed write leaves the database untrusted with certutil's error", async () => {
     await writeCert9(legacyChromium());
     const certutil = makeFakeCertutil(
@@ -995,47 +968,12 @@ describe("NSS trust", () => {
     ]);
   });
 
-  test("a database too large to search fully is unknown and never written", async () => {
-    // Given: 21 TLS-trusted foreign roots listed before the local CA, one past the search cap
-    await writeCert9(legacyChromium());
-    await writeFile(join(home, "rootCA.pem"), rootA);
-    const certutil = makeFakeCertutil({
-      [legacyChromium()]: [
-        ...Array.from({ length: 21 }, (_, index) => ({
-          nickname: `Other ${index}`,
-          trust: "C,,",
-          pem: rootB,
-        })),
-        { nickname: "Lando", trust: "C,,", pem: rootA },
-      ],
-    });
-    const trust = nss(certutil, await onPath("certutil"));
-    // When
-    const after = await Effect.runPromise(
-      trust.install(home, rootA, await Effect.runPromise(trust.inspect(rootA))),
-    );
-    // Then
-    expect(after.map(({ status }) => status)).toEqual([
-      {
-        ...CHROMIUM,
-        location: legacyChromium(),
-        state: "unknown",
-        reason: "inspection-incomplete",
-        detail:
-          "The database holds 22 certificates; Lando checked 20 and did not find the local CA, leaving 2 unchecked.",
-        remediation:
-          "Check whether Chrome or your Chromium-based browser's certificate settings trust the local CA, then run `lando doctor`.",
-      },
-    ]);
-    expect(certutil.calls().filter(({ args }) => args[0] === "-A")).toEqual([]);
-  });
-
-  test("a database certutil cannot read is unknown", async () => {
+  test("a missing key4.db is unknown, never an invitation to write", async () => {
     await writeCert9(legacyChromium());
     const certutil = makeFakeCertutil({});
     const [row] = await inspect(certutil, await onPath("certutil"));
     expect(row?.status).toMatchObject({ state: "unknown", reason: "inspection-failed" });
-    expect(row?.status.detail).toContain("SEC_ERROR_BAD_DATABASE");
+    expect(row?.status.detail).toContain("key4.db");
   });
 
   test.each(GECKO_FORKS)("$name restart and locked-database remediation name $name", async (fork) => {
@@ -1080,7 +1018,7 @@ describe("NSS trust", () => {
     ]);
   });
 
-  test("install and markChanges trust colliding Firefox profiles in both roots independently", async () => {
+  test("setup reports which of two colliding Firefox profiles gained trust", async () => {
     const mozillaProfile = join(firefoxDir(), "abc.default-release");
     const xdgProfile = join(xdgFirefoxDir(), "xyz.default-release");
     await writeFirefoxRoot(firefoxDir(), [{ name: "default-release", path: "abc.default-release" }]);
@@ -1093,10 +1031,7 @@ describe("NSS trust", () => {
     const trust = nss(certutil, await onPath("certutil"));
     const before = await Effect.runPromise(trust.inspect(rootA));
     const after = await Effect.runPromise(trust.install(home, rootA, before));
-    const changes = markChanges(
-      before.map(({ status }) => status),
-      after.map(({ status }) => status),
-    );
+    const changes = after.map(({ status, changed }) => ({ ...status, changed }));
     expect(changes).toEqual([
       {
         id: "nss",

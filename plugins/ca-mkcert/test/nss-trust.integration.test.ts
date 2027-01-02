@@ -1,0 +1,240 @@
+import { Database } from "bun:sqlite";
+import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readlink, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ProcessResult, ProcessRunner, ProcessSpawnOptions } from "@lando/sdk/services";
+import { TEST_CERTIFICATES } from "@lando/sdk/test";
+import { type Context, Effect, Stream } from "effect";
+
+import { makeNssTrust } from "../src/nss-trust.ts";
+
+const socket = process.env.LANDO_TEST_DOCKER_SOCKET;
+const docker = (args: readonly string[]): Promise<ProcessResult> => {
+  const child = Bun.spawn(
+    ["docker", ...(socket === undefined ? [] : ["--host", `unix://${socket}`]), ...args],
+    {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  return Promise.all([child.exited, child.stdout.text(), child.stderr.text()]).then(
+    ([exitCode, stdout, stderr]) => ({ exitCode, stdout, stderr }),
+  );
+};
+
+const checked = async (result: Promise<ProcessResult>): Promise<string> => {
+  const { exitCode, stdout, stderr } = await result;
+  if (exitCode !== 0) throw new Error(`Docker command exited ${exitCode}: ${stderr}\n${stdout}`);
+  return stdout;
+};
+
+const ROOT = TEST_CERTIFICATES.rootA;
+const LABEL = "independent oracle";
+const CASES = [
+  { name: "trusted", legacy: "C,,", listed: "C,,", state: "trusted", reason: undefined },
+  { name: "distrusted", legacy: "p,,", listed: "p,,", state: "untrusted", reason: "not-trusted-for-tls" },
+  { name: "no-trust", legacy: ",,", listed: ",,", state: "untrusted", reason: "not-trusted-for-tls" },
+  { name: "absent", listed: undefined, state: "untrusted", reason: "missing" },
+  { name: "both", modern: "C,,", legacy: "C,,", listed: "C,,", state: "trusted", reason: undefined },
+  { name: "modern-only", modern: "C,,", listed: "C,,", state: "unknown", reason: "older-browsers" },
+  {
+    name: "unsigned-legacy",
+    legacy: "C,,",
+    unsigned: true,
+    listed: ",,",
+    state: "untrusted",
+    reason: "missing-trust-signature",
+  },
+  {
+    name: "unsigned-modern",
+    modern: "C,,",
+    unsigned: true,
+    listed: ",,",
+    state: "untrusted",
+    reason: "not-trusted-for-tls",
+  },
+  { name: "primary-password", password: true, listed: undefined, state: "untrusted", reason: "missing" },
+] as const;
+
+type Exec = (args: ReadonlyArray<string>) => Promise<ProcessResult>;
+
+// The host-side writer gives certutil a private view. Recreate only those two links in the
+// container, where the database and root are bind-mounted at the same absolute paths.
+const containerWriter = (exec: Exec): Context.Service.Shape<typeof ProcessRunner> => ({
+  run: ({ args, env }: ProcessSpawnOptions) =>
+    Effect.promise(async () => {
+      const dir = args[2]?.replace(/^sql:/u, "") ?? "";
+      return exec([
+        "sh",
+        "-ec",
+        `db=$(mktemp -d); trap 'rm -r "$db"' EXIT
+       ln -s "$1" "$db/cert9.db"; ln -s "$2" "$db/key4.db"; shift 2
+       cmd=$1; shift; certutil "$cmd" -d "sql:$db" "$@"`,
+        "sh",
+        await readlink(join(dir, "cert9.db")),
+        await readlink(join(dir, "key4.db")),
+        ...(env?.NSS_TRUST_TYPE === "NSS" ? [args[0] ?? "", ...args.slice(3)] : ["unsupported-trust-mode"]),
+      ]);
+    }),
+  stream: () => Stream.die("unused"),
+  streamWithExit: () => Stream.die("unused"),
+});
+
+test.skipIf(socket === undefined || process.platform !== "linux")(
+  "reads and repairs real NSS stores across Debian 12, Ubuntu 24.04 and Ubuntu 26.04",
+  async () => {
+    if (socket === undefined || !existsSync(socket))
+      throw new Error("An answering Docker socket is required");
+    const root = await mkdtemp(join(tmpdir(), "lando-nss-live-"));
+    try {
+      const pem = join(root, "rootCA.pem");
+      const passwordFile = join(root, "test-password");
+      await writeFile(pem, ROOT);
+      await writeFile(passwordFile, "fixture-password\n");
+      const bin = join(root, "bin");
+      await mkdir(bin);
+      await writeFile(join(bin, "certutil"), "#!/bin/sh\n", { mode: 0o755 });
+      const uid = process.getuid?.() ?? 0;
+      const gid = process.getgid?.() ?? 0;
+      const shared = join(root, "shared");
+      for (const image of ["ubuntu:26.04", "debian:12", "ubuntu:24.04"]) {
+        const name = `lando-nss-${crypto.randomUUID()}`;
+        await checked(
+          docker(["run", "--rm", "-d", "--name", name, "-v", `${root}:${root}`, image, "sleep", "infinity"]),
+        );
+        try {
+          await checked(
+            docker([
+              "exec",
+              "-e",
+              "DEBIAN_FRONTEND=noninteractive",
+              name,
+              "sh",
+              "-ec",
+              "apt-get -qq update && apt-get -qq install -y --no-install-recommends libnss3-tools",
+            ]),
+          );
+          const exec: Exec = (args) =>
+            docker(["exec", "--user", `${uid}:${gid}`, "-e", "NSS_TRUST_TYPE=NSS", name, ...args]);
+          const list = (dir: string) => checked(exec(["certutil", "-L", "-d", `sql:${dir}`]));
+          const trustFor = (home: string, path = "") =>
+            makeNssTrust({
+              processRunner: containerWriter(exec),
+              env: { HOME: home, PATH: path },
+              platform: "linux",
+            });
+          const install = async (home: string) => {
+            const trust = trustFor(home, bin);
+            const before = await Effect.runPromise(trust.inspect(ROOT));
+            return Effect.runPromise(trust.install(root, ROOT, before));
+          };
+          for (const entry of CASES) {
+            if ("modern" in entry && image !== "ubuntu:26.04") continue;
+            const home = join(root, `${image.replace(":", "-")}-${entry.name}`);
+            const dir = join(home, ".pki", "nssdb");
+            await mkdir(dir, { recursive: true });
+            await checked(
+              exec([
+                "certutil",
+                "-N",
+                "-d",
+                `sql:${dir}`,
+                ...("password" in entry ? ["-f", passwordFile] : ["--empty-password"]),
+              ]),
+            );
+            if ("modern" in entry) {
+              await checked(
+                exec([
+                  "env",
+                  "-u",
+                  "NSS_TRUST_TYPE",
+                  "certutil",
+                  "-A",
+                  "-d",
+                  `sql:${dir}`,
+                  "-n",
+                  LABEL,
+                  "-t",
+                  entry.modern,
+                  "-i",
+                  pem,
+                ]),
+              );
+            }
+            if ("legacy" in entry) {
+              await checked(
+                exec(["certutil", "-A", "-d", `sql:${dir}`, "-n", LABEL, "-t", entry.legacy, "-i", pem]),
+              );
+            }
+            if ("unsigned" in entry) {
+              using key = new Database(join(dir, "key4.db"));
+              key.run("DELETE FROM metaData WHERE id LIKE 'sig_cert_%'");
+            }
+            const listed = (await list(dir))
+              .split("\n")
+              .find((line) => line.startsWith(LABEL))
+              ?.trim()
+              .split(/\s+/u)
+              .at(-1);
+            expect(listed, `${image}: ${entry.name}`).toBe(entry.listed);
+            const [row] = await Effect.runPromise(trustFor(home).inspect(ROOT));
+            expect([row?.status.state, row?.status.reason], `${image}: ${entry.name}`).toEqual([
+              entry.state,
+              entry.reason,
+            ]);
+            if (entry.name === "primary-password") {
+              const rawAdd = await exec([
+                "certutil",
+                "-A",
+                "-d",
+                `sql:${dir}`,
+                "-n",
+                LABEL,
+                "-t",
+                "C,,",
+                "-i",
+                pem,
+              ]);
+              expect(rawAdd.stderr).toMatch(/SEC_ERROR_(?:TOKEN_NOT_LOGGED_IN|BAD_PASSWORD)/u);
+              if (image === "ubuntu:26.04") expect(await list(dir)).toContain(LABEL);
+              if ((await list(dir)).includes(LABEL)) {
+                await checked(exec(["certutil", "-D", "-d", `sql:${dir}`, "-n", LABEL]));
+              }
+              const [after] = await install(home);
+              expect(after?.status).toMatchObject({
+                reason: "install-failed",
+                remediation: expect.stringContaining(pem),
+              });
+              expect(await list(dir)).not.toContain("mkcert development CA");
+              const [again] = await Effect.runPromise(trustFor(home).inspect(ROOT));
+              expect(again?.status.reason).toBe("missing");
+            }
+            if (entry.name === "modern-only" || entry.name === "unsigned-legacy") {
+              const [after] = await install(home);
+              expect(after).toMatchObject({ changed: true, status: { state: "trusted" } });
+              expect(await list(dir)).toMatch(/independent oracle\s+C,,/u);
+            }
+          }
+          const sharedDb = join(shared, ".pki", "nssdb");
+          if (image === "ubuntu:26.04") {
+            await mkdir(sharedDb, { recursive: true });
+            await checked(exec(["certutil", "-N", "-d", `sql:${sharedDb}`, "--empty-password"]));
+            const [after] = await install(shared);
+            expect(after).toMatchObject({ changed: true, status: { state: "trusted" } });
+          }
+          expect(await list(sharedDb)).toMatch(/mkcert development CA 4096\s+C,,/u);
+        } finally {
+          await checked(docker(["stop", name]));
+        }
+      }
+    } finally {
+      // NSS protects the key file; keep cleanup scoped to our own fixture.
+      await chmod(root, 0o700);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  300_000,
+);

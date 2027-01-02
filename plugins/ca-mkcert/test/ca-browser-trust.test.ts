@@ -12,7 +12,7 @@ import {
   makeFakeMkcertRunner,
   patchHostArtifact,
 } from "./_fixtures.ts";
-import { type FakeCertutil, makeFakeCertutil } from "./support/fake-certutil.ts";
+import { type FakeCertutil, type NssEntry, makeFakeCertutil } from "./support/fake-certutil.ts";
 
 const { rootA, rootB } = TEST_CERTIFICATES;
 
@@ -24,6 +24,7 @@ const withBrowserDatabase = async (
     readonly nssdb: string;
     readonly systemBundle: string;
   }) => Promise<void>,
+  options: { readonly writeTool?: boolean; readonly entries?: readonly NssEntry[] } = {},
 ) => {
   const harness = await makeCaHarness();
   const restore = patchHostArtifact(MKCERT_BIN);
@@ -36,6 +37,7 @@ const withBrowserDatabase = async (
     await writeFile(join(nssdb, "cert9.db"), "");
     await mkdir(bin, { recursive: true });
     for (const tool of ["certutil", "certutil.exe", "powershell.exe"]) {
+      if (tool === "certutil" && options.writeTool === false) continue;
       await writeFile(join(bin, tool), "");
       await chmod(join(bin, tool), 0o755);
     }
@@ -45,7 +47,7 @@ const withBrowserDatabase = async (
     await writeFile(join(harness.caRoot, "rootCA.pem"), rootA);
     const mkcert = makeFakeMkcertRunner({ caRoot: harness.caRoot });
     const certutil = makeFakeCertutil(
-      { [nssdb]: [{ nickname: "Other", trust: "C,,", pem: rootB }] },
+      { [nssdb]: options.entries ?? [{ nickname: "Other", trust: "C,,", pem: rootB }] },
       {
         fallback: {
           ...mkcert.service,
@@ -86,6 +88,37 @@ const withBrowserDatabase = async (
 };
 
 describe("mkcert CertificateAuthority browser trust", () => {
+  test("doctor obtains browser trust from the authority without certutil", async () => {
+    await withBrowserDatabase(
+      async ({ certutil, ca, nssdb }) => {
+        await Effect.runPromise(ca.setup({ force: false, skipTrustInstall: true }));
+        const rows = await Effect.runPromise(ca.trustStores);
+        expect(rows.find(({ id }) => id === "nss")).toMatchObject({ location: nssdb, state: "trusted" });
+        expect(certutil.calls()).toEqual([]);
+      },
+      { writeTool: false, entries: [{ nickname: "My root", trust: "C,,", pem: rootA }] },
+    );
+  });
+
+  test("setup reports a changed row when it repairs trust for older browsers", async () => {
+    await withBrowserDatabase(
+      async ({ ca, nssdb }) => {
+        await Effect.runPromise(ca.setup({ force: false, skipTrustInstall: true }));
+        const before = await Effect.runPromise(ca.trustStores);
+        expect(before.find(({ id }) => id === "nss")).toMatchObject({
+          state: "unknown",
+          reason: "older-browsers",
+        });
+        const after = await Effect.runPromise(ca.setup({ force: false }));
+        expect(after.trustStores.find(({ id }) => id === "nss")).toMatchObject({
+          location: nssdb,
+          state: "trusted",
+          changed: true,
+        });
+      },
+      { entries: [{ nickname: "A newer import", trust: "C,,", pem: rootA, trustRecord: "pkcs11" }] },
+    );
+  });
   test("setup writes the browser database, reports stores in order, and a rerun writes nothing", async () => {
     await withBrowserDatabase(async ({ certutil, ca, nssdb, systemBundle }) => {
       const first = await Effect.runPromise(ca.setup({ force: false }));

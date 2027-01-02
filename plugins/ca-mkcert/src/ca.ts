@@ -11,8 +11,8 @@
  * Every trust store the authority manages (the system store, each Linux
  * browser NSS database, each Homebrew CA bundle, and the Windows store under
  * WSL) is reported as a row. `setup` inspects them before and after installing
- * and marks the ones it took from untrusted to trusted; a store it could not
- * repair is reported untrusted, not failed. `trustStores` only inspects. The
+ * and marks the ones it made trusted. A store that setup could not repair
+ * is reported as a row, not a setup failure. `trustStores` only inspects. The
  * system row is a fresh read, never Bun's per-process snapshot that
  * `root.trusted` uses, so setup can verify its own install. Lando writes the
  * browser databases as the user so it can report each one, and mkcert's Java
@@ -47,7 +47,7 @@ import { MKCERT_TOOL_VERSION, mkcertInstallPath, provisionMkcert } from "./provi
 import { makeMkcertRoot } from "./root.ts";
 import { makeSystemStoreChange } from "./system-store-change.ts";
 import { TRUST_SYSTEM_STORE } from "./system-store-declaration.ts";
-import { makeTrustStores, markChanges } from "./trust-stores.ts";
+import { makeTrustStores } from "./trust-stores.ts";
 import { TRUST_WINDOWS_USER_STORE, makeWindowsStoreChange } from "./windows-store-change.ts";
 import { WSL_WINDOWS_TRUST_PATHS, type WindowsTrustPaths } from "./windows-trust.ts";
 
@@ -160,6 +160,11 @@ export const makeMkcertCertificateAuthority = (
         );
 
   const issueCert = makeIssueCert(currentRoot, issueInto);
+  const plannedRoot = Effect.gen(function* () {
+    if (platform !== "linux") return undefined;
+    const caroot = mkcertCaRoot(platform, env);
+    return caroot === undefined ? undefined : yield* readRoot(caroot);
+  });
 
   return CertificateAuthority.of({
     id: CA_ID,
@@ -167,7 +172,7 @@ export const makeMkcertCertificateAuthority = (
       return [
         ...(yield* systemStore.plan()),
         ...(yield* windowsStore.plan()),
-        ...(yield* stores.planNssToolInstall()),
+        ...(yield* stores.planNssToolInstall(plannedRoot)),
       ];
     }).pipe(Effect.withSpan("CertificateAuthority.planHostChanges")),
     setup: Effect.fn("CertificateAuthority.setup")(function* (setupOptions: CaSetupOptions) {
@@ -176,7 +181,7 @@ export const makeMkcertCertificateAuthority = (
       const root = yield* ensureRoot(caroot);
       const before = yield* stores.snapshot(caroot, root);
       if (setupOptions.skipTrustInstall === true) {
-        return { trustStores: markChanges(before.rows, before.rows) };
+        return { trustStores: before.rows.map((row) => ({ ...row, changed: false })) };
       }
       // A system store that already trusts the root needs no change, so reruns never ask for sudo.
       if (before.system.state !== "trusted") yield* trustSystemStore(setupOptions.hostChanges);
@@ -191,14 +196,13 @@ export const makeMkcertCertificateAuthority = (
           ),
         );
       }
-      let nss = before.nss;
-      if (hostChanges?.approved(INSTALL_NSS_CERTUTIL) !== undefined) {
+      if (
+        hostChanges?.approved(INSTALL_NSS_CERTUTIL) !== undefined &&
+        before.nss.some(({ action }) => action !== "leave")
+      ) {
         yield* hostChanges.apply(INSTALL_NSS_CERTUTIL);
-        nss = yield* stores.inspectNss(root);
       }
-      const after = yield* stores.repair(caroot, root, { ...before, nss });
-      // Databases setup could only read once it installed certutil were inspected after `before`.
-      return { trustStores: markChanges([...before.rows, ...nss.map(({ status }) => status)], after) };
+      return { trustStores: yield* stores.repair(caroot, root, before) };
     }),
     root: currentRoot.pipe(
       Effect.map(({ root }) => root),

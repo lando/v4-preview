@@ -330,6 +330,10 @@ jobs:
         if: ${{ matrix.platform == 'linux-x64' }}
         run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run test:selection ca-mkcert-homebrew-trust-live
 
+      - name: Run browser NSS trust suite
+        if: ${{ matrix.platform == 'linux-x64' }}
+        run: bun run test:selection ca-mkcert-nss-trust-live
+
       - name: Collect provider-lando e2e diagnostics
         if: failure()
         run: |

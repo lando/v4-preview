@@ -16,17 +16,13 @@ import { type WindowsTrustPaths, makeWindowsTrust } from "./windows-trust.ts";
 
 const storeKey = ({ id, location }: TrustStoreStatus): string => JSON.stringify([id, location ?? null]);
 
-/** `after`, each row marked changed only when setup took it from verified untrusted to trusted. */
-export const markChanges = (
-  before: ReadonlyArray<TrustStoreStatus>,
-  after: ReadonlyArray<TrustStoreStatus>,
-): ReadonlyArray<TrustStoreChange> => {
-  const untrustedBefore = new Set(before.filter(({ state }) => state === "untrusted").map(storeKey));
-  return after.map((row) => ({
-    ...row,
-    changed: row.state === "trusted" && untrustedBefore.has(storeKey(row)),
-  }));
-};
+/** Non-NSS repairs report a change when setup took the store from untrusted to trusted. */
+const markChange = (before: ReadonlyArray<TrustStoreStatus>, row: TrustStoreStatus): TrustStoreChange => ({
+  ...row,
+  changed:
+    row.state === "trusted" &&
+    before.some((previous) => previous.state === "untrusted" && storeKey(previous) === storeKey(row)),
+});
 
 export interface TrustStoresOptions {
   readonly processRunner: Context.Service.Shape<typeof ProcessRunner>;
@@ -72,7 +68,6 @@ export const makeTrustStores = ({
     snapshot,
     /** A fresh read of the system store alone. */
     inspectSystem: system.inspect,
-    inspectNss: nss.inspect,
     planNssToolInstall: nss.planToolInstall,
     windows,
     /** Every managed store. Reads only. */
@@ -88,7 +83,11 @@ export const makeTrustStores = ({
       const nssRows = yield* nss.install(caroot, root, before.nss);
       const homebrewRows = yield* homebrew.refresh(root, systemRow.state === "trusted");
       const windowsRows = yield* windows.inspect(caroot, root);
-      return [systemRow, ...nssRows.map(({ status }) => status), ...homebrewRows, ...windowsRows];
+      return [
+        markChange([before.system], systemRow),
+        ...nssRows.map(({ status, changed }) => ({ ...status, changed })),
+        ...[...homebrewRows, ...windowsRows].map((row) => markChange(before.rows, row)),
+      ];
     }),
   };
 };
