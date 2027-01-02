@@ -47,7 +47,6 @@ const destination = Effect.fnUntraced(function* ({
 }) {
   const parent = yield* Effect.tryPromise({ try: () => realpath(dirname(output)), catch: unsafeOutput });
   const path = join(parent, basename(output));
-  if (path.split(sep).includes(".git")) return yield* unsafeOutput();
   const state = yield* target.get;
   for (const workspace of state?.workspaces ?? []) {
     const folder = workspacePaths(workspace).find((folder) => isPathWithin(folder, path));
@@ -58,6 +57,7 @@ const destination = Effect.fnUntraced(function* ({
         remediation: "Choose a new file outside that folder.",
       });
   }
+  if (path.split(sep).includes(".git")) return yield* unsafeOutput();
   const root = yield* enclosingCheckout(parent);
   if (root === undefined) return path;
   if (root !== project.root || !(yield* ignoredPatchDestination(host, project, relative(root, path))))

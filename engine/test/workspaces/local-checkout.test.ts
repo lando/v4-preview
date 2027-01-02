@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { GitRepositoryError } from "@lando/git/repository-error";
 import {
@@ -97,6 +97,31 @@ test("refuses a foreign folder at the workspace path and leaves it alone", () =>
     });
     expect(failure.message).toContain(fixture.workspaceRoot);
     expect(await readFile(join(fixture.workspaceRoot, "mine"), "utf8")).toBe("keep\n");
+  }));
+
+test("never takes a link for the workspace's folder, even when it leads to that folder", () =>
+  withLocalFixture({}, async (fixture) => {
+    const command = fixture.checkoutCommand();
+    const evidence = () => Effect.runPromise(fixture.provide(checkoutEvidence(fixture.host, command)));
+    await Effect.runPromise(fixture.provide(performCheckout(fixture.host, command)));
+    const elsewhere = join(fixture.parent, "elsewhere", "tree");
+    await mkdir(dirname(elsewhere));
+    await rename(fixture.workspaceRoot, elsewhere);
+    await symlink(elsewhere, fixture.workspaceRoot);
+    const failure = await evidence().then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(failure).toMatchObject({
+      _tag: "WorkspaceRequestError",
+      reason: "name-in-use",
+      message: expect.stringMatching(/^A link is at the workspace's path.*fix-cart/u),
+      remediation: expect.stringContaining("Move that folder or link away"),
+    });
+
+    await rm(fixture.workspaceRoot);
+    await rename(elsewhere, fixture.workspaceRoot);
+    expect(await evidence()).toMatchObject({ outcome: "complete" });
   }));
 
 test("shows a Git failure from checkout as the Git error and leaves no folder", () =>

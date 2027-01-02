@@ -101,6 +101,14 @@ test.skipIf(process.platform !== "linux")(
           reason: "output-unsafe",
           message: `The patch destination is in ${path}, where Lando keeps workspace ${name} of ${projectRoot}.`,
         });
+      expect(await refuse(join(otherFolder, ".git", "saved.patch"))).toMatchObject({
+        reason: "output-unsafe",
+        message: expect.stringContaining(`in ${otherFolder}, where Lando keeps workspace other`),
+      });
+      expect(await refuse(join(projectRoot, ".git", "saved.patch"))).toMatchObject({
+        reason: "output-unsafe",
+        message: "The patch destination must be outside Git metadata.",
+      });
       const beside = `${folder}.patch`;
       expect((await save(beside)).path).toBe(beside);
     }),

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import {
@@ -10,15 +10,18 @@ import {
   appIdentityKey,
   normalizeAppSlug,
 } from "@lando/sdk/schema";
-import type { LandoEvent } from "@lando/sdk/services";
+import { type LandoEvent, StateStore } from "@lando/sdk/services";
 import * as DiskStateStore from "@lando/state-store/service";
-import { Effect, Exit } from "effect";
+import { Effect, Exit, Layer } from "effect";
 import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import type { DesiredAppTarget } from "../../src/landofile/app-resolution.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
 import { recordAppDataIdentity } from "../../src/planner/data-identity.ts";
+import { openWorkspaceTarget } from "../../src/workspaces/state.ts";
+import { targetStateFor } from "../workspaces/local-fixture.ts";
+import { worktreePin } from "../workspaces/target-fixture.ts";
 import { landofileNamed } from "./landofile-name-support.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
@@ -35,7 +38,36 @@ type Launch = (typeof operations)[keyof typeof operations];
 let folders = 0;
 const workspace = () => {
   const base = makeProcessTestDir(`lando-renamed-folder-${++folders}-`);
-  const store = DiskStateStore.layerAt(makeLandoPaths({ userDataRoot: join(base, "data"), env: {} }).roots);
+  const ledger = join(base, "data", "workspaces", "target.json");
+  const opened: string[] = [];
+  const store = Layer.effect(
+    StateStore,
+    Effect.map(StateStore, (disk) => ({
+      ...disk,
+      open: (spec) => {
+        opened.push(spec.key);
+        return disk.open(spec);
+      },
+    })),
+  ).pipe(
+    Layer.provide(
+      DiskStateStore.layerAt(makeLandoPaths({ userDataRoot: join(base, "data"), env: {} }).roots),
+    ),
+  );
+  const ledgerReads = () => opened.filter((key) => key === "target.json").length;
+  /** This installation created a workspace in `root`. */
+  const record = async (root: string) => {
+    const { state, workspace } = targetStateFor(base, { state: "stopped" });
+    await Effect.runPromise(
+      openWorkspaceTarget.pipe(
+        Effect.flatMap((target) =>
+          target.set({ ...state, workspaces: [{ ...workspace, checkout: worktreePin(root) }] }),
+        ),
+        Effect.provide(store),
+      ),
+    );
+    opened.length = 0;
+  };
   const folder = (...parts: string[]) => {
     const path = join(base, ...parts);
     mkdirSync(path, { recursive: true });
@@ -89,7 +121,7 @@ const workspace = () => {
     expect(Exit.isFailure(exit)).toBe(fails);
     return warnings;
   };
-  return { folder, gone, launch };
+  return { folder, gone, launch, ledger, ledgerReads, record };
 };
 
 test("the first start of a folder-named app names a missing folder beside it", async () => {
@@ -109,10 +141,39 @@ test("the first start of a folder-named app names a missing folder beside it", a
 });
 
 test("a missing workspace of the project beside it was not renamed", async () => {
-  const { folder, gone, launch } = workspace();
-  await gone(folder("apps", "shop.fix-cart-3f2a9c1e"), "shop-fix-cart-3f2a9c1e");
+  const { folder, gone, launch, record } = workspace();
+  const missing = folder("apps", "shop.fix-cart-3f2a9c1e");
+  await gone(missing, "shop-fix-cart-3f2a9c1e");
+  await record(missing);
 
   expect(await launch(folder("apps", "store"))).toEqual([]);
+});
+
+test("a missing folder that only has a name like a workspace's is still named", async () => {
+  const { folder, gone, launch, ledger, ledgerReads, record } = workspace();
+  const backup = folder("apps", "shop.backup-20261231");
+  const shop = folder("apps", "shop.fix-cart-3f2a9c1e");
+  await gone(backup, "shop-backup-20261231");
+  await gone(shop, "shop-fix-cart-3f2a9c1e");
+  await record(shop);
+
+  const named = (missingRoots: string) => [
+    expect.objectContaining({ context: expect.objectContaining({ missingRoots }) }),
+  ];
+  expect(await launch(folder("apps", "store"))).toEqual(named(backup));
+  expect(ledgerReads()).toBe(1);
+
+  writeFileSync(ledger, "{");
+  const [warning] = await launch(folder("apps", "market"));
+  expect(warning).toMatchObject({ context: { missingRootCount: "2" } });
+});
+
+test("a missing folder with an ordinary name leaves the workspace record unread", async () => {
+  const { folder, gone, launch, ledgerReads } = workspace();
+  await gone(folder("apps", "shop"));
+
+  expect(await launch(folder("apps", "store"))).toHaveLength(1);
+  expect(ledgerReads()).toBe(0);
 });
 
 test.each(["restart", "rebuild"] as const)("a %s that starts the app first warns too", async (operation) => {

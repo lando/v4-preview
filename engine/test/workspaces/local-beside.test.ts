@@ -1,5 +1,5 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { exists, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { exists, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { ProcessRunner } from "@lando/sdk/services";
 import { Deferred, Effect, Fiber } from "effect";
@@ -103,6 +103,22 @@ test("a create that died while it built goes on, and clears only its own hidden 
     expect(receipt.workspace).toMatchObject({ state: "running", directory: folder });
     expect(await exists(hidden)).toBe(false);
     await ownFilesRemain();
+  }));
+
+test("a create that died does not go on through a link at its workspace's path", () =>
+  withLocalFixture(options, async (fixture) => {
+    const { folder, requestId } = await interruptBuild(fixture);
+    const local = await open(fixture);
+    const resume = () => Effect.runPromise(fixture.provide(local.create({ requestId })));
+    await symlink(fixture.projectRoot, folder);
+    await expect(resume()).rejects.toMatchObject({
+      message: expect.stringMatching(/^A link is at the workspace's path/u),
+      remediation: `Move that folder or link away on the host, then run \`lando workspace:create --request ${requestId}\`.`,
+    });
+    expect(fixture.appliedPlans).toEqual([]);
+
+    await rm(folder);
+    expect((await resume()).receipt.workspace).toMatchObject({ state: "running", directory: folder });
   }));
 
 test("removing a workspace that was never finished leaves a folder of somebody else's at its path", () =>

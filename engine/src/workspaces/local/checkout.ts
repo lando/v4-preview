@@ -45,7 +45,7 @@ const nameInUse = (message: string, path: string) =>
   new WorkspaceRequestError({
     reason: "name-in-use",
     message: `${message} (${path})`,
-    remediation: "Move that folder away on the host, then create the workspace again.",
+    remediation: "Move that folder or link away on the host, then create the workspace again.",
   });
 
 /** Only a local workspace may use its project's access, so only that one records it. */
@@ -123,6 +123,11 @@ export const checkoutEvidence = Effect.fnUntraced(function* (
     }
     case "absent":
       return { outcome: "not-applied" } satisfies StepEvidence;
+    case "linked":
+      return yield* nameInUse(
+        "A link is at the workspace's path, and Lando does not use a folder through one, because a `../` path could lead somewhere else from there.",
+        path,
+      );
     case "foreign":
       return yield* nameInUse("Another folder is at the workspace's path.", path);
     default:

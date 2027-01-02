@@ -40,7 +40,7 @@ A denied quote is `refused` with its denial code and no capacity figures; `budge
 
 ## Leave the project's neighbors alone
 
-A workspace's folder sits beside its project: `/x/shop.probe-97ca1eb2` for workspace `probe` of `/x/shop`. Because both have the same parent, `../shared` in a Landofile, a Composer path repository, or an npm `file:` link reaches `/x/shared` from either one.
+A workspace's folder sits beside its project: `/x/shop.probe-97ca1eb2` for workspace `probe` of `/x/shop`. Because both have the same parent, `../shared` in a Landofile reaches `/x/shared` from either one. A Composer path repository or an npm `file:` link to `../shared` also resolves the same on the host and in mounts that the Landofile declares. A service that mounts only the app's folder can't see `/x/shared`, from the project or from the workspace.
 
 Everything else in `/x` belongs to the person. Before you add code that writes or deletes there, check that it touches only one of these:
 

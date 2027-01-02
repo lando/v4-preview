@@ -173,12 +173,15 @@ test("passes a broken project's error unchanged, stores nothing, and the same na
     expect(await Effect.runPromise(check(fixture))).toEqual({ commit: fixture.commit });
   }));
 
-test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
-  "refuses an unwritable workspace parent before reading the plan and creates nothing",
-  () =>
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0).each([
+  ["r-x", 0o555],
+  ["-wx", 0o333],
+] as const)(
+  "refuses a workspace parent with mode %s before reading the plan and creates nothing",
+  (_label, mode) =>
     withLocalFixture({}, async (fixture) => {
       const before = fixture.planCalls.length;
-      await chmod(fixture.parent, 0o555);
+      await chmod(fixture.parent, mode);
       try {
         const failure = await Effect.runPromise(Effect.flip(check(fixture)));
         expect(failure).toBeInstanceOf(GitRepositoryError);

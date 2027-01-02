@@ -1,7 +1,7 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { access, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { WorkspaceAdmissionError, WorkspaceSourceError } from "@lando/sdk/errors";
 import { AbsolutePath, ProviderId } from "@lando/sdk/schema";
@@ -326,6 +326,29 @@ test("dry-run writes nothing to userDataRoot, never evaluates .lando.ts, and han
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "a dry run refuses a project that no workspace can be put beside, as create does",
+  () =>
+    withLocalFixture({ services, projectFolder: `code/${"p".repeat(230)}` }, async (fixture) => {
+      const code = dirname(fixture.projectRoot);
+      const refuse = (name: string) =>
+        Effect.runPromise(
+          Effect.flip(fixture.provide(dryRunLocalCreateWorkspace(fixture.projectRoot, { name }))),
+        );
+      expect(await refuse("fix-cart")).toMatchObject({
+        _tag: "GitRepositoryError",
+        remediation: expect.stringContaining("at most 6 characters"),
+      });
+      await chmod(code, 0o555);
+      try {
+        expect(await refuse("fix")).toMatchObject({ _tag: "GitRepositoryError", paths: [code] });
+      } finally {
+        await chmod(code, 0o755);
+      }
+      expect(fixture.planCalls).toEqual([]);
+    }),
+);
 
 test("--ttl sets expiresAt on create and start, reports expired in status, and reconciles on the next mutation", () =>
   withLocalFixture({ services, routes: false }, async (fixture) => {

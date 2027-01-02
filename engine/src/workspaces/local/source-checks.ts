@@ -69,8 +69,8 @@ const resolveCommitOrMissing = (host: InertGitHost, pin: GitWorktreePin, ref: st
 
 /** What most file systems allow for one name. */
 const NAME_MAX_BYTES = 255;
-/** The longest ending that a printed command gives the folder when it keeps or saves something. */
-const LONGEST_SUFFIX = ".saved-99";
+/** The room left for the ending that a printed command gives the folder when it keeps or saves something. */
+const SUFFIX_ROOM = ".saved-99";
 
 /** Refuse a project that `checkout` could put no folder beside, while nothing is stored yet. */
 export const requireRoomBeside = Effect.fnUntraced(function* (root: string, name: string) {
@@ -84,7 +84,7 @@ export const requireRoomBeside = Effect.fnUntraced(function* (root: string, name
       root,
     );
   const withoutName = basename(workspaceFolder(root, "", "ws_00000000"));
-  const left = NAME_MAX_BYTES - Buffer.byteLength(`${withoutName}${LONGEST_SUFFIX}`);
+  const left = NAME_MAX_BYTES - Buffer.byteLength(`${withoutName}${SUFFIX_ROOM}`);
   if (name.length > left)
     return yield* refuse(
       `The folder of workspace ${name} gets the name of the project's folder and its own, which together are too long for a file system.`,
@@ -93,30 +93,31 @@ export const requireRoomBeside = Effect.fnUntraced(function* (root: string, name
         : `Use a workspace name of at most ${left} characters, or give ${root} a shorter name.`,
       root,
     );
-  const writable = yield* Effect.promise(() =>
-    access(parent, constants.W_OK | constants.X_OK).then(
+  const usable = yield* Effect.promise(() =>
+    access(parent, constants.R_OK | constants.W_OK | constants.X_OK).then(
       () => true,
       () => false,
     ),
   );
-  if (!writable)
+  if (!usable)
     return yield* refuse(
-      `Lando puts a workspace beside its project, but you cannot write to ${parent}.`,
-      `Make ${parent} writable for your user, or move the project to a folder of your own, then create the workspace again.`,
+      `Lando puts a workspace beside its project, but you cannot both read and write ${parent}.`,
+      `Make ${parent} readable and writable for your user, or move the project to a folder of your own, then create the workspace again.`,
       parent,
     );
 });
 
 /**
- * Git-only source verification: pins the repository, resolves `--ref` or clean `HEAD`, and checks
- * tracked local override and `.lando/plugins` rules without reading any project configuration.
+ * Source verification that reads no project configuration: pins the repository, resolves `--ref` or clean
+ * `HEAD`, checks tracked local override and `.lando/plugins` rules, and the room beside the project.
  */
 export const checkWorkspaceDryRunSource = Effect.fnUntraced(function* (input: {
   readonly host: InertGitHost;
   readonly root: AbsolutePath;
+  readonly name: string;
   readonly ref?: string;
 }) {
-  const { host, root, ref } = input;
+  const { host, root, name, ref } = input;
   const pin = yield* pinGitWorktree(host, root);
   const commit =
     ref === undefined
@@ -136,6 +137,7 @@ export const checkWorkspaceDryRunSource = Effect.fnUntraced(function* (input: {
     return yield* appPluginsError(
       "The selected commit contains .lando/plugins, which a workspace does not allow.",
     );
+  yield* requireRoomBeside(root, name);
   return { commit };
 });
 
@@ -149,19 +151,14 @@ export const checkWorkspaceSource = Effect.fnUntraced(function* (input: {
   readonly name: string;
   readonly ref?: string;
 }) {
-  const { host, root, name, ref } = input;
+  const { root } = input;
   if ((yield* findAppRoot(root)) !== root)
     return yield* new WorkspaceSourceError({
       reason: "not-an-app",
       message: "The Git checkout is not a Lando app at its root.",
       remediation: "Add a Landofile at the checkout root, then create the workspace again.",
     });
-  const { commit } = yield* checkWorkspaceDryRunSource({
-    host,
-    root,
-    ...(ref === undefined ? {} : { ref }),
-  });
-  yield* requireRoomBeside(root, name);
+  const { commit } = yield* checkWorkspaceDryRunSource(input);
   yield* admitTypeScriptLayers(root);
   yield* Effect.asVoid(readProjectPlan(root));
   return { commit };

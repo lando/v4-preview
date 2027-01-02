@@ -461,6 +461,7 @@ export const dryRunCreateWorkspace = (
       const { commit } = yield* checkWorkspaceDryRunSource({
         host,
         root: AbsolutePath.make(location.projectRoot),
+        name: options.name,
         ...(options.ref === undefined ? {} : { ref: options.ref }),
       });
       return yield* quoteLocalCreate({

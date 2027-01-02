@@ -342,12 +342,16 @@ const recordsToken = (path: string, token: string) =>
     return info?.isFile() === true && info.size <= 1024n && (await readFile(proof, "utf8")) === `${token}\n`;
   }, "Could not check who created the workspace folder.");
 
-/** What is at a workspace's path: the workspace this token created, nothing, or something else. */
+/**
+ * What is at a workspace's path: the workspace this token created, nothing, or something else. Lando creates a
+ * folder there, so a link is never that workspace, even when it leads to a folder with the token.
+ */
 export const findWorkspaceRepository = (host: InertGitHost, { path, token }: WorkspaceLocation) =>
   Effect.scoped(
     Effect.gen(function* () {
-      if ((yield* gitFs(() => optionalStat(path), "Could not check the workspace folder.")) === undefined)
-        return { state: "absent" } as const;
+      const info = yield* gitFs(() => optionalStat(path), "Could not check the workspace folder.");
+      if (info === undefined) return { state: "absent" } as const;
+      if (info.isSymbolicLink()) return { state: "linked" } as const;
       if (!(yield* recordsToken(path, token))) return { state: "foreign" } as const;
       return { state: "created", pin: (yield* openGitWorktree(host, path)).pin } as const;
     }),
