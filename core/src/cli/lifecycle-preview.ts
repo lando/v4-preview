@@ -4,6 +4,7 @@ const PREVIEWED_COMMANDS: ReadonlySet<string> = new Set([
   "app:rebuild",
   "app:destroy",
   "app:worktree:destroy",
+  "apps:workspace:create",
 ]);
 
 /** Whether `--dry-run` on this command is Lando's own preview. */

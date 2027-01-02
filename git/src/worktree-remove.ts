@@ -1,16 +1,18 @@
-import { basename, dirname, join } from "node:path";
+import { readdir, realpath } from "node:fs/promises";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import { isErrnoCode } from "@lando/sdk/errno";
 import { AppWorktreeError } from "@lando/sdk/errors";
 import { ProcessRunner } from "@lando/sdk/services";
 import { Effect, Exit, Result } from "effect";
 import { mountedFolders, unmount } from "./folder-deletion.ts";
-import { type InertGitHost, gitFs, optionalStat } from "./inert-git.ts";
+import { type InertGitHost, gitFs, optionalStat, readSmallText } from "./inert-git.ts";
 import { type OwnedDirectory, openOwnedDirectory } from "./owned-directory.ts";
 import { hiddenFolderFor, removalFolderFor } from "./placement.ts";
 import { GitRepositoryError } from "./repository-error.ts";
 import {
   type WorktreeIncarnation,
+  incarnationFiles,
   verifyWorktreeIncarnationAt,
   worktreeIncarnation,
 } from "./worktree-incarnation.ts";
@@ -101,7 +103,7 @@ const keptFiles = (path: string, folder: string) =>
   worktreeProblem(path, {
     reason: "dirty",
     message: `The checkout's files are at ${JSON.stringify(folder)}, and Git still lists it as a worktree.`,
-    remediation: `Save what you need from ${JSON.stringify(folder)}, delete that folder, and run \`git worktree prune\` if Git still lists the worktree.`,
+    remediation: `Keep ${JSON.stringify(folder)} and inspect \`git worktree list --porcelain\`. Move any conflicting folder to a safe location before retrying.`,
   });
 
 const moveAsideFailure = (path: string, detail: string | undefined, cause?: unknown) =>
@@ -133,11 +135,35 @@ const buildFolderProblem = (path: string, build: string, message: string) =>
     remediation: `Inspect and remove ${JSON.stringify(build)}, then retry.`,
   });
 
+const markerPrefix = "lando-removal-";
+
+const uncertainCheckout = (path: string, build: string) =>
+  worktreeProblem(path, {
+    reason: "worktree-changed",
+    message: `Cannot verify the original checkout at ${JSON.stringify(build)}.`,
+    remediation:
+      "Keep the hidden folders and inspect the worktree registration. To select another checkout, use its exact path.",
+  });
+
+// The original may still be here even when a copy at the destination makes Git
+// list a healthy worktree. Never clear it as an unfinished create.
+const checkBuildFolder = Effect.fnUntraced(function* (path: string, build: string, admin: string) {
+  const occupied = yield* gitFs(async () => {
+    if (!(await optionalStat(build))?.isDirectory()) return false;
+    return (
+      (await optionalStat(join(build, ".git"))) !== undefined ||
+      (await readdir(admin)).some((name) => name.startsWith(markerPrefix))
+    );
+  }, "Could not inspect the worktree's build folder.");
+  if (occupied) return yield* uncertainCheckout(path, build);
+});
+
 const clearBuildFolder = Effect.fnUntraced(function* (
   path: string,
   parent: OwnedDirectory,
   name: string,
   build: string,
+  admin: string,
 ) {
   const existing = yield* parent.stat(name).pipe(Effect.result);
   if (existing._tag === "Failure")
@@ -145,6 +171,7 @@ const clearBuildFolder = Effect.fnUntraced(function* (
   if (existing.success === undefined) return;
   if (!existing.success.isDirectory() || existing.success.isSymbolicLink())
     return yield* Effect.fail(buildFolderProblem(path, build, "The worktree's build folder at"));
+  yield* checkBuildFolder(path, build, admin);
   const cleared = yield* parent.remove(name).pipe(Effect.result);
   if (cleared._tag === "Failure")
     return yield* Effect.fail(
@@ -196,6 +223,8 @@ const findRemovable = Effect.fnUntraced(function* (host: InertGitHost, input: Re
       message: "This checkout contains another registered Git worktree.",
       remediation: "Move or remove the nested worktree before retrying.",
     });
+  const paths = records.map((record) => record.path);
+  yield* checkBuildFolder(path, hiddenFolderFor(path, paths, commonDir), gitDir);
   const mounted = yield* mountedFolders(path);
   if (mounted.length > 0)
     return yield* worktreeProblem(path, {
@@ -207,7 +236,7 @@ const findRemovable = Effect.fnUntraced(function* (host: InertGitHost, input: Re
     path,
     commonDir,
     gitDir,
-    records: records.map((record) => record.path),
+    records: paths,
     force,
   };
 });
@@ -347,6 +376,12 @@ const removeForced = (target: GitWorktree, reviewed: WorktreeIncarnation, record
     }),
   );
 
+// A build folder can also come from an interrupted create. Only the registration
+// that reviewed this exact checkout can authorize moving it back.
+const removalMarker = ({ path, head, branch }: GitWorktree, files: readonly string[]) =>
+  markerPrefix +
+  new Bun.CryptoHasher("sha256").update(JSON.stringify([path, head, branch, files])).digest("hex");
+
 const runRemove = Effect.fnUntraced(function* (
   host: InertGitHost,
   input: RemoveWorktree & { readonly reviewed: WorktreeIncarnation },
@@ -376,7 +411,7 @@ const runRemove = Effect.fnUntraced(function* (
         const recordDir = yield* acquireOwned(worktrees.openDirectory(recordId));
         if ((yield* foldersParent.stat(hiddenName)) !== undefined)
           return yield* Effect.fail(keptFiles(record.path, hidden));
-        yield* clearBuildFolder(record.path, foldersParent, buildName, build);
+        yield* clearBuildFolder(record.path, foldersParent, buildName, build, record.gitDir);
         const moved = yield* checkoutParent
           .move(pathName, foldersParent, hiddenName)
           .pipe(
@@ -402,6 +437,10 @@ const runRemove = Effect.fnUntraced(function* (
         });
         const pre = yield* Effect.exit(
           Effect.gen(function* () {
+            const marker = removalMarker(input.target, input.reviewed.files);
+            const existing = yield* recordDir.stat(marker);
+            if (existing === undefined) yield* recordDir.writeFile(marker, "", 0o600);
+            else if (!existing.isFile()) return yield* changedWorktree(record.path);
             yield* restore(
               Effect.gen(function* () {
                 const snapshot = yield* snapshotRemoval(hidden, record.gitDir, record.path);
@@ -437,6 +476,52 @@ const runRemove = Effect.fnUntraced(function* (
   );
 });
 
+const matchesBuild = Effect.fnUntraced(function* (tree: GitWorktree, commonDir: string, build: string) {
+  if (tree.main || tree.locked || !tree.prunable) return false;
+  const canonical = (path: string) =>
+    gitFs(async () => samePath(await realpath(path), path), "Could not verify the worktree path.");
+  if (!(yield* canonical(build))) return false;
+  const pointer = yield* readSmallText(join(build, ".git"));
+  const prefix = "gitdir: ";
+  if (!pointer?.startsWith(prefix)) return false;
+  const admin = resolve(tree.path, pointer.slice(prefix.length));
+  if (!samePath(dirname(admin), join(commonDir, "worktrees")) || !(yield* canonical(admin))) return false;
+  const backlink = yield* readSmallText(join(admin, "gitdir"));
+  if (!backlink || !samePath(resolve(admin, backlink), join(tree.path, ".git"))) return false;
+  // The marker includes the admin path from Git's --absolute-git-dir. On Windows
+  // resolve() uses backslashes, while Git spells the same path with slashes.
+  const files = yield* incarnationFiles({ ...tree, path: build }, admin.replaceAll(sep, "/"));
+  if (!files) return false;
+  const marker = join(admin, removalMarker(tree, files));
+  const proof = yield* gitFs(() => optionalStat(marker), "Could not check the worktree removal record.");
+  return proof?.isFile() === true;
+});
+
+const folderStat = (folder: string) =>
+  gitFs(() => optionalStat(folder), "Could not inspect the worktree's hidden folder.");
+
+const locateRemovalFolder = Effect.fnUntraced(function* (
+  tree: GitWorktree,
+  paths: readonly string[],
+  commonDir: string,
+) {
+  const hidden = removalFolderFor(tree.path, paths, commonDir);
+  const build = hiddenFolderFor(tree.path, paths, commonDir);
+  const staged = yield* folderStat(build);
+  if (staged === undefined) return hidden;
+  if (
+    !staged.isDirectory() ||
+    paths.filter((path) => samePath(path, tree.path)).length !== 1 ||
+    (yield* folderStat(hidden)) !== undefined ||
+    !(yield* matchesBuild(tree, commonDir, build))
+  )
+    return yield* uncertainCheckout(tree.path, build);
+  return build;
+});
+
+export const worktreeRemovalFolder = (tree: GitWorktree, paths: readonly string[], commonDir: string) =>
+  withRemovalFailures(tree.path, locateRemovalFolder(tree, paths, commonDir));
+
 const restoreRemovalFolder = Effect.fnUntraced(function* (
   hidden: string,
   path: string,
@@ -471,12 +556,15 @@ const recoverWorktreeRemovalInternal = Effect.fnUntraced(function* (
   input: { readonly root: string; readonly path: string },
 ) {
   const { commonDir, records } = yield* worktreeRepositoryWith(host.runner, input.root);
-  const hidden = removalFolderFor(
-    input.path,
-    records.map((record) => record.path),
-    commonDir,
-  );
-  return yield* restoreRemovalFolder(hidden, input.path, records);
+  const paths = records.map((record) => record.path);
+  const hidden = removalFolderFor(input.path, paths, commonDir);
+  const target = records.find((record) => samePath(record.path, input.path));
+  if (!target?.prunable) return yield* restoreRemovalFolder(hidden, input.path, records);
+  const folder = yield* locateRemovalFolder(target, paths, commonDir);
+  const moved = yield* restoreRemovalFolder(folder, input.path, records);
+  if (moved && folder !== hidden && !(yield* matchesBuild(target, commonDir, input.path)))
+    return yield* uncertainCheckout(input.path, input.path);
+  return moved;
 });
 
 export const recoverWorktreeRemoval = (

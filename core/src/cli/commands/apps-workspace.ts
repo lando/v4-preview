@@ -13,6 +13,7 @@ import {
   uiText,
 } from "@lando/sdk/ui";
 import { DateTime } from "effect";
+import { formatWorkspaceResources } from "./apps-workspace-budget";
 
 const LIST_COLUMNS = ["NAME", "STATE", "BRANCH", "COMMIT", "CHECKED"] as const;
 
@@ -98,6 +99,20 @@ export const renderPlainWorkspaceListResult = (result: WorkspaceListResult, note
 
 type StatusRow = { readonly label: string; readonly value: string; readonly tone?: UiTone };
 
+const claimText = (claim: NonNullable<WorkspaceInfo["claim"]>): string => {
+  const base = formatWorkspaceResources(claim);
+  switch (claim.enforcement) {
+    case "per-container":
+      return `${base} (per-container limits)`;
+    case "pending":
+      return `${base} (pending)`;
+    case "advisory":
+      return claim.enforcementReason === "provider-unsupported"
+        ? `${base} (advisory; provider does not enforce container limits)`
+        : `${base} (advisory)`;
+  }
+};
+
 const statusRows = (status: WorkspaceStatus): readonly StatusRow[] => {
   const workspace = status.workspace;
   if (workspace === undefined)
@@ -121,6 +136,16 @@ const statusRows = (status: WorkspaceStatus): readonly StatusRow[] => {
     ...(workspace.services === undefined || workspace.services.length === 0
       ? []
       : [{ label: "Services", value: workspace.services.join(", ") }]),
+    ...(workspace.claim === undefined ? [] : [{ label: "Resources", value: claimText(workspace.claim) }]),
+    ...(workspace.expiresAt === undefined
+      ? []
+      : [
+          {
+            label: "Expires",
+            value: workspace.expired ? `${workspace.expiresAt} (expired)` : workspace.expiresAt,
+            ...(workspace.expired ? { tone: "warn" as const } : {}),
+          },
+        ]),
   ];
 };
 

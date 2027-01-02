@@ -19,7 +19,7 @@ const checkoutChanged = (path: string) =>
 
 /** Git reuses both the branch and the admin path after remove/add. The directory's
  * mtime and ctime, unlike its birth time, also change on an ordinary index refresh. */
-const incarnationFiles = (tree: GitWorktree, admin: string) => {
+export const incarnationFiles = (tree: GitWorktree, admin: string) => {
   const { path, main } = tree;
   return Effect.tryPromise({
     try: async () => {

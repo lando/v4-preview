@@ -1,3 +1,5 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeInertGitHost } from "@lando/git/inert-git";
 import { GitRepositoryError } from "@lando/git/repository-error";
@@ -8,7 +10,9 @@ import { inspectGitConfigEnvironment } from "./git-global-ignore-file.ts";
 import { resolveScopedHostEnv } from "./host-execution-context.ts";
 
 /** One inert host for every engine Git operation that can read or write checkout content. */
-export const makeEngineGitHost = Effect.fnUntraced(function* () {
+export const makeEngineGitHost = Effect.fnUntraced(function* (options?: {
+  readonly stagingDirectory?: string;
+}) {
   const runner = yield* ProcessRunner;
   const paths = yield* PathsService;
   const privateFileAccess = yield* PrivateFileAccessService;
@@ -36,7 +40,27 @@ export const makeEngineGitHost = Effect.fnUntraced(function* () {
   return yield* makeInertGitHost({
     runner,
     environment: inspected.environment,
-    stagingDirectory: join(paths.roots.userDataRoot, "workspaces", "staging"),
+    stagingDirectory: options?.stagingDirectory ?? join(paths.roots.userDataRoot, "workspaces", "staging"),
     privateFileAccess,
   });
+});
+
+/**
+ * An inert Git host backed by a scoped temporary staging folder outside the Lando data root.
+ * Use for dry runs that must write nothing under `userDataRoot`.
+ */
+export const makeEphemeralEngineGitHost = Effect.fnUntraced(function* () {
+  const stagingDirectory = yield* Effect.acquireRelease(
+    Effect.tryPromise({
+      try: () => mkdtemp(join(tmpdir(), "lando-git-dry-run-")),
+      catch: (cause) =>
+        new GitRepositoryError({
+          reason: "git-failed",
+          message: `Could not create temporary Git staging folder: ${cause instanceof Error ? cause.message : String(cause)}`,
+          remediation: "Ensure the temporary directory is writable, then retry.",
+        }),
+    }),
+    (directory) => Effect.promise(() => rm(directory, { recursive: true, force: true })).pipe(Effect.ignore),
+  );
+  return yield* makeEngineGitHost({ stagingDirectory });
 });

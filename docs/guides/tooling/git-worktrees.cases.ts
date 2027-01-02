@@ -39,6 +39,7 @@ import { checkpointExperiments, seededWorktrees } from "./git-worktrees-seeded-c
 import {
   smallWorkspaceClaim,
   workspaceApprovalRequired,
+  workspaceBudgetAndDryRun,
   workspaceExportPatch,
   workspaceFetchCommits,
   workspaceFetchShallow,
@@ -52,6 +53,7 @@ import {
   workspaceStatus,
   workspaceSucceed,
   workspaceTrustProject,
+  workspaceTtlAndWait,
 } from "./git-worktrees-workspace-case-support.ts";
 
 type CaseContext = Parameters<GuideCase["run"]>[0];
@@ -345,6 +347,22 @@ export const cases: readonly GuideCase[] = [
     layer: "e2e",
     timeout: 600_000,
     run: seededWorktrees,
+  },
+  {
+    id: "workspace-budget-and-dry-run",
+    reason:
+      "workspace:budget shows and configures installation capacity outside any Git repo, and workspace:create --dry-run quotes placement without reading .lando.ts or writing workspace state.",
+    tags: ["workspace", "git"],
+    layer: "scenario",
+    run: workspaceBudgetAndDryRun,
+  },
+  {
+    id: "workspace-ttl-and-wait",
+    reason:
+      "workspace:create and workspace:start accept --ttl and --wait, reconciling an expired workspace while waiting in the foreground.",
+    tags: ["workspace", "git"],
+    layer: "scenario",
+    run: workspaceTtlAndWait,
   },
   {
     id: "workspace-create-source-dirty",

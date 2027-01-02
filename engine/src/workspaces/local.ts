@@ -17,9 +17,12 @@ import { type ExportWorkspaceOptions, exportWorkspace } from "./local/export.ts"
 import { fetchWorkspace } from "./local/fetch.ts";
 import {
   type CreateWorkspaceOptions,
+  type DryRunCreateWorkspaceOptions,
   type WorkspacePowerOptions,
+  type WorkspaceStartOptions,
   changeWorkspacePower,
   createWorkspace,
+  dryRunCreateWorkspace,
 } from "./local/lifecycle.ts";
 import {
   type WorkspaceInventory,
@@ -43,8 +46,20 @@ import { type TargetState, openWorkspaceTarget } from "./state.ts";
 import { makeWorkspaceTarget } from "./target.ts";
 
 export { type WorkspaceListResult, WorkspaceListResultSchema } from "./client-list.ts";
+export {
+  type WorkspaceBudgetOptions,
+  type WorkspaceBudgetResult,
+  WorkspaceBudgetResultSchema,
+  localWorkspaceBudget,
+} from "./local/budget.ts";
 export type { WorkspaceFetchDetails } from "./local/fetch.ts";
-export type { CreateWorkspaceOptions, WorkspacePowerOptions } from "./local/lifecycle.ts";
+export { HostHeadroom } from "./local/headroom.ts";
+export type {
+  CreateWorkspaceOptions,
+  DryRunCreateWorkspaceOptions,
+  WorkspacePowerOptions,
+  WorkspaceStartOptions,
+} from "./local/lifecycle.ts";
 export type { WorkspaceDetails } from "./local/observe.ts";
 export { type ProjectLocation, whereAmI } from "./local/project.ts";
 export type {
@@ -308,6 +323,16 @@ const fetchFromWorkspace = Effect.fnUntraced(function* (projectRoot: string, sel
   return yield* fetchWorkspace({ projectRoot, selector, host, target });
 }, Effect.scoped);
 
+export const dryRunLocalCreateWorkspace = Effect.fn("Workspaces.dryRunCreate")(function* (
+  cwd: string,
+  options: DryRunCreateWorkspaceOptions,
+) {
+  const paths = yield* PathsService;
+  const env = (yield* resolveScopedHostEnv()) ?? {};
+  const inventory = inventoryEffect("apps:workspace:create", "lando workspace:list", env, paths);
+  return yield* dryRunCreateWorkspace(cwd, options, inventory);
+});
+
 export const openLocalWorkspaces = Effect.fn("Workspaces.openLocal")(function* (location: ProjectLocation) {
   const paths = yield* PathsService;
   const env = (yield* resolveScopedHostEnv()) ?? {};
@@ -315,7 +340,7 @@ export const openLocalWorkspaces = Effect.fn("Workspaces.openLocal")(function* (
     inventoryEffect(`apps:workspace:${method}`, "lando workspace:list", env, paths);
   return {
     create: (options: CreateWorkspaceOptions) => createWorkspace(location, options, inventory("create")),
-    start: (options: WorkspacePowerOptions) =>
+    start: (options: WorkspaceStartOptions) =>
       changeWorkspacePower(location.projectRoot, { method: "start", ...options }, inventory("start")),
     stop: (options: WorkspacePowerOptions) =>
       changeWorkspacePower(location.projectRoot, { method: "stop", ...options }, inventory("stop")),

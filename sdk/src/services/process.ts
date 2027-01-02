@@ -175,9 +175,9 @@ export interface PrivilegeElevateOptions {
 
 /**
  * Administrator access obtained once for a scope. `transport` says how: `direct` runs as root,
- * `askpass` uses `SUDO_ASKPASS`, `cached` reuses a ticket the user already had, `prompted` holds
- * the ticket sudo granted when it asked in this run, and `uncached` means sudoers keeps no ticket,
- * so every command asks again on the terminal.
+ * `askpass` uses `SUDO_ASKPASS`, `cached` uses a pre-existing ticket or passwordless access,
+ * `prompted` holds the ticket sudo granted when it asked in this run, and `uncached` means
+ * sudoers keeps no ticket, so every command asks again on the terminal.
  */
 export interface PrivilegeSession {
   readonly transport: "direct" | "askpass" | "cached" | "prompted" | "uncached";

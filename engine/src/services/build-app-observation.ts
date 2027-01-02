@@ -21,22 +21,25 @@ export const withActivationObservations = <A, E, R>(
 
 /** One memoized inspection per service in this phase; only typed failures are cache misses. */
 export const makeAppBuildObservation = (input: AppBuildInput) => {
-  const observations = new Map<string, Effect.Effect<string | undefined, ProviderError>>();
-  return Effect.fnUntraced(function* (service: Parameters<typeof input.provider.inspect>[0]["service"]) {
-    const initial = (yield* ActivationObservations)?.observations?.get(service);
-    if (initial !== undefined) return initial.containerId === "" ? undefined : initial.containerId;
-    let observation = observations.get(service);
-    if (observation === undefined) {
-      observation = yield* Effect.cached(
-        input.provider.inspect({ app: input.plan.id, service }).pipe(
-          Effect.map((info) => (info.containerId === "" ? undefined : info.containerId)),
-          Effect.catchCause((cause) =>
-            cause.reasons.every(Cause.isFailReason) ? Effect.succeed(undefined) : Effect.failCause(cause),
-          ),
+  type Service = Parameters<typeof input.provider.inspect>[0]["service"];
+  const observations = new Map<Service, Effect.Effect<ServiceRuntimeInfo | undefined, ProviderError>>();
+  const inspect = (service: Service) =>
+    input.provider
+      .inspect({ app: input.plan.id, service })
+      .pipe(
+        Effect.catchCause((cause) =>
+          cause.reasons.every(Cause.isFailReason) ? Effect.succeed(undefined) : Effect.failCause(cause),
         ),
       );
+  const observe = Effect.fnUntraced(function* (service: Service) {
+    const initial = (yield* ActivationObservations)?.observations?.get(service);
+    if (initial !== undefined) return initial;
+    let observation = observations.get(service);
+    if (observation === undefined) {
+      observation = yield* Effect.cached(inspect(service));
       observations.set(service, observation);
     }
     return yield* observation;
   });
+  return { observe, inspect };
 };
