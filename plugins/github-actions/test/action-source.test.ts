@@ -86,6 +86,66 @@ describe("private action source kernel", () => {
       await failure(resolveFixtureReference(reference, { ...resolution, repository: "different/repo" })),
     ).toMatchObject({ reason: "integrity-mismatch" });
   });
+  it("refuses contradictory immutable receipts before returning a resolution", async () => {
+    const pin = await run(parseActionReference(`owner/repo/tool@${commit}`, source));
+    if (pin.kind !== "repository") throw new Error("Expected repository");
+    for (const reference of [
+      { ...pin, requestedRef: "v1" },
+      { ...pin, commit: "b".repeat(40) },
+      { ...pin, commit: "short" },
+      { ...pin, repository: "Owner/Repo" },
+      { ...pin, origin: "https://github.com/" },
+    ]) {
+      expect(await failure(resolveFixtureReference(reference))).toMatchObject({
+        reason: "integrity-mismatch",
+        source,
+      });
+    }
+  });
+
+  it("checks canonical identity even when mutable resolution fields agree", async () => {
+    const tag = await run(parseActionReference("owner/repo/tool@v1", source));
+    if (tag.kind !== "repository") throw new Error("Expected repository");
+    for (const reference of [
+      { ...tag, repository: "owner/repo/other" },
+      { ...tag, requestedRef: commit },
+    ]) {
+      expect(
+        await failure(
+          resolveFixtureReference(reference, {
+            origin: reference.origin,
+            repository: reference.repository,
+            requestedRef: reference.requestedRef,
+            commit,
+            provenance: "trusted-fixture",
+          }),
+        ),
+      ).toMatchObject({ reason: "integrity-mismatch", source });
+    }
+  });
+
+  it("rejects a file as a directory in either order but permits similarly named siblings", async () => {
+    const { resolved, manifest, files } = await fixture();
+    const bytes = new Uint8Array([1]);
+    const verify = (path: string, first: boolean) => {
+      const entry = { path, bytes };
+      const inventory = first ? [entry, ...files] : [...files, entry];
+      const expected = inventory.map((file) => ({
+        path: file.path,
+        size: file.bytes.length,
+        sha256: sha256Hex(file.bytes),
+      }));
+      return verifyFixtureSource(resolved, { ...manifest, files: expected }, inventory);
+    };
+    for (const first of [true, false]) {
+      expect(await failure(verify("tool", first))).toMatchObject({ reason: "integrity-mismatch" });
+      expect(await failure(verify("LICENSE/notices/text", first))).toMatchObject({
+        reason: "integrity-mismatch",
+      });
+    }
+    expect((await run(verify("LICENSES/notices/text", false))).receipt.commit).toBe(commit);
+  });
+
   it("rejects mutable pin-only refs and unallowed origins", async () => {
     expect(await failure(parseActionReference("owner/repo@main", source, { pinOnly: true }))).toMatchObject({
       reason: "pin-required",
