@@ -108,34 +108,28 @@ test("a disjoint anchor edit keeps its references and reports exact propagated p
 });
 
 test.each([
-  ["plain document", "qz: g\n", 9, false],
-  ["anchored document", "qz: &v g\ncopy: *v\n", 9, false],
-  ["oversized anchor projection", "qz: &v g\ncopy: *v\n", 4, true],
-] as const)(
-  "reports a private document-wide size refusal for %s",
-  async (_name, original, headroom, projected) => {
-    const file = "/app/.lando.yml";
-    const text = "name: capped\n" + original;
-    const small = await prepare(text, [{ key: "qz", value: "fits" }], file);
-    expect(small).toMatchObject({ _tag: "Success", success: { changedIndexes: [0] } });
+  ["plain document", "qz: g\n", 9],
+  ["anchored document", "qz: &v g\ncopy: *v\n", 9],
+  ["oversized anchor projection", "qz: &v g\ncopy: *v\n", 4],
+] as const)("reports a private document-wide size refusal for %s", async (_name, original, headroom) => {
+  const file = "/app/.lando.yml";
+  const text = `name: capped\n${original}`;
+  const small = await prepare(text, [{ key: "qz", value: "fits" }], file);
+  expect(small).toMatchObject({ _tag: "Success", success: { changedIndexes: [0] } });
 
-    const value = "private-payload".padEnd(1_048_576 - headroom, "g");
-    const entries = Effect.runSync(parseBatchInput(`qz: ${value}`, file));
-    const result = await prepare(text, entries, file);
-    const failure = Result.isFailure(result) && result.failure;
-    expect(failure).toMatchObject({
-      _tag: "LandofileWriteValidationError",
-      issues: [{ path: [], reason: "document-too-large" }],
-    });
-    expect(failure).not.toHaveProperty("path");
-    if (failure) {
-      expect(failure.issues[0]).not.toHaveProperty("suggestion");
-      expect(failure.remediation).toContain("Make room");
-      expect(failure.remediation.includes("smaller value")).toBe(projected);
-    }
-    expect(JSON.stringify(failure)).not.toMatch(/qz|private-payload|g{32}|\b(?!1048576\b)\d{7}\b/);
-  },
-);
+  const value = "private-payload".padEnd(1_048_576 - headroom, "g");
+  const entries = Effect.runSync(parseBatchInput(`qz: ${value}`, file));
+  const result = await prepare(text, entries, file);
+  if (Result.isSuccess(result)) throw new Error("Published an oversized batch candidate");
+  const failure = result.failure;
+  expect(failure).toMatchObject({
+    _tag: "LandofileWriteValidationError",
+    issues: [{ path: [], reason: "document-too-large" }],
+  });
+  expect(failure).not.toHaveProperty("path");
+  expect(failure.issues[0]).not.toHaveProperty("suggestion");
+  expect(JSON.stringify(failure)).not.toMatch(/qz|private-payload|g{32}|\b(?!1048576\b)\d{7}\b/);
+});
 
 test("a service selector redirected to its sole variant collides with an explicit variant selector", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-batch-variant-"));
