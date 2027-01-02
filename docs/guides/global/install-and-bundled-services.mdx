@@ -144,14 +144,22 @@ lando global:start
 
 If you delete one of your own services from the global Landofile, run `lando global:rebuild`. It removes that service's container and recreates the services that remain. When containers already exist, rebuild names the ones it will replace and asks first, because files and logs kept only inside a container are lost and apps lose those services until they are back. Pass `--yes` to answer ahead of time. Named volumes and their data stay.
 
+Rebuild also works when the global app has no containers, before its first start or after `lando global:destroy`: it builds and starts the services you configured.
+
 ## Recover a failed global service
 
 `lando global:start`, `lando global:restart`, and `lando global:rebuild` start global services that do not depend on each other separately, then wait for each group's readiness. If one fails its healthcheck or exits without an applicable restart policy, the others still start. The command exits non-zero, naming failed and running services.
+
+An `AppPlacementError` means Lando couldn't verify where the global app runs. Check the connection before you rebuild. On Podman, [check the storage marker result](../setup/provider-selection.mdx#act-on-what-the-marker-check-found) even if the socket path hasn't changed.
 
 `lando global:restart` keeps the existing route definition while it stops and
 starts the services. This doesn't guarantee requests will succeed while the
 services are stopped. Lando updates or removes the definition only after the
 services pass readiness.
+
+If a stop hook changes which global services are enabled, restart refuses to
+apply the outdated plan. Run `lando global:list` to check the new selection,
+then `lando global:start` to start those services.
 
 Before any of the three publishes routes, it sets up the router and picks its host ports, so a first `lando global:start` prints which ports it chose. If the router can't be set up, the command fails, the services stay up, and the routes published earlier stay in place. Follow the fix in the error, then run `lando global:start` again.
 

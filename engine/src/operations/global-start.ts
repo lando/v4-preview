@@ -1,20 +1,12 @@
-import { routerEnabled } from "@lando/engine/config/router-config";
-import { type LoadGlobalPlanError, installAndLoadGlobalPlan } from "@lando/engine/global-app/catalog";
+import type { LoadGlobalPlanError, installAndLoadGlobalPlan } from "@lando/engine/global-app/catalog";
 import { type GlobalMutationServices, withGlobalMutation } from "@lando/engine/global-app/placement";
 import {
   appliedGlobalRouterStartupPlan,
   recordGlobalRouterStartupPlan,
-  routerBackingServices,
 } from "@lando/engine/global-app/routing";
-import { captureGlobalStartupAdmission } from "@lando/engine/global-app/startup-admission";
 import { completeStartup } from "@lando/engine/lifecycle/startup-completion";
 import { collectObservedConnections, startedServices } from "@lando/engine/operations/connection-collector";
-import { includeAvailableDependencies } from "@lando/engine/operations/ensure-global-services";
-import { requireSelectableGlobalRouter } from "@lando/engine/operations/global-consumer-admission";
-import {
-  prepareGlobalReplacement,
-  reconcileGlobalSiblings,
-} from "@lando/engine/operations/global-retained-plan";
+import type { reconcileGlobalSiblings } from "@lando/engine/operations/global-retained-plan";
 import { applyGlobalServiceGroups } from "@lando/engine/operations/global-service-groups";
 import { withArtifactOutcomes } from "@lando/engine/services/build-artifact-outcomes";
 import { withBuildProvider } from "@lando/engine/services/build-orchestrator";
@@ -45,21 +37,20 @@ import {
   type GlobalAppService,
   type PluginRegistry,
   type ProviderError,
-  RouterService,
-  RuntimeProviderRegistry,
+  type RouterService,
+  type RuntimeProviderRegistry,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Schema } from "effect";
 import type { setupRouter } from "../lifecycle/routes.ts";
-import { globalAppRef, selectGlobalServices, withGlobalLifecycleEvents } from "./global-common";
+import type { PreparedDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
+import { type AdmittedGlobalStart, admitGlobalStart } from "./global-activation.ts";
+import { globalAppRef, withGlobalLifecycleEvents } from "./global-common";
 
 const now = () => DateTime.nowUnsafe();
 
 export interface GlobalStartOptions {
   readonly services?: ReadonlyArray<string>;
   readonly signal?: AbortSignal;
-  readonly preparedOverlays?: import("../subsystems/start-overlay-registry.ts").PreparedDebuggerOverlay;
-  /** A plan restart already installed and checked before stopping; start skips installing it again. */
-  readonly loaded?: Effect.Success<ReturnType<typeof installAndLoadGlobalPlan>>;
 }
 
 export const GlobalStartResultSchema = Schema.Struct({
@@ -73,7 +64,7 @@ export type GlobalStartError =
   | import("@lando/sdk/errors").RouteUrlBindingError
   | import("@lando/sdk/errors").CaError
   | import("@lando/sdk/services").FileSystemError
-  | Effect.Error<ReturnType<typeof installAndLoadGlobalPlan>>
+  | Effect.Error<ReturnType<typeof installAndLoadGlobalPlan<never, never>>>
   | Effect.Error<ReturnType<typeof reconcileGlobalSiblings>>
   | Effect.Error<ReturnType<typeof setupRouter>>
   | ServiceNotReadyError
@@ -111,34 +102,26 @@ export const globalStart = Effect.fn("GlobalStart.start")(
   function* (
     options: GlobalStartOptions = {},
   ): Effect.fn.Return<GlobalStartResult, GlobalStartError, GlobalStartServices> {
-    const selection = options.services === undefined ? {} : { services: options.services };
-    const loaded = options.loaded ?? (yield* installAndLoadGlobalPlan(selection));
+    const admission = yield* admitGlobalStart({ ...options, operation: "start" });
+    return yield* admission.activate(() => launchGlobalStart(admission, options.signal));
+  },
+  (effect, _options: GlobalStartOptions = {}) => withGlobalMutation(effect),
+);
 
-    const router = yield* RouterService;
-    const initiallySelected = yield* selectGlobalServices({
-      commandId: "meta:global:start",
-      services: loaded.plan.services,
-      requested: options.services,
-      expandDependencies: true,
-    });
-    const available = Object.values(loaded.plan.services);
-    const backing = routerBackingServices(loaded.plan, router.id).filter((id) =>
-      available.some((service) => service.name === id),
-    );
-    const close = (ids: ReadonlySet<string>): Set<string> => {
-      const selected = includeAvailableDependencies(ids, available);
-      return routerEnabled(loaded.plan) && loaded.plan.routes.some((route) => selected.has(route.service))
-        ? includeAvailableDependencies([...selected, ...backing], available)
-        : selected;
-    };
-    yield* requireSelectableGlobalRouter(
-      loaded.plan,
-      close(new Set(initiallySelected.map((service) => String(service.name)))),
-    );
+export const launchGlobalStart: (
+  admission: AdmittedGlobalStart,
+  signal?: AbortSignal,
+  preparedOverlays?: PreparedDebuggerOverlay,
+) => Effect.Effect<GlobalStartResult, GlobalStartError, GlobalStartServices> = Effect.fn(
+  "GlobalStart.launch",
+)(
+  function* (
+    admission: AdmittedGlobalStart,
+    signal?: AbortSignal,
+    preparedOverlays?: PreparedDebuggerOverlay,
+  ) {
+    const { loaded, router, verifyAdmission } = admission;
     const events = yield* EventService;
-    const registry = yield* RuntimeProviderRegistry;
-    const selectedProvider = yield* registry.select(loaded.plan.provider);
-    const verifyAdmission = yield* captureGlobalStartupAdmission();
 
     return yield* withGlobalLifecycleEvents(
       {
@@ -166,23 +149,7 @@ export const globalStart = Effect.fn("GlobalStart.start")(
           ),
       },
       Effect.gen(function* () {
-        yield* verifyAdmission;
-        const retained = options.services?.length
-          ? yield* reconcileGlobalSiblings(loaded.plan, selectedProvider, {
-              selectedIds: initiallySelected.map((service) => String(service.name)),
-              close,
-            })
-          : undefined;
-        const { provider, replacement, prior, strictPlan } =
-          retained === undefined
-            ? yield* prepareGlobalReplacement(loaded.plan, selectedProvider, "start")
-            : { ...retained, prior: retained.recordedPlan };
-        const selected = new Set(
-          retained?.selectedIds ?? initiallySelected.map((service) => String(service.name)),
-        );
-        // The first check refuses before lifecycle events; sibling reconciliation can join routed services.
-        yield* requireSelectableGlobalRouter(loaded.plan, selected);
-        const services = available.filter((service) => selected.has(service.name));
+        const { provider, replacement, prior, strictPlan, services, retained } = yield* admission.prepare;
         const builds = yield* BuildOrchestrator;
         const applied = yield* applyGlobalServiceGroups(
           loaded.plan,
@@ -193,7 +160,7 @@ export const globalStart = Effect.fn("GlobalStart.start")(
             ...(strictPlan === undefined ? {} : { volumeBaseline: strictPlan }),
             beforeApply: verifyAdmission,
             ...(replacement === undefined ? {} : { replacement }),
-            ...(options.preparedOverlays === undefined ? {} : { preparedOverlays: options.preparedOverlays }),
+            ...(preparedOverlays === undefined ? {} : { preparedOverlays }),
             ...(retained === undefined
               ? {}
               : {
@@ -205,7 +172,7 @@ export const globalStart = Effect.fn("GlobalStart.start")(
                 }),
             options: {
               reconcile: false,
-              ...(options.signal === undefined ? {} : { signal: options.signal }),
+              ...(signal === undefined ? {} : { signal }),
             },
           },
           (plan) => withBuildProvider(builds.build(plan), provider),
@@ -218,7 +185,7 @@ export const globalStart = Effect.fn("GlobalStart.start")(
           router,
           outcome: applied,
           beforeRoutes: verifyAdmission,
-          ...(options.signal === undefined ? {} : { signal: options.signal }),
+          ...(signal === undefined ? {} : { signal }),
         });
         const planOrder = new Map(Object.keys(loaded.plan.services).map((id, index) => [id, index]));
         const servicesStarted = [
@@ -238,5 +205,5 @@ export const globalStart = Effect.fn("GlobalStart.start")(
       }),
     );
   },
-  (effect, _options: GlobalStartOptions = {}) => withGlobalMutation(withArtifactOutcomes(effect)),
+  (effect, _admission: AdmittedGlobalStart, _signal?: AbortSignal) => withArtifactOutcomes(effect),
 );

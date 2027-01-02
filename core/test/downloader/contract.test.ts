@@ -68,7 +68,7 @@ const captureEventService = () => {
 
 const testDownloaderFailures = (td: TestDownloaderHandle): DownloaderContractHarness["failures"] => ({
   reset: (url, count) => Effect.sync(() => td.failResets(url, count)),
-  status: (url, status) => Effect.sync(() => td.serveStatus(url, status)),
+  status: (url, status, options) => Effect.sync(() => td.serveStatus(url, status, options)),
   nextRetry: td.nextRetry,
 });
 
@@ -101,7 +101,10 @@ describe("Downloader contract suite", () => {
     await withTempDir(async (dir) => {
       const sources = new Map<string, Uint8Array>();
       const resets = new Map<string, number>();
-      const statuses = new Map<string, number>();
+      const statuses = new Map<
+        string,
+        { readonly status: number; readonly retryAfter?: string; remaining?: number }
+      >();
       let streamCalls = 0;
       let bytesStreamed = 0;
       const http = HttpClient.make((request, url) =>
@@ -119,9 +122,22 @@ describe("Downloader contract suite", () => {
               }),
             );
           }
-          const status = statuses.get(request.url);
-          if (status !== undefined)
-            return HttpClientResponse.fromWeb(request, new Response("failure", { status }));
+          const scriptedStatus = statuses.get(request.url);
+          if (scriptedStatus !== undefined) {
+            if (scriptedStatus.remaining !== undefined) {
+              scriptedStatus.remaining -= 1;
+              if (scriptedStatus.remaining <= 0) statuses.delete(request.url);
+            }
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response("failure", {
+                status: scriptedStatus.status,
+                ...(scriptedStatus.retryAfter === undefined
+                  ? {}
+                  : { headers: { "retry-after": scriptedStatus.retryAfter } }),
+              }),
+            );
+          }
           const body = sources.get(url.href) ?? sources.get(request.url);
           if (body === undefined) {
             return yield* Effect.fail(
@@ -164,7 +180,15 @@ describe("Downloader contract suite", () => {
         serveSource: (url, body) => Effect.sync(() => void sources.set(url, body)),
         failures: {
           reset: (url, count) => Effect.sync(() => void resets.set(url, count)),
-          status: (url, status) => Effect.sync(() => void statuses.set(url, status)),
+          status: (url, status, options) =>
+            Effect.sync(
+              () =>
+                void statuses.set(url, {
+                  status,
+                  ...(options?.retryAfter === undefined ? {} : { retryAfter: options.retryAfter }),
+                  ...(options?.count === undefined ? {} : { remaining: options.count }),
+                }),
+            ),
           nextRetry: capture.nextRetry,
         },
         read: hooks.read,

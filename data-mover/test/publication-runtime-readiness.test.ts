@@ -38,8 +38,8 @@ test.each(["upgrade", "export", "import", "archive restore", "startup failure"])
       if (operation === "import") engine.fail("volume.inspect", down);
       engine.containers.behavior = { stdout: archive };
       let starts = 0;
-      engine.observers.set("engine.info", () => {
-        if (starts === 0) engine.fail("engine.info", down);
+      engine.observers.set("storage.identity", () => {
+        if (starts === 0) engine.fail("storage.identity", down);
       });
       const mover = f.mover({
         ...provider,

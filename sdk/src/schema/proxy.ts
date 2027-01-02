@@ -55,7 +55,7 @@ export const routerPortPairIssues = (
     issues.push(
       validationIssue(
         ["router", equalPortsKey],
-        `router.httpPort and router.httpsPort cannot both be ${httpPort}.`,
+        "router.httpPort and router.httpsPort cannot use the same port.",
         "Choose distinct ports for router.httpPort and router.httpsPort.",
       ),
     );

@@ -75,6 +75,9 @@ ${DIRECTORY_ACL_ASSERTIONS}
 
 export const OWNER_ONLY_FILE_ACL_WORKER_SCRIPT = `
 $ErrorActionPreference = 'Stop'
+# Finding a cmdlet by name inspects every installed module, which can outlast the start budget.
+$PSModuleAutoLoadingPreference = 'None'
+Import-Module "$PSHOME\\Modules\\Microsoft.PowerShell.Utility", "$PSHOME\\Modules\\Microsoft.PowerShell.Security"
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $sid = $identity.User
 # An elevated token may assign newly created directories to its default owner rather than its user.

@@ -50,7 +50,7 @@ const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
 const makeFakeApi = () => {
   const calls: DockerHttpRequest[] = [];
   const api: DockerApiClient = {
-    info: Effect.succeed({}),
+    info: Effect.succeed({ ID: "fixture-docker" }),
     request: (input) =>
       Effect.sync((): DockerHttpResponse => {
         calls.push(input);

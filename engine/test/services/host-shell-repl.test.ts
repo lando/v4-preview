@@ -400,6 +400,17 @@ test.each([
   },
 );
 
+// The child waits for the test to see a specific prefix. Keep registered and
+// resolved secrets, but don't let ambient tokens hold back the gate signal.
+const gatedRedaction = (service = makeRedactionService()) =>
+  Layer.succeed(
+    RedactionService,
+    RedactionService.of({
+      ...service,
+      payloadValues: (options) => service.payloadValues({ ...options, hostEnv: {} }),
+    }),
+  );
+
 test("a resolved secret split from stdout into stderr is masked on the channel where it began", async () => {
   // Given: the child writes a marker and the secret's first half to stdout, then waits until
   // the REPL has delivered the marker before writing the second half to stderr.
@@ -422,7 +433,7 @@ test("a resolved secret split from stdout into stderr is masked on the channel w
         },
         writeStderr: (chunk) => stderr.push(chunk),
       },
-    }).pipe(Effect.provide(eventLayer(events))),
+    }).pipe(Effect.provide(Layer.merge(eventLayer(events), gatedRedaction()))),
   );
   try {
     // When
@@ -494,7 +505,7 @@ test("newline-free output reaches IO before the command exits", async () => {
         },
         writeStderr: () => {},
       },
-    }),
+    }).pipe(Effect.provide(gatedRedaction())),
   ).finally(() => {
     completed = true;
   });
@@ -546,11 +557,7 @@ test("a possible registered-value suffix stays withheld until line end and flush
           promptSaw = decodeText(stdout);
         },
       },
-    }).pipe(
-      Effect.provide(
-        Layer.merge(eventLayer([]), Layer.succeed(RedactionService, RedactionService.of(redaction))),
-      ),
-    ),
+    }).pipe(Effect.provide(gatedRedaction(redaction))),
   );
   try {
     // When
@@ -597,12 +604,10 @@ test.skipIf(process.platform !== "linux")(
           resolveSecret: () => Effect.die("secret not expected"),
           io: {
             input: failingInput,
-            writeStdout: (chunk) => {
-              if (decodeText([chunk]).includes("started")) started.resolve();
-            },
+            writeStdout: () => started.resolve(),
             writeStderr: () => {},
           },
-        }),
+        }).pipe(Effect.provide(gatedRedaction())),
       );
       const terminating = await killUnlessTerminating(Number(await readFile(pidFile, "utf8")));
 

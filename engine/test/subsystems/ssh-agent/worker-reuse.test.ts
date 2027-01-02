@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { withTeardownStorage } from "@lando/container-runtime/provider-assembly";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { Effect } from "effect";
 import { startDetachedAgentRelayWorker } from "../../../src/subsystems/ssh-agent/detached-worker.ts";
@@ -31,6 +32,35 @@ test("registers fresh and reused control tokens before returning a session", asy
     await cleanup();
   }
 });
+
+test.each(["volume-relay", "guest-bridge", "bind-directory"] as const)(
+  "a different storage approval invalidates reuse only for volume relays (%s)",
+  async (delivery) => {
+    const { cleanup, options } = await relayHarness("ssh", delivery);
+    const start = (marker: string, endpoint = "unix:///engine.sock") =>
+      Effect.runPromise(
+        withTeardownStorage(
+          {
+            providerId: options.plan.provider,
+            identity: {
+              fingerprint: `podman-storage-v1:${marker.repeat(64)}`,
+              endpoint,
+            },
+          },
+          startDetachedAgentRelayWorker(options),
+        ),
+      );
+    try {
+      const initial = await start("a");
+      expect((await start("a")).sessionId).toBe(initial.sessionId);
+      expect((await start("a", "unix:///engine-alias.sock")).sessionId).toBe(initial.sessionId);
+      const next = await start("b");
+      expect(next.sessionId === initial.sessionId).toBe(delivery !== "volume-relay");
+    } finally {
+      await cleanup();
+    }
+  },
+);
 
 for (const kind of ["ssh", "gpg"] as const) {
   test.each(["bind-directory", "guest-bridge", "volume-relay"] as const)(

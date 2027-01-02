@@ -1,10 +1,12 @@
-import { suggestionForUnknownKey } from "@lando/sdk/schema";
+import { formatValidationIssuePath, suggestionForUnknownKey } from "@lando/sdk/schema";
+import { eventCommandRefusal } from "../commands/event-command-policy.ts";
 import { unmovableAliasFindings } from "../commands/unmovable-aliases.ts";
-import { builtInCommandFacts } from "../composition.ts";
+import { builtInCommandFacts, builtInEventCommands } from "../composition.ts";
 import { isEphemeralStep } from "../operations/event-step-availability.ts";
 import { reservedToolingNameConflict } from "../operations/reserved-aliases.ts";
 import { reservedEventCollisions, validEventNames } from "./event-names.ts";
 import type { ResolvedLandofile } from "./event-set.ts";
+import { bracketDisabled } from "./event-step-reach.ts";
 import { pathIsBlocked } from "./landofile-scopes.ts";
 import { type PlannerIssue, attributePlannerIssue } from "./resolved-validation.ts";
 import { enabledToolingEntries } from "./tooling-composition.ts";
@@ -51,6 +53,27 @@ const ephemeralStepIssues = (resolution: ResolvedLandofile): ReadonlyArray<Plann
     }),
   );
 
+const eventCommandPlanningIssues = (resolution: ResolvedLandofile): ReadonlyArray<PlannerIssue> =>
+  Object.entries(resolution.landofile.events ?? {}).flatMap(([event, steps]) => {
+    if (bracketDisabled(resolution.toolingResolution.tasks, event)) return [];
+    return (steps ?? []).flatMap((step, index) => {
+      const path = ["events", event, index, "lando"];
+      if (typeof step === "string" || !("lando" in step) || pathIsBlocked(resolution.blocked, path))
+        return [];
+      const refusal = eventCommandRefusal(step.lando, builtInEventCommands());
+      if (refusal?.rejectDuringPlanning !== true) return [];
+      return [
+        attributePlannerIssue(resolution.provenance, {
+          rule: "landofile.event",
+          reason: "refused-command",
+          path,
+          message: `${formatValidationIssuePath(path)}: ${refusal.message}`,
+          suggestion: refusal.remediation,
+        }),
+      ];
+    });
+  });
+
 export const toolingAndEventIssues = (resolution: ResolvedLandofile): ReadonlyArray<PlannerIssue> => {
   const { landofile } = resolution;
   const { blocked } = resolution;
@@ -59,6 +82,7 @@ export const toolingAndEventIssues = (resolution: ResolvedLandofile): ReadonlyAr
   const issues: PlannerIssue[] = [
     ...unmovableCommandAliasIssues(resolution),
     ...ephemeralStepIssues(resolution),
+    ...eventCommandPlanningIssues(resolution),
   ];
   for (const [name] of enabledToolingEntries(effectiveTooling)) {
     if (internal.has(name) || pathIsBlocked(blocked, ["tooling", name])) continue;

@@ -118,6 +118,27 @@ This covers everything the fork uses, including a TypeScript Landofile and the G
 
 A full fork reads its Landofile from the copy, and your app's approval doesn't cover Git credentials there. If that fork has to sign in to fetch a private include, pass `--trust-project`.
 
+## Run Landofile events in a fork
+
+A fork runs your `pre-start` and `post-start` steps. Use a `cmd` step with a
+`service` to run a command inside the fork. For example, a `post-start` step
+that seeds a database runs against the scratch service. You can also name a
+task from the Landofile. Built-in and plugin commands
+such as `app:exec` and `db:import` can look up the source app again, so Lando
+refuses those targets in a scratch event.
+
+If a start step fails, Lando removes the fork unless you passed
+`--keep-on-failure`. During teardown, `pre-destroy` and `pre-stop` run before
+Lando removes the containers. A failed step produces a warning and cleanup
+continues. A destroy that only
+[forgets a record for another Podman store](./scratch-gc.mdx) stops nothing and
+runs none of these steps.
+
+A fork checks host steps against the source app's approvals. Approval given
+while starting a fork lasts only for that invocation. A later
+`scratch:destroy` can still run container steps, but it skips host steps
+with a warning when it can't verify the original project.
+
 ## Leave the same paths out of every fork
 
 Create `.lando/fork-ignore` in the app root, next to your Landofile, and list one pattern per line:

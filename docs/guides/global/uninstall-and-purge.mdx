@@ -237,6 +237,14 @@ lando global:destroy --provider=lando
 
 This reads and cleans up only the selected provider. Named volumes stay unless you pass `--volumes` or `--purge`.
 
+If that provider's record names an engine you're no longer connected to, the same command [forgets the record](../setup/provider-selection.mdx#recover-an-app-left-on-another-provider) and removes only what it can verify on the connected engine. Nothing on the other engine is removed.
+
+If the global app's applied plan names another Podman store, `--purge` refuses. You can use `--volumes` only if Lando has independent records of the global app's resources on the connected store. It removes only volumes Lando verifies there.
+
+If an earlier destroy left only ownership records, `--purge` refuses when all those records belong to another store. If both stores have records, it cleans up what Lando verifies on the connected store and keeps the other store's records. Use `--format=json` to see what Lando kept under `result.skipped`.
+
+If Lando recorded a [storage marker](../setup/provider-selection.mdx#keep-the-podman-storage-marker) but can't read one now, the command refuses with or without those flags. A missing marker doesn't prove the store changed.
+
 Destroy also keeps the newest image Lando built for each global service for up to seven days, so the next `lando global:start` reuses it without building. The summary says how many images it kept and removed.
 
 To move the global app to another provider, do not destroy it by hand. See [Switch providers](../setup/provider-selection.mdx#switch-providers).
@@ -259,7 +267,7 @@ If an upgrade moves your global services to new volumes, Lando names the old vol
 
 Stop and destroy use the global app's applied state, so an invalid edit to a global Landofile doesn't block cleanup. Fix the config before starting the app again.
 
-If nothing needs stopping or removing, both commands report `unchanged`, so a second `lando global:stop` in a row is `unchanged`. With `--format=json`, check `result.outcome` for `stopped`, `destroyed`, or `unchanged`; `materialized` only says whether the generated Landofile exists. A destroy reports `dataVolumesRemoved` and `cacheVolumesRemoved` only for the classes that actually lost at least one named volume. Both are `false` when no volume of that class was present, even with `--purge`.
+If nothing needs stopping or removing, both commands report `unchanged`, so a second `lando global:stop` in a row is `unchanged`. With `--format=json`, check `result.outcome` for `stopped`, `destroyed`, or `unchanged`; `materialized` only says whether the generated Landofile exists. A destroy reports `dataVolumesRemoved` and `cacheVolumesRemoved` only for the classes that actually lost at least one named volume. Both are `false` when no volume of that class was present, even with `--purge`. When cleanup tries to remove a resource and can't, `result.skipped` names it with the reason. Volumes kept because you didn't pass `--volumes`, and records an explicit destroy only forgets, aren't listed there. The field is omitted when cleanup skipped nothing.
 
 ## Related commands
 

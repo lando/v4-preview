@@ -581,8 +581,7 @@ const lintConfig = Effect.fnUntraced(function* (
   } else {
     [skip] = planningSkips({ errors: earlier.some((issue) => issue.severity === "error") });
   }
-  // Targets wait for planning: only the plan knows every service a run accepts. They never feed the
-  // planning decision above, because a bad target fails its own step or task, not the app.
+  // Check remaining targets after planning, when services added by plugins are known.
   const inputs = yield* readEventCommandInputs(
     Object.values(resolution.landofile.events ?? {}).flatMap((steps) => steps ?? []),
   );

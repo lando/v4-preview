@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { ExecutionPolicyError } from "@lando/sdk/errors";
 import {
   AGENT_SOCKET_CONTAINER_DIR,
   AbsolutePath,
@@ -18,16 +19,29 @@ import {
   ServiceName,
   type ServicePlan,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import type { PreviewApplyOptions, ServiceChange } from "@lando/sdk/services";
-import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { makePluginStateStore } from "@lando/state-store/plugin";
+import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Redacted } from "effect";
+import { assembleContainerRuntimeProvider } from "../src/container-provider.ts";
 import { environmentSettingsExtension } from "../src/create-fingerprint.ts";
+import {
+  dockerLifecycleDialect,
+  dockerPullDialect,
+  libpodLifecycleDialect,
+  libpodPullDialect,
+} from "../src/dialect.ts";
 import { CREATE_CONFIG_LABEL, HOST_PROXY_TRANSPORT_EXTENSION_KEY } from "../src/labels.ts";
 import { serviceContainerName } from "../src/plan.ts";
-import { previewBringUp } from "../src/podman/bring-up.ts";
+import { podmanVolumeCreationLabels, previewBringUp } from "../src/podman/bring-up.ts";
+import { makePodmanStorageIdentity } from "../src/podman/storage-identity.ts";
+import { noPlanErrorFactory } from "../src/provider-assembly.ts";
 import { fixtureHelperOptions } from "./support/exec-supervision.ts";
 import type { FakeEngine } from "./support/fake-engine.ts";
+import { replacementStorageUuid, storageMarker, storageMarkerName } from "./support/fake-engine-assets.ts";
 import { type Seed, seededEngine as engineFor } from "./support/seeded-engine.ts";
 import { bringUp } from "./support/service-creation.ts";
 
@@ -113,6 +127,126 @@ const actionOf = (change: ServiceChange | undefined): unknown =>
 
 const planned = service();
 const withToken = service({ secretFiles: [TOKEN] });
+
+const previewProvider = (
+  { api }: ReturnType<typeof engineFor>,
+  plan: AppPlan,
+  backend: "podman" | "docker",
+) => {
+  const providerCtx = { ...ctx, providerId: plan.provider };
+  const podmanStorage =
+    backend === "podman" ? makePodmanStorageIdentity(api, "unix:///preview.sock", providerCtx) : undefined;
+  const engineDialect = backend === "podman" ? libpodLifecycleDialect : dockerLifecycleDialect;
+  const memory = makeTestStateStore().service;
+  let recorded: ReturnType<typeof appliedPlanRecord> | undefined;
+  const { operations } = assembleContainerRuntimeProvider({
+    providerId: plan.provider,
+    providerName: backend,
+    platform: "linux",
+    ctx: providerCtx,
+    api,
+    ...(podmanStorage === undefined ? {} : { podmanStorage }),
+    ...fixtureHelperOptions,
+    capabilities: {
+      ...TestRuntimeProvider.capabilities,
+      hostProxy: { containerTargets: [fixtureHelperOptions.helperTarget] },
+    },
+    dialect: {
+      lifecycle: engineDialect,
+      pull: backend === "podman" ? libpodPullDialect : dockerPullDialect,
+      wait: engineDialect.wait,
+      volumeCreationLabels: podmanVolumeCreationLabels,
+    },
+    appliedState: {
+      store: {
+        ...makePluginStateStore(memory, AbsolutePath.make("/preview-state"), {
+          enforce: async () => undefined,
+          verify: async () => undefined,
+        }),
+        withLock: memory.withLock,
+      },
+      load: () => Effect.sync(() => recorded),
+      persist: (_store, next) =>
+        Effect.sync(() => {
+          recorded = next;
+        }),
+      remove: () =>
+        Effect.sync(() => {
+          recorded = undefined;
+        }),
+      noPlanError: noPlanErrorFactory({ ...providerCtx, implementer: backend }),
+    },
+  });
+  return {
+    operations,
+    remember: (plan: AppPlan) =>
+      Effect.gen(function* () {
+        const identity = yield* podmanStorage?.read() ?? Effect.succeed(undefined);
+        recorded = {
+          ...appliedPlanRecord(plan),
+          ...(identity === undefined ? {} : { engineIdentity: identity }),
+        };
+      }),
+  };
+};
+
+test.each(["matching marker", "foreign marker", "missing marker", "Docker"] as const)(
+  "provider preview of a previously adopted container with %s",
+  async (placement) => {
+    const backend = placement === "Docker" ? "docker" : "podman";
+    const provider = ProviderId.make(backend);
+    const service = { ...planned, provider };
+    const desired = { ...appWith([service], true), provider };
+    const { identity: _identity, ...legacy } = desired;
+    const fixture = engineFor(desired, [{ service, without: LANDO_DATA_ROOT_LABEL }]);
+    const { operations, remember } = previewProvider(fixture, desired, backend);
+    await Effect.runPromise(remember(legacy));
+    await Effect.runPromise(operations.adoptDataRoot(desired, () => Effect.succeed(undefined)));
+    await Effect.runPromise(remember(desired));
+    if (placement === "foreign marker")
+      fixture.engine.assets.storageIdentity = storageMarker(replacementStorageUuid);
+    if (placement === "missing marker") fixture.engine.assets.storageIdentity = undefined;
+    const requests = fixture.engine.httpRequests.length;
+
+    const answer = await Effect.runPromise(
+      Effect.result(operations.previewApply(desired, { reconcile: false })),
+    );
+
+    const observed = fixture.engine.httpRequests.slice(requests);
+    if (placement === "matching marker") {
+      const applied = await Effect.runPromise(operations.apply(desired, { reconcile: false }));
+      expect(applied.services?.web).toEqual({ action: "replaced", reason: "data-root" });
+    }
+    expect(observed.every(({ method }) => method === "GET")).toBe(true);
+    if (placement === "foreign marker" || placement === "missing marker") {
+      expect(answer).toMatchObject({ _tag: "Failure", failure: { operation: "storage-identity" } });
+    } else {
+      expect(answer).toMatchObject({
+        _tag: "Success",
+        success: { web: { change: { action: "replace", reason: "data-root" } } },
+      });
+    }
+    expect(observed.filter(({ path }) => path === `/volumes/${storageMarkerName}`)).toHaveLength(
+      backend === "podman" ? 1 : 0,
+    );
+  },
+);
+
+test("fresh Podman provider preview predicts creation without initializing storage", async () => {
+  const desired = appWith([planned], true);
+  const fixture = engineFor(desired, []);
+  fixture.engine.assets.storageIdentity = undefined;
+  const { operations } = previewProvider(fixture, desired, "podman");
+
+  const answer = await Effect.runPromise(operations.previewApply(desired, { reconcile: false }));
+
+  expect(answer.web?.change.action).toBe("create");
+  expect(fixture.engine.httpRequests.every(({ method }) => method === "GET")).toBe(true);
+  expect(fixture.engine.httpRequests.some(({ path }) => path === `/volumes/${storageMarkerName}`)).toBe(
+    false,
+  );
+});
+
 const dataRootReceipt = (plan: AppPlan, engine: FakeEngine) => ({
   kind: "container" as const,
   nativeName: serviceContainerName(plan, web),
@@ -358,6 +492,25 @@ describe("an unsettled fact", () => {
       { service: seeded, image: "localhost/lando-build-store-podman-web-new:latest" },
     ]);
     expect((await preview(plan, same, { open })).web?.change.action).toBe("undecided");
+  });
+
+  test("preview stops on a refused secret file before inspecting its contents", async () => {
+    const plan = appWith([withToken]);
+    const { api } = engineFor(plan, [{ service: withToken, held: "earlier" }]);
+    const denied = new ExecutionPolicyError({ message: "Denied.", remediation: "Check policy." });
+    const result = await Effect.runPromise(
+      Effect.flip(
+        previewBringUp(
+          plan,
+          { ...fixtureHelperOptions, api, ctx, reconcile: false },
+          {
+            afterStop: true,
+            resolveSecretFiles: () => Effect.fail(denied),
+          },
+        ),
+      ),
+    );
+    expect(result).toBe(denied);
   });
 
   test("a secret file no one can read is named", async () => {

@@ -1,14 +1,18 @@
 import { expect, test } from "bun:test";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { makeRuntimeProvider } from "@lando/provider-lando";
-import { engineIdentityFor } from "@lando/sdk/engine-placement";
 import { Effect } from "effect";
+import {
+  snapshotStorageIdentity,
+  snapshotStoragePath,
+  snapshotStorageResponse,
+} from "./snapshot-storage-fixture.ts";
 
 const digest = `sha256:${"a".repeat(64)}`;
 const legacy = { provider: "lando", id: "saved", digest, sizeBytes: 7, format: "native" } as const;
 const snapshot = {
   ...legacy,
-  engine: engineIdentityFor(["podman", "original", "/storage"], "/test/managed.sock"),
+  engine: snapshotStorageIdentity("/test/managed.sock"),
 };
 const tag = "localhost/lando-volume-snapshot:saved";
 
@@ -31,7 +35,7 @@ test.each([
 ])(
   "managed snapshot inspection checks both the tag and immutable image on one engine (%s)",
   async (scenario) => {
-    let hostname = "original";
+    let storage: "original" | "replacement" = "original";
     const provider = await Effect.runPromise(
       makeRuntimeProvider({
         sanitizeAppliedPlan: stripHostProxyRunLando,
@@ -39,20 +43,19 @@ test.each([
         providerSocketPath: "/test/managed.sock",
         podmanApiFactory: () => ({
           ping: Effect.die("Inspection must not start the runtime"),
-          info: Effect.sync(() => {
-            if (scenario === "foreign")
-              throw new Error("A foreign reference must fail before contacting the engine");
-            return scenario === "unknown-engine"
-              ? {}
-              : { host: { hostname }, store: { graphRoot: "/storage" } };
-          }),
+          info: Effect.die("Inspection must not depend on engine info"),
           request: ({ method, path }) =>
             Effect.sync(() => {
               if (method !== "GET") throw new Error("Inspection must not mutate the runtime");
-              if (scenario === "changed-engine") hostname = "replacement";
+              if (scenario === "foreign") throw new Error("A foreign reference must fail before probing");
+              if (path === snapshotStoragePath)
+                return scenario === "unknown-engine"
+                  ? { status: 404, body: "" }
+                  : snapshotStorageResponse(storage);
+              if (scenario === "changed-engine") storage = "replacement";
               if (scenario === "unreadable") return { status: 500, body: "" };
               if (path === "/libpod/images/json?all=true") {
-                if (scenario === "inventory-switch") hostname = "replacement";
+                if (scenario === "inventory-switch") storage = "replacement";
                 if (scenario === "broken-inventory") return { status: 500, body: "" };
                 return {
                   status: 200,
@@ -74,7 +77,13 @@ test.each([
                   status: 200,
                   body: JSON.stringify({ Id: digest, Size: 7, RepoTags: ["other:name"] }),
                 };
-              if ((scenario === "matching" || scenario === "legacy" || scenario === "shared") && ref === tag)
+              if (
+                (scenario === "matching" ||
+                  scenario === "legacy" ||
+                  scenario === "shared" ||
+                  scenario === "changed-engine") &&
+                ref === tag
+              )
                 return {
                   status: 200,
                   body: JSON.stringify({
@@ -102,7 +111,7 @@ test.each([
           ? legacy
           : snapshot;
     const observed = await Effect.runPromise(provider.inspectVolumeSnapshot(ref).pipe(Effect.result));
-    if (scenario === "matching" || scenario === "legacy" || scenario === "gone")
+    if (scenario === "matching" || scenario === "gone")
       expect(observed).toMatchObject({
         _tag: "Success",
         success: {
@@ -121,10 +130,10 @@ for (const startRuntime of [false, true]) {
     "delete-404",
     "delete-500",
     "tag-404",
-    "bad-info",
+    "bad-marker",
     "prior-inspection",
   ])(`snapshot removal refuses an unverified engine (startRuntime=${startRuntime}, %s)`, async (scenario) => {
-    let hostname = "original";
+    let storage: "original" | "replacement" = "original";
     let deleted = false;
     const provider = await Effect.runPromise(
       makeRuntimeProvider({
@@ -133,22 +142,24 @@ for (const startRuntime of [false, true]) {
         providerSocketPath: "/test/managed.sock",
         podmanApiFactory: () => ({
           ping: Effect.void,
-          info: Effect.sync(() =>
-            scenario === "bad-info" ? {} : { host: { hostname }, store: { graphRoot: "/storage" } },
-          ),
+          info: Effect.succeed({ host: { hostname: "unchanged" }, store: { graphRoot: "/storage" } }),
           request: ({ method, path }) =>
             Effect.sync(() => {
+              if (path === snapshotStoragePath)
+                return scenario === "bad-marker"
+                  ? { status: 200, body: "{}" }
+                  : snapshotStorageResponse(storage);
               if (method === "DELETE") {
                 deleted = true;
                 if (scenario === "during-delete" || scenario === "delete-404" || scenario === "delete-500")
-                  hostname = "replacement";
+                  storage = "replacement";
                 return {
                   status: scenario === "delete-404" ? 404 : scenario === "delete-500" ? 500 : 204,
                   body: "",
                 };
               }
               if (path === "/libpod/images/json?all=true") return { status: 200, body: "[]" };
-              if (scenario === "tag-404" || scenario === "before-delete") hostname = "replacement";
+              if (scenario === "tag-404" || scenario === "before-delete") storage = "replacement";
               if (deleted || scenario === "tag-404") return { status: 404, body: "" };
               return { status: 200, body: JSON.stringify({ Id: digest, Size: 7, RepoTags: [tag] }) };
             }),
@@ -160,10 +171,10 @@ for (const startRuntime of [false, true]) {
       scenario === "prior-inspection"
         ? (await Effect.runPromise(provider.inspectVolumeSnapshot(snapshot))).engine
         : undefined;
-    if (expectedEngine) hostname = "replacement";
+    if (expectedEngine) storage = "replacement";
     const result = await Effect.runPromise(
       Effect.scoped(
-        provider.removeVolumeSnapshot(expectedEngine ? legacy : snapshot, {
+        provider.removeVolumeSnapshot(snapshot, {
           startRuntime,
           ...(expectedEngine === undefined ? {} : { expectedEngine }),
         }),

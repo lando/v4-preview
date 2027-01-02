@@ -5,7 +5,7 @@ import type { EngineIdentity, VolumeLocator, VolumeSnapshotRef } from "@lando/sd
 import type { ProviderError } from "@lando/sdk/services";
 import { Cause, Context, Effect, Stream } from "effect";
 import type { ProviderDataPlaneOptions } from "./data-plane.ts";
-import { podmanEngineIdentity } from "./engine-identity.ts";
+import { makePodmanStorageIdentity } from "./podman/storage-identity.ts";
 import type { PublicationVolume } from "./publication-volume.ts";
 
 export type SnapshotOperation = "inspectVolumeSnapshot" | "removeVolumeSnapshot" | "restoreVolume";
@@ -19,24 +19,22 @@ export type BoundSnapshotEngine = SnapshotEngine & { readonly identity: EngineId
 
 // One DataMover operation, from its initial volume listing to provider capture or
 // restore. Never retain this binding on the provider, which can outlive the engine.
-interface SnapshotObservation {
-  readonly source: "capture" | VolumeSnapshotRef;
-  identity?: EngineIdentity;
-}
+type SnapshotObservation =
+  | { readonly source: "capture"; identity?: EngineIdentity }
+  | { readonly source: VolumeSnapshotRef };
 
 export const CurrentSnapshotObservation = Context.Reference<SnapshotObservation | undefined>(
   "@lando/container-runtime/CurrentSnapshotObservation",
   { defaultValue: () => undefined },
 );
 
-export const snapshotObservation = (source: SnapshotObservation["source"] | undefined) =>
-  Effect.provideService(CurrentSnapshotObservation, source === undefined ? undefined : { source });
+export const snapshotObservation = (source: SnapshotObservation["source"] | undefined) => {
+  const observation = source === "capture" ? ({ source } as const) : source && { source };
+  return Effect.provideService(CurrentSnapshotObservation, observation);
+};
 
-// Restore inspection also binds legacy images that had no engine on their sidecar.
 export const snapshotRestoreEngine = Effect.map(CurrentSnapshotObservation, (observation) =>
-  observation && observation.source !== "capture"
-    ? (observation.source.engine ?? observation.identity)
-    : undefined,
+  observation && observation.source !== "capture" ? observation.source.engine : undefined,
 );
 
 interface PublicationBinding {
@@ -86,7 +84,7 @@ export const importingPublication = Effect.map(CurrentPublicationEngine, (check)
 );
 
 export const snapshotEngineRemediation =
-  "Lando can't distinguish a host rename from a different engine. Reconnect the original Podman engine with its original hostname and storage path (graphRoot).";
+  "Reconnect the Podman engine that still has the original storage marker. A hostname, socket path, or matching image alone cannot prove it is the original store.";
 export const snapshotRecoveryAdvice = `Do not repeat the restore. ${snapshotEngineRemediation}`;
 
 export const publicationOutageAdvice = (cause: unknown) => {
@@ -124,35 +122,40 @@ export const bindSnapshotEngine = Effect.fnUntraced(function* (
   operation: EngineOperation,
   recorded?: EngineIdentity,
 ): Effect.fn.Return<BoundSnapshotEngine, ProviderError> {
-  const identity =
-    engine.api.info && podmanEngineIdentity(yield* engine.api.info, engine.endpointNamespace ?? "");
-  if (!identity)
-    return yield* Effect.fail(
-      verificationFailure(engine, operation, "The snapshot engine could not be identified."),
-    );
   const mismatch = (message: string) =>
-    Effect.fail(
-      new VolumeOperationError({
-        providerId: engine.providerId,
-        operation,
-        store: engine.store,
-        message,
-        remediation: snapshotEngineRemediation,
-      }),
+    new VolumeOperationError({
+      providerId: engine.providerId,
+      operation,
+      store: engine.store,
+      message,
+      remediation: snapshotEngineRemediation,
+    });
+  // A native helper's check replaces the generic check and must satisfy the publication binding.
+  const publication =
+    operation === "snapshotVolume" || operation === "restoreVolume"
+      ? (yield* CurrentPublicationEngine)?.binding
+      : undefined;
+  if (publication && engine.providerId !== publication.providerId)
+    return yield* mismatch("This is not the provider that began the restore.");
+  const marker = makePodmanStorageIdentity(engine.api, engine.endpointNamespace ?? "", {
+    providerId: engine.providerId,
+  });
+  const identity = yield* marker
+    .read()
+    .pipe(
+      mapFailures((error) =>
+        error._tag === "ProviderUnavailableError" && error.operation === "storage-identity"
+          ? mismatch(error.message)
+          : error,
+      ),
     );
+  if (!identity) return yield* mismatch("The Podman storage marker is missing.");
   if (recorded && identity.fingerprint !== recorded.fingerprint)
-    return yield* mismatch("The snapshot engine changed.");
-  // A native helper's snapshot check replaces the generic helper check. The same live
-  // observation must satisfy both constraints, even on the first inspection of a legacy image.
-  if (operation === "snapshotVolume" || operation === "restoreVolume") {
-    const publication = (yield* CurrentPublicationEngine)?.binding;
-    if (
-      publication &&
-      (engine.providerId !== publication.providerId ||
-        identity.fingerprint !== publication.identity.fingerprint)
-    )
-      return yield* mismatch("This is not the engine that began the restore.");
-  }
+    return yield* mismatch(
+      "The Podman storage that recorded the snapshot or publication could not be verified.",
+    );
+  if (publication && identity.fingerprint !== publication.identity.fingerprint)
+    return yield* mismatch("This is not the Podman storage where the restore began.");
   if (engine.expectedEngine && identity.fingerprint !== engine.expectedEngine.fingerprint)
     return yield* mismatch("This is not the approved snapshot engine.");
   return { ...engine, identity };

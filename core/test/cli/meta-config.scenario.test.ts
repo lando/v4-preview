@@ -188,7 +188,7 @@ describe("meta:config command", () => {
         Effect.provide(fakeConfigService({ outboundProxy: { noProxy: ["a", "b"] } })),
       ),
     );
-    expect(result.value).toBe("b");
+    expect(result.subcommand === "view" && result.key !== undefined ? result.value : undefined).toBe("b");
   });
 
   test("get subcommand reads a single key", async () => {

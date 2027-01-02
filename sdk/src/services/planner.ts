@@ -1,5 +1,4 @@
 import { Context, type Effect } from "effect";
-
 import type {
   AppDataIdentityError,
   BuildPhaseFailedError,
@@ -7,6 +6,8 @@ import type {
   ConfigExpressionError,
   DataTreeOwnershipCapabilityError,
   EventError,
+  ExecutionPolicyError,
+  ExecutionSessionClosedError,
   FileSyncSelectionError,
   HealthcheckTargetUnsupportedError,
   HostApprovalRequiredError,
@@ -45,8 +46,20 @@ export type AppPlannerError =
   | ConfigExpressionError;
 
 /** `HostApprovalRequiredError`: a build secret's host file changed after the project was approved. */
-export type BuildError = EventError | HostApprovalRequiredError | ProviderSelectionError | ProviderError;
-export type BuildAppError = EventError | ProviderSelectionError | ProviderError | BuildPhaseFailedError;
+export type BuildError =
+  | ExecutionPolicyError
+  | ExecutionSessionClosedError
+  | EventError
+  | HostApprovalRequiredError
+  | ProviderSelectionError
+  | ProviderError;
+export type BuildAppError =
+  | ExecutionPolicyError
+  | ExecutionSessionClosedError
+  | EventError
+  | ProviderSelectionError
+  | ProviderError
+  | BuildPhaseFailedError;
 
 export interface BuildOptions {
   /**

@@ -11,8 +11,10 @@ type OutputPolicy =
   | "environment-read";
 
 type ErrorChannel<T> =
-  NonNullable<T> extends Effect.Effect<infer _A, infer _E, infer _R>
-    ? "effect"
+  NonNullable<T> extends Effect.Effect<infer _A, infer E, infer _R>
+    ? [E] extends [never]
+      ? "none"
+      : "effect"
     : NonNullable<T> extends Stream.Stream<infer _A, infer _E, infer _R>
       ? "stream"
       : NonNullable<T> extends (...args: never[]) => Effect.Effect<infer _A, infer _E, infer _R>
@@ -32,6 +34,7 @@ export const providerMemberPolicy = {
   platform: ["metadata", "none"],
   runtimeIdentity: ["metadata", "none"],
   engineIdentity: ["metadata", "none"],
+  readEngineIdentity: ["metadata", "none"],
   advisories: ["metadata", "none"],
   capabilities: ["metadata", "none"],
   healthyDependencyContinuation: ["metadata", "none"],
@@ -58,6 +61,8 @@ export const providerMemberPolicy = {
   removeArtifact: ["lifecycle", "effect"],
   listArtifacts: ["metadata", "effect"],
   inspectAppliedFileSync: ["metadata", "effect"],
+  inspectRecordedFileSyncDisposal: ["lifecycle", "effect"],
+  prepareRecordedFileSyncDisposal: ["lifecycle", "effect"],
   prepareFileSyncTargets: ["lifecycle", "effect"],
   quiesceRetainedFileSync: ["lifecycle", "effect"],
   disposeFileSyncTargets: ["lifecycle", "effect"],

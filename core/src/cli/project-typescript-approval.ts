@@ -31,7 +31,9 @@ import { projectApprovalPromptEligible } from "./project-approval-interaction.ts
 export const saveRoutedProjectApprovals = (held: PendingApprovals, context: CliInvocationContext) =>
   saveHeldProjectApprovals(held).pipe(
     Effect.provideService(ProjectApprovalRootPin, context.projectApprovalRootPin),
-    Effect.provide(layerAt(makeLandoPaths(context).roots, { writer: CORE_VERSION })),
+    Effect.provide(
+      layerAt(makeLandoPaths(context).roots, { writer: CORE_VERSION }, context.privateFileAccess),
+    ),
   );
 
 /** Native routing can read TypeScript while resolving aliases, even for help. */
@@ -103,7 +105,9 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
     Effect.provideService(ProjectApprovalPrompt, context.projectApprovalPrompt),
     Effect.provideService(ProjectApprovalRootPin, pin),
     Effect.provideService(PendingProjectApprovals, context.heldProjectApprovals),
-    Effect.provide(Layer.merge(processRunnerLayer, layerAt(roots, { writer: CORE_VERSION }))),
+    Effect.provide(
+      Layer.merge(processRunnerLayer, layerAt(roots, { writer: CORE_VERSION }, context.privateFileAccess)),
+    ),
   );
   // A preview saves no approval, so it takes no lock.
   if (

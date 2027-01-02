@@ -4,7 +4,17 @@ import {
   decodeSourceIndex,
 } from "@lando/engine/templates/source-index";
 import { failureObservation } from "@lando/http-client/downloader-failure";
-import { isTransientHttpStatus } from "@lando/http-client/downloader-transient";
+import {
+  ONLINE_ACQUISITION_MAX_ATTEMPTS,
+  fitsRetryAfterBudget,
+  formatRetryAfterWait,
+  onlineAcquisitionRetryPolicy,
+  publishRetryDetail,
+  retryAfterMsFor,
+  retryAfterRemediation,
+  soleFailError,
+} from "@lando/http-client/downloader-retry-after";
+import { isTransientDownloadFailure, isTransientHttpStatus } from "@lando/http-client/downloader-transient";
 import { RequestPolicy } from "@lando/http-client/live";
 import { CaPemLoadError, NetworkTrustResolutionError } from "@lando/http-client/network-trust";
 import { transportFailure, trustRemediation } from "@lando/http-client/transport-failure";
@@ -13,8 +23,9 @@ import { coldSettings } from "@lando/paths/config-sources";
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import { type DownloadFetchError, HttpTrustError, TemplateSourceError } from "@lando/sdk/errors";
-import { StateStore } from "@lando/sdk/services";
-import { Clock, Duration, Effect, Option, Result, Schema, Stream } from "effect";
+import { ProbeTimeoutError, runProbeDetailed } from "@lando/sdk/probe";
+import { OnlineAcquisition, StateStore } from "@lando/sdk/services";
+import { Clock, Duration, Effect, Exit, Option, Result, Schema, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { CliInvocation } from "../../runtime/invocation-context";
 
@@ -36,17 +47,25 @@ const indexFailure = (
  * `index-response` means the server answered with something that is not the index.
  */
 const fetchIndexFailure = (
-  { reason = "transport", status, trustCause }: Pick<DownloadFetchError, "reason" | "status" | "trustCause">,
-  observation = failureObservation({ reason, status, trustCause }),
-  remediation = trustCause === undefined
-    ? "Check the reviewed source index URL, network, or proxy settings and retry."
-    : trustRemediation(trustCause),
+  {
+    reason = "transport",
+    status,
+    trustCause,
+    retryAfterMs,
+  }: Pick<DownloadFetchError, "reason" | "status" | "trustCause" | "retryAfterMs">,
+  observation = failureObservation({ reason, status, trustCause, retryAfterMs }),
+  remediation = trustCause !== undefined
+    ? trustRemediation(trustCause)
+    : retryAfterMs !== undefined && retryAfterMs > 0
+      ? retryAfterRemediation(retryAfterMs)
+      : "Check the reviewed source index URL, network, or proxy settings and retry.",
 ) =>
   new TemplateSourceError({
     kind: reason === "http-status" && !isTransientHttpStatus(status) ? "index-response" : "index-unavailable",
     message: `Could not download the reviewed template index: ${observation}.`,
     remediation,
     reason,
+    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
   });
 
 const indexTransportFailure = (cause: unknown) => {
@@ -65,7 +84,11 @@ const indexTransportFailure = (cause: unknown) => {
   return fetchIndexFailure(category);
 };
 
-const fetchIndex = Effect.fnUntraced(function* (url: string, seconds: number) {
+const isTransientIndexFailure = (error: TemplateSourceError): boolean =>
+  error.kind === "index-unavailable" &&
+  (error.reason === "http-status" || isTransientDownloadFailure({ reason: error.reason }));
+
+const fetchIndexOnce = Effect.fnUntraced(function* (url: string) {
   return yield* Effect.gen(function* () {
     const client = HttpClient.withScope(yield* HttpClient.HttpClient);
     const response = yield* client
@@ -78,8 +101,14 @@ const fetchIndex = Effect.fnUntraced(function* (url: string, seconds: number) {
           bodyIdleTimeoutMs: false,
         }),
       );
-    if (response.status !== 200)
-      return yield* fetchIndexFailure({ reason: "http-status", status: response.status });
+    if (response.status !== 200) {
+      const retryAfterMs = retryAfterMsFor(response.status, response.headers, yield* Clock.currentTimeMillis);
+      return yield* fetchIndexFailure({
+        reason: "http-status",
+        status: response.status,
+        ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+      });
+    }
 
     let bytes = 0;
     const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -107,14 +136,62 @@ const fetchIndex = Effect.fnUntraced(function* (url: string, seconds: number) {
         ? error
         : indexTransportFailure("cause" in error.reason ? error.reason.cause : undefined),
     ),
-    Effect.timeoutOrElse({
-      duration: Duration.seconds(seconds),
-      orElse: () =>
-        Effect.fail(
-          fetchIndexFailure({ reason: "timeout" }, `the download timed out after ${seconds} seconds`),
-        ),
-    }),
   );
+});
+
+const fetchIndex = Effect.fnUntraced(function* (url: string, seconds: number, retry: boolean) {
+  if (!retry) {
+    return yield* fetchIndexOnce(url).pipe(
+      Effect.timeoutOrElse({
+        duration: Duration.seconds(seconds),
+        orElse: () =>
+          Effect.fail(
+            fetchIndexFailure({ reason: "timeout" }, `the download timed out after ${seconds} seconds`),
+          ),
+      }),
+    );
+  }
+  let attempt = 0;
+  let retryAfterSpentMs = 0;
+  const once = Effect.gen(function* () {
+    attempt += 1;
+    const exit = yield* Effect.exit(fetchIndexOnce(url));
+    const failure = soleFailError(exit);
+    const retryable =
+      failure !== undefined &&
+      attempt < ONLINE_ACQUISITION_MAX_ATTEMPTS &&
+      isTransientIndexFailure(failure) &&
+      fitsRetryAfterBudget(failure.retryAfterMs, retryAfterSpentMs);
+    return { exit, retryable, failure };
+  });
+  const probe = yield* runProbeDetailed(
+    {
+      id: "reviewed-source-index",
+      policy: onlineAcquisitionRetryPolicy(true, seconds * 1_000),
+      classify: (value) => (value.retryable ? "red" : "green"),
+      requestedDelay: ({ value }) =>
+        value.retryable && value.failure?.retryAfterMs !== undefined
+          ? Duration.millis(value.failure.retryAfterMs)
+          : undefined,
+      beforeRetry: ({ value }, info) => {
+        const retryAfterMs = value.failure?.retryAfterMs;
+        if (retryAfterMs !== undefined && retryAfterMs > 0) retryAfterSpentMs += retryAfterMs;
+        const waitMs = info.delayMs > info.policyDelayMs ? info.delayMs : undefined;
+        return publishRetryDetail(
+          waitMs === undefined
+            ? `Retrying reviewed template index (attempt ${info.nextAttempt} of ${info.maxAttempts}).`
+            : `Waiting ${formatRetryAfterWait(waitMs)} before retrying reviewed template index (attempt ${info.nextAttempt} of ${info.maxAttempts}).`,
+        );
+      },
+    },
+    once,
+  );
+  if (probe.result.lastError instanceof ProbeTimeoutError)
+    return yield* fetchIndexFailure({ reason: "timeout" }, `the download timed out after ${seconds} seconds`);
+  const exit = probe.last?.value.exit;
+  if (exit === undefined) return yield* Effect.die("internal: no index fetch attempt ran");
+  if (Exit.isSuccess(exit)) return exit.value;
+  return yield* Effect.failCause(exit.cause);
 });
 
 const parseIndexUrl = Effect.fnUntraced(function* (requested: unknown, setting: string) {
@@ -203,8 +280,10 @@ export const loadReviewedIndex = Effect.fn("Template.loadReviewedIndex")(functio
   const url = yield* resolveIndexUrl(override);
   const cache = yield* openIndexCache(url);
   const cached = yield* cache.read;
-  const seconds = hasFallback(cached?.index) ? FETCH_SECONDS.fallback : FETCH_SECONDS.required;
-  const fetched = yield* Effect.result(fetchIndex(url, seconds));
+  const fallback = hasFallback(cached?.index);
+  const seconds = fallback ? FETCH_SECONDS.fallback : FETCH_SECONDS.required;
+  const retry = (yield* OnlineAcquisition) && !fallback;
+  const fetched = yield* Effect.result(fetchIndex(url, seconds, retry));
   if (Result.isFailure(fetched)) {
     const { failure } = fetched;
     if (cached !== undefined && failure.kind === "index-unavailable")

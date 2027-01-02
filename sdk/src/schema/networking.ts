@@ -191,7 +191,10 @@ const ScanFailureCauseSchema = Schema.Literals([
 export type ScanFailureCause = typeof ScanFailureCauseSchema.Type;
 
 export const CheckResult = Schema.Struct({
-  id: Schema.String.annotate({ description: "Stable check identifier: http:<service>:<url>." }),
+  id: Schema.String.annotate({
+    description:
+      "HTTP check id (http:<service>:<url>), prefixed with a number and colon when masking makes ids equal.",
+  }),
   kind: Schema.Literal("http").annotate({ description: "Observation kind." }),
   service: ServiceName.annotate({ description: "Service that owns the checked endpoint." }),
   url: Schema.String.annotate({ description: "Checked host-facing URL." }),

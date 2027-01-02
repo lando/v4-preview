@@ -1,8 +1,8 @@
 import { describe, expect, onTestFinished, spyOn, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 
 import {
@@ -23,6 +23,7 @@ import {
   type AppPlan,
   type HostEvents,
   LANDO_HOST_EVENT_ENV,
+  PortNumber,
   PortablePath,
   ProviderId,
   ServiceName,
@@ -64,6 +65,7 @@ import {
   runPostAppEvent,
   skipEphemeralSteps,
 } from "../../src/operations/events.ts";
+import { retainAppWorkers } from "../../src/operations/retained-app-workers.ts";
 import * as gpgAgentModule from "../../src/operations/start-gpg-agent.ts";
 import { adoptStepRelays, withStepRelayHandoff } from "../../src/operations/step-relay-handoff.ts";
 import {
@@ -82,9 +84,17 @@ import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import * as ProviderExec from "../../src/services/tooling-engine.ts";
 import { GPG_AGENT_PLAN_EXTENSION_KEY } from "../../src/subsystems/gpg-agent/intent.ts";
 import * as hostProxyWorker from "../../src/subsystems/host-proxy/worker.ts";
+import {
+  HOST_PROXY_WORKER_PROTOCOL_VERSION,
+  type HostProxyWorkerRecord,
+} from "../../src/subsystems/host-proxy/worker-records.ts";
 import { SSH_AGENT_PLAN_EXTENSION_KEY } from "../../src/subsystems/ssh/intent.ts";
 import * as relayWorker from "../../src/subsystems/ssh-agent/detached-worker.ts";
 import type { AgentRelaySession } from "../../src/subsystems/ssh-agent/session.ts";
+import {
+  AGENT_RELAY_WORKER_PROTOCOL_VERSION,
+  type AgentRelayWorkerRecord,
+} from "../../src/subsystems/ssh-agent/worker-protocol.ts";
 import { stubContainerHelper } from "../../src/testing/container-helper.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { withFixtureProcess } from "../_support/process-transport-fixture.ts";
@@ -92,7 +102,7 @@ import { approvedAgentFixture } from "../_support/project-agent-approval.ts";
 import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 import { compileAuthoredEventPlan } from "../authored-invocations.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
-import { pathsServiceLayer } from "../paths-service.ts";
+import { pathsServiceLayer, testPaths } from "../paths-service.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import * as BunShellRunner from "../shell-runner.ts";
 
@@ -2574,17 +2584,21 @@ describe("ephemeral event steps", () => {
 
 describe("ephemeral event steps with the app runtime", () => {
   interface AgentRun {
-    readonly event: "pre-start" | "post-stop" | "pre-deploy";
+    readonly event: "pre-start" | "pre-destroy" | "post-stop" | "pre-deploy";
     /** Every service's observed state; `exited` means the app is stopped. */
     readonly status?: "running" | "exited";
     /** Run a `pre-start` step inside a launch that then fails before or after adopting relays. */
     readonly launch?: "fails-before-adopting" | "fails-after-adopting";
     readonly hostProxy?: true;
     readonly gpg?: true;
+    readonly hold?: "current" | "superseded";
   }
   // Runs one ephemeral step for a web service that forwards the SSH agent (and optionally more).
   const runWithAgent = async (input: AgentRun) => {
     const root = await mkdtemp(join(tmpdir(), "ephemeral-agent-"));
+    const roots = { userDataRoot: join(root, "data") };
+    const proxySessionId = input.hold === "superseded" ? "replacement-proxy" : "proxy-session";
+    const sshSessionId = input.hold === "superseded" ? "replacement-ssh" : "one-off-ssh";
     const socketPath = join(root, "upstream.sock");
     const server = createServer((socket) =>
       socket.once("data", () => socket.end(Buffer.from([0, 0, 0, 5, 12, 0, 0, 0, 0]))),
@@ -2656,7 +2670,7 @@ describe("ephemeral event steps with the app runtime", () => {
     };
     const relaySession = (kind: "ssh" | "gpg"): AgentRelaySession => ({
       appId: plan.id,
-      sessionId: `one-off-${kind}`,
+      sessionId: kind === "ssh" ? sshSessionId : "one-off-gpg",
       kind,
       socketName: kind === "ssh" ? "agent.sock" : "S.gpg-agent",
       mount: { _tag: "bind-directory", directory: AbsolutePath.make(join(root, `relay-${kind}`)) },
@@ -2676,7 +2690,8 @@ describe("ephemeral event steps with the app runtime", () => {
       spyOn(hostProxyWorker, "startDetachedHostProxyWorker").mockImplementation((options) => {
         const session = {
           appId: plan.id,
-          sessionId: "proxy-session",
+          sessionId: proxySessionId,
+          reused: input.hold !== undefined,
           token: "token",
           controlToken: "control-token",
           socketPath: "/relay/container/sock",
@@ -2689,11 +2704,14 @@ describe("ephemeral event steps with the app runtime", () => {
       }),
     ];
     const cleanups: string[] = [];
-    const cleanup = spyOn(workerCleanup, "cleanupAppWorkers").mockImplementation((_app, intent) =>
-      Effect.sync(() => {
-        cleanups.push(intent);
-      }),
-    );
+    const cleanup =
+      input.hold === undefined
+        ? spyOn(workerCleanup, "cleanupAppWorkers").mockImplementation((_app, intent) =>
+            Effect.sync(() => {
+              cleanups.push(intent);
+            }),
+          )
+        : undefined;
     const step =
       input.event === "post-stop" ? runPostAppEvent(plan, input.event) : runAppEvent(plan, input.event);
     const launched =
@@ -2707,6 +2725,57 @@ describe("ephemeral event steps with the app runtime", () => {
             ),
           ).pipe(Effect.ignore);
     try {
+      const paths = testPaths(roots);
+      const records = {
+        proxy: join(paths.hostProxyRunDir(plan.id, plan.root), "worker.json"),
+        ssh: join(paths.agentRelayRunDir("ssh", plan.id, plan.root), "worker.json"),
+      };
+      if (input.hold !== undefined) {
+        const shared = {
+          appId: plan.id,
+          appRoot: plan.root,
+          providerId: plan.provider,
+          pid: 2_147_483_647,
+          controlToken: "fixture-control",
+          configDigest: "fixture-config",
+        };
+        const proxy: HostProxyWorkerRecord = {
+          ...shared,
+          protocolVersion: HOST_PROXY_WORKER_PROTOCOL_VERSION,
+          sessionId: "proxy-session",
+          transport: "unix-socket",
+          socketPath: join(root, "never-created.sock"),
+          shimPath: join(root, "shim"),
+          startedAt: "2026-10-01T00:00:00Z",
+          token: "fixture-token",
+        };
+        const ssh: AgentRelayWorkerRecord = {
+          ...shared,
+          protocolVersion: AGENT_RELAY_WORKER_PROTOCOL_VERSION,
+          kind: "ssh",
+          sessionId: "one-off-ssh",
+          controlPort: PortNumber.make(1),
+          socketName: "agent.sock",
+          mount: relaySession("ssh").mount,
+        };
+        for (const [path, record] of [
+          [records.proxy, proxy],
+          [records.ssh, ssh],
+        ] as const) {
+          await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+          await writeFile(path, JSON.stringify(record), { mode: 0o600 });
+        }
+        await Effect.runPromise(
+          retainAppWorkers(plan.root, [plan.id]).pipe(
+            Effect.provide(pathsServiceLayer(roots)),
+            Effect.provideService(PrivateFileAccessService, ownerOnlyFileAccess),
+          ),
+        );
+        if (input.hold === "superseded") {
+          await writeFile(records.proxy, JSON.stringify({ ...proxy, sessionId: proxySessionId }));
+          await writeFile(records.ssh, JSON.stringify({ ...ssh, sessionId: sshSessionId }));
+        }
+      }
       await Effect.runPromise(
         launched.pipe(
           Effect.provide(
@@ -2732,7 +2801,7 @@ describe("ephemeral event steps with the app runtime", () => {
                 setup: () => Effect.void,
                 getAgentSocket: (appId) => Effect.succeed({ appId, socketPath }),
               }),
-              pathsServiceLayer(),
+              pathsServiceLayer(roots),
               hostShellRunnerLayer,
               input.gpg === undefined
                 ? Layer.empty
@@ -2758,14 +2827,29 @@ describe("ephemeral event steps with the app runtime", () => {
         oneOff: targets[0]?.plan.services[ServiceName.make("web")],
         command: commands[0]?.command,
         cleanups,
+        workersPresent: {
+          proxy: await Bun.file(records.proxy).exists(),
+          ssh: await Bun.file(records.ssh).exists(),
+        },
       };
     } finally {
       for (const spy of spies) spy.mockRestore();
-      cleanup.mockRestore();
+      cleanup?.mockRestore();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await rm(root, { recursive: true, force: true });
     }
   };
+
+  test.each([
+    { event: "pre-destroy", hold: "current", kept: true },
+    { event: "pre-destroy", hold: "superseded", kept: false },
+    { event: "pre-start", launch: "fails-before-adopting", hold: "current", kept: true },
+  ] as const)("$event cleanup keeps only exact worker holds ($hold)", async ({ kept, ...input }) => {
+    const { oneOff, workersPresent } = await runWithAgent({ ...input, hostProxy: true });
+    expect(oneOff?.environment.LANDO_HOST_PROXY_SOCKET).toBe("/run/lando/host-proxy/sock");
+    expect(oneOff?.environment.SSH_AUTH_SOCK).toBe("/run/lando/ssh-agent/agent.sock");
+    expect(workersPresent).toEqual({ proxy: kept, ssh: kept });
+  });
 
   test.each(["pre-start", "post-stop"] as const)(
     "a %s one-off gets the SSH agent socket a started service would",
@@ -2800,12 +2884,12 @@ describe("ephemeral event steps with the app runtime", () => {
     // A pre-start step hands its relays to the launch; a launch that fails first stops them.
     expect((await runWithAgent({ event: "pre-start", launch: "fails-after-adopting" })).cleanups).toEqual([]);
     expect((await runWithAgent({ event: "pre-start", launch: "fails-before-adopting" })).cleanups).toEqual([
-      "stop",
+      "stop-unretained",
     ]);
     // Without a launch to adopt them, every event stops them again.
-    expect((await runWithAgent({ event: "pre-start" })).cleanups).toEqual(["stop"]);
-    expect((await runWithAgent({ event: "post-stop" })).cleanups).toEqual(["stop"]);
-    expect((await runWithAgent({ event: "pre-deploy" })).cleanups).toEqual(["stop"]);
+    expect((await runWithAgent({ event: "pre-start" })).cleanups).toEqual(["stop-unretained"]);
+    expect((await runWithAgent({ event: "post-stop" })).cleanups).toEqual(["stop-unretained"]);
+    expect((await runWithAgent({ event: "pre-deploy" })).cleanups).toEqual(["stop-unretained"]);
     // Relays of a running app belong to its services and stay.
     expect((await runWithAgent({ event: "pre-deploy", status: "running" })).cleanups).toEqual([]);
   });

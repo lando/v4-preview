@@ -11,11 +11,11 @@ import { resolveScopedHostEnv } from "@lando/engine/services/host-execution-cont
 import { RedactionService } from "@lando/redaction/service";
 import { isStdioRendererIO } from "@lando/renderer/io";
 import { writeDiagnosticLine } from "@lando/renderer/output";
+import type { ScratchAcquireError } from "@lando/sdk/app";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
-  type AppPlacementError,
-  type DebuggerHostUnavailableError,
-  type LandofileVersionConstraintError,
+  ExecutionPolicyError,
+  ExecutionSessionClosedError,
   ScratchAppError,
   type ScratchAppNotFoundError,
   ScratchRunTargetError,
@@ -31,7 +31,7 @@ import {
   type StateStore,
   StreamFrameSink,
 } from "@lando/sdk/services";
-import { Effect, Option, Schema } from "effect";
+import { Context, Effect, Option, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { finishCommandProgress } from "../command-progress";
 import { withInheritedStdinRawMode } from "../exec-host-io";
@@ -63,15 +63,10 @@ export const ScratchRunResultSchema = Schema.Struct({
 });
 
 export type ScratchRunError =
-  | import("@lando/sdk/errors").RouteUrlBindingError
+  | ScratchAcquireError
   | ProviderError
-  | AppPlacementError
-  | ScratchSourceUnresolvedError
-  | ScratchAppError
   | ScratchAppNotFoundError
-  | ScratchRunTargetError
-  | DebuggerHostUnavailableError
-  | LandofileVersionConstraintError;
+  | ScratchRunTargetError;
 
 export type ScratchRunServices =
   | import("@lando/sdk/services").EnvironmentValueResolver
@@ -152,6 +147,8 @@ export const scratchRun = Effect.fn("ScratchRun.run")(function* (
     return yield* Effect.fail(usageError("apps:scratch:run requires a command to run."));
   }
   const registry = yield* RuntimeProviderRegistry;
+  // Only the requested tool owns the live stream. Acquisition and release can both run noisy hooks.
+  const sink = yield* Effect.serviceOption(StreamFrameSink);
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const { handle, plan } = yield* deps
@@ -201,7 +198,6 @@ export const scratchRun = Effect.fn("ScratchRun.run")(function* (
       if (Option.isSome(redaction)) yield* redaction.value.registerValues(redactionTokensFromEnv(env));
       const cliTextOutput = options.hostIo === "cli" && options.machineFormat !== true;
       if (cliTextOutput) yield* finishCommandProgress();
-      const sink = yield* Effect.serviceOption(StreamFrameSink);
       const execute = execServiceCommand(
         {
           provider,
@@ -211,17 +207,18 @@ export const scratchRun = Effect.fn("ScratchRun.run")(function* (
         },
         sink,
       ).pipe(
-        mapFailures(
-          (cause) =>
-            new ScratchAppError({
-              message: `Unable to complete the command in scratch app ${handle.id}.`,
-              operation: "run",
-              cause,
-              remediation:
-                cause instanceof UnobservedServiceExit
-                  ? cause.remediation
-                  : "Fix the command failure inside the scratch app, then rerun `lando run -- <command>`.",
-            }),
+        mapFailures((cause) =>
+          cause instanceof ExecutionPolicyError || cause instanceof ExecutionSessionClosedError
+            ? cause
+            : new ScratchAppError({
+                message: `Unable to complete the command in scratch app ${handle.id}.`,
+                operation: "run",
+                cause,
+                remediation:
+                  cause instanceof UnobservedServiceExit
+                    ? cause.remediation
+                    : "Fix the command failure inside the scratch app, then rerun `lando run -- <command>`.",
+              }),
         ),
       );
       const result = yield* options.hostIo === "cli" &&
@@ -244,5 +241,9 @@ export const scratchRun = Effect.fn("ScratchRun.run")(function* (
         redactionTokens: redactionTokensFromEnv(env),
       } satisfies ScratchRunResult;
     }),
+  ).pipe(
+    Effect.updateContext((context: Context.Context<ScratchRunServices>) =>
+      Context.omit(StreamFrameSink)(context),
+    ),
   );
 });

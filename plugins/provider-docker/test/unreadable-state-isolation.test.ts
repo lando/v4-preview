@@ -22,7 +22,7 @@ for (const operation of ["stop", "destroy", "inspect", "logs"] as const) {
           appliedPlanState: state,
           appliedPlanStateDir: `${root}/plugin-state`,
           dockerApi: {
-            info: Effect.succeed({}),
+            info: Effect.succeed({ ID: "fixture-docker" }),
             stream: () => Stream.empty,
             request: (request) =>
               Effect.succeed({
@@ -106,7 +106,7 @@ test("ownership sweep skips and reports unreadable A while removing B's labeled 
         appliedPlanState: state,
         appliedPlanStateDir: `${root}/plugin-state`,
         dockerApi: {
-          info: Effect.succeed({}),
+          info: Effect.succeed({ ID: "fixture-docker" }),
           request: (request) =>
             Effect.sync(() => {
               calls.push(`${request.method} ${request.path}`);

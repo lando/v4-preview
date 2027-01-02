@@ -15,7 +15,7 @@ import {
   type FilePermissionError,
   type LandofileLoadExpressionError,
 } from "@lando/sdk/errors";
-import { appIdentityKey } from "@lando/sdk/schema";
+import { type AbsolutePath, appIdentityKey } from "@lando/sdk/schema";
 import {
   type AppPlanner,
   type DataMover,
@@ -28,6 +28,7 @@ import {
 } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
+import type { AppLifecycle } from "../app/lifecycle.ts";
 import { type ResolvedAppTarget, resolveDesiredAppTarget } from "../landofile/app-resolution.ts";
 import { retireAppRecords } from "../lifecycle/app-records.ts";
 import { TeardownProvider, resolveAppPlacement } from "../providers/app-placement.ts";
@@ -40,7 +41,7 @@ import {
   teardownResolutionAt,
   validateResolvedAppTarget,
 } from "./applied-state-target.ts";
-import { runMissingTeardown, runTeardown } from "./destroy-execute.ts";
+import { runMissingTeardown, runRecordedTeardown, runTeardown } from "./destroy-execute.ts";
 import { prepareDestroyOwners } from "./destroy-owners.ts";
 import { ownedSnapshots, snapshotLeftoverRoots } from "./destroy-snapshots.ts";
 import { workerRecordsForRoot } from "./missing-root-records.ts";
@@ -59,58 +60,64 @@ type DestroyAppServices =
   | StateStore
   | RuntimeProviderRegistry;
 
-export const destroyAppForTarget = Effect.fn("AppOperation.destroyForTarget")(function* (
-  options: DestroyAppOptions | undefined,
-  target: ResolvedAppTarget,
-  afterSuccess?: Effect.Effect<void>,
-): Effect.fn.Return<DestroyAppResult, SdkDestroyAppError, DestroyAppServices> {
-  return yield* withAppMutationLock(
-    target.app,
-    Effect.gen(function* () {
-      yield* validateResolvedAppTarget(target);
-      const preparedOwners = yield* prepareDestroyOwners(target.root, { ...options, target });
-      const registry = yield* RuntimeProviderRegistry;
-      const placement = yield* resolveAppPlacement(target.app, target.plan.provider, yield* TeardownProvider);
-      const app = {
-        ...target.app,
-        id: placement.plan?.id ?? placement.superseded[0]?.id ?? target.app.id,
-      };
-      const resolution: TeardownResolution = !hasCapturedLandofile(target)
-        ? {
-            kind: "applied",
-            target,
-            ownership: yield* registry
-              .resolveTeardownEvidence(target.root, app)
-              .pipe(Effect.map((evidence) => (evidence.kind === "absent" ? [] : (evidence.ownership ?? [])))),
-          }
-        : yield* teardownResolutionAt(target.root, true, () => Effect.succeed(target), app);
-      const result = yield* runTeardown(resolution, options ?? {}, {
-        desired: Effect.succeed(target),
-        preparedOwners,
+export const destroyAppForTarget = Effect.fn("AppOperation.destroyForTarget")(
+  function* (
+    options: DestroyAppOptions | undefined,
+    target: ResolvedAppTarget,
+    managedScope?: AppLifecycle["destroyScope"],
+  ): Effect.fn.Return<DestroyAppResult, SdkDestroyAppError, DestroyAppServices> {
+    const explicit = options?.providerId;
+    if (explicit !== undefined && target.plan.provider !== explicit)
+      return yield* new AppResolveError({
+        message: "The explicit provider differs from the app handle's applied provider.",
+        reason: "mismatch",
+        detail: "provider",
+        remediation: `Run \`lando destroy --provider=${explicit} --keep-data\` from the app directory, or omit --keep-data to delete its named data volumes.`,
       });
-      yield* afterSuccess ?? Effect.void;
-      return result;
-    }),
-  );
-});
+    return yield* withAppMutationLock(
+      target.app,
+      Effect.gen(function* () {
+        yield* validateResolvedAppTarget(target);
+        const preparedOwners = yield* prepareDestroyOwners(target.root, { ...options, target });
+        const registry = yield* RuntimeProviderRegistry;
+        const scopedProvider = yield* TeardownProvider;
+        const placement = yield* resolveAppPlacement(target.app, target.plan.provider, scopedProvider);
+        const app = {
+          ...target.app,
+          id: placement.plan?.id ?? placement.superseded[0]?.id ?? target.app.id,
+        };
+        // A caller's plan must not turn a scoped inventory-only forget into planful native teardown.
+        const resolution: TeardownResolution =
+          scopedProvider === undefined && !hasCapturedLandofile(target)
+            ? {
+                kind: "applied",
+                target,
+                ownership: yield* registry
+                  .resolveTeardownEvidence(target.root, app)
+                  .pipe(
+                    Effect.map((evidence) => (evidence.kind === "absent" ? [] : (evidence.ownership ?? []))),
+                  ),
+              }
+            : yield* teardownResolutionAt(target.root, true, () => Effect.succeed(target), app);
+        return yield* runTeardown(resolution, options ?? {}, {
+          desired: Effect.succeed(target),
+          preparedOwners,
+          ...(managedScope === undefined ? {} : { managedOwner: { app: target.app, ...managedScope } }),
+        });
+      }),
+    );
+  },
+  (effect, options?: DestroyAppOptions) =>
+    options?.providerId === undefined
+      ? effect
+      : Effect.provideService(effect, TeardownProvider, options.providerId),
+);
 
 export const destroyApp = Effect.fn("AppOperation.destroy")(
   function* (
     options: DestroyAppOptions = {},
     target?: ResolvedAppTarget,
   ): Effect.fn.Return<DestroyAppResult, DestroyAppError, DestroyAppServices> {
-    if (options.providerId !== undefined) {
-      const { providerId } = options;
-      if (target !== undefined && target.plan.provider !== providerId)
-        return yield* Effect.fail(
-          new AppResolveError({
-            message: "The explicit provider differs from the app handle's applied provider.",
-            reason: "mismatch",
-            detail: "provider",
-            remediation: `Run \`lando destroy --provider=${providerId} --keep-data\` from the app directory, or omit --keep-data to delete its named data volumes.`,
-          }),
-        );
-    }
     if (target !== undefined) return yield* destroyAppForTarget(options, target);
     const root = (yield* findAppRoot()) ?? (yield* discoveryCwd());
     return yield* withAppMutationLock(
@@ -126,7 +133,7 @@ export const destroyApp = Effect.fn("AppOperation.destroy")(
             (yield* ownedSnapshots(purgeRoots)).length > 0 ||
             (yield* snapshotLeftoverRoots(purgeRoots)).length > 0 ||
             (yield* workerRecordsForRoot(resolution.root)).some(
-              (worker) => worker.providerId === scopedProvider,
+              (worker) => !worker.retained && worker.providerId === scopedProvider,
             )
           )
             return yield* runTeardown(resolution, options, {
@@ -183,3 +190,14 @@ export const destroyAppAtRoot = Effect.fn("AppOperation.destroyAtRoot")(
       ? effect
       : Effect.provideService(effect, TeardownProvider, options.providerId),
 );
+
+/**
+ * Deletes everything a workspace's app owns except its snapshots. It goes by the recorded root, so a deleted
+ * folder or a broken Landofile does not stop it, and it runs no Landofile events. The caller runs it once the
+ * app is stopped and its file sync has drained.
+ */
+export const destroyWorkspaceAppAtRoot = Effect.fn("AppOperation.destroyWorkspaceAtRoot")(function* (
+  root: AbsolutePath,
+): Effect.fn.Return<DestroyAppResult, DestroyAppError, DestroyAppServices> {
+  return yield* runRecordedTeardown(root, { volumes: true, yes: true });
+});

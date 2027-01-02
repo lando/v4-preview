@@ -22,7 +22,7 @@ import {
   privateNetworkLabels,
   serviceContainerOwnershipProblem,
 } from "./native-ownership.ts";
-import { checkCleanupPlacement } from "./resource-cleanup-placement.ts";
+import { CleanupForgetInstruction, checkCleanupPlacement } from "./resource-cleanup-placement.ts";
 import type { makeResourceOwnershipStore } from "./resource-ownership.ts";
 import { ownershipFailure } from "./resource-ownership-inventory.ts";
 import {
@@ -40,6 +40,7 @@ export const makeOwnedResourcesCleanup = (input: {
   ) => Effect.Effect<void, ProviderUnavailableError | AppliedStateVersionError>;
   readonly store: ReturnType<typeof makeResourceOwnershipStore>;
   readonly api?: NonNullable<TeardownVolumeRuntime["api"]>;
+  readonly podman?: boolean;
   readonly ctx: ProviderErrorContext;
   readonly endpointNamespace?: string;
   readonly userDataRoot?: string | undefined;
@@ -51,13 +52,18 @@ export const makeOwnedResourcesCleanup = (input: {
     const inventory = yield* input.store.loadOwned(root);
     const foreign = yield* input.store.loadForeign(root);
     const receipts = inventory?.adoptions.flatMap((batch) => batch.receipts) ?? [];
+    const instruction = yield* CleanupForgetInstruction;
     const skipped = checkCleanupPlacement({
       root,
       providerId: input.ctx.providerId,
       current: input.store.identity,
       appIds: options.appIds,
-      owned: inventory?.resources ?? [],
+      owned: [...(inventory?.resources ?? []), ...receipts],
       foreign,
+      forgetCommand:
+        instruction?.providerId === input.ctx.providerId && instruction.root === root
+          ? instruction.command
+          : undefined,
     });
     if (skipped instanceof ProviderUnavailableError) return yield* skipped;
     const servicesRemoved: ServiceName[] = [];

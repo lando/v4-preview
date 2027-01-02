@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
+import { sha256Hex } from "@lando/sdk/digest";
 import { type DownloadRequest, DownloadResult } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import manifest from "./pins.json";
@@ -50,6 +51,26 @@ export const selectImageCandidate = Effect.fnUntraced(function* (input: unknown)
   if (!image) return yield* Effect.fail(pinError("unsupported-image"));
   return image;
 });
+
+// Each reviewed OCI document fits in 64 KiB. Metadata proves neither cached layers nor a runnable image.
+const documentBytes = Schema.Uint8Array.check(Schema.makeFilter((bytes) => bytes.byteLength <= 64 * 1024));
+const ImageMetadata = Schema.Struct({ index: documentBytes, manifest: documentBytes, config: documentBytes });
+
+export const selectCachedImageMetadata = Effect.fnUntraced(function* (input: unknown, metadata: unknown) {
+  const image = yield* selectImageCandidate(input);
+  if (metadata === undefined) return yield* Effect.fail(pinError("offline-artifact-missing"));
+  const bytes = yield* Schema.decodeUnknownEffect(ImageMetadata)(metadata, {
+    onExcessProperty: "error",
+  }).pipe(mapFailures(() => pinError("image-metadata-mismatch")));
+  if (
+    `sha256:${sha256Hex(bytes.index)}` !== image.indexDigest ||
+    `sha256:${sha256Hex(bytes.manifest)}` !== image.manifestDigest ||
+    `sha256:${sha256Hex(bytes.config)}` !== image.configDigest
+  )
+    return yield* Effect.fail(pinError("image-metadata-mismatch"));
+  return image;
+});
+
 export const selectDefaultImage = () => Effect.fail(pinError("no-reviewed-default"));
 export const selectWorkloadImage = (input: unknown) =>
   selectImageCandidate(input).pipe(
@@ -102,4 +123,15 @@ export const validateDownloadResult = Effect.fnUntraced(function* (requestInput:
   )
     return yield* Effect.fail(pinError("download-receipt-mismatch"));
   return result;
+});
+
+/** Match the trusted offline archive receipt. The extracted member still needs separate verification. */
+export const selectCachedNodeArchive = Effect.fnUntraced(function* (
+  input: unknown,
+  directory: unknown,
+  receipt: unknown,
+) {
+  const selected = yield* selectNodeRuntime(input);
+  yield* validateDownloadResult({ artifactId: selected.artifact.id, directory, offline: true }, receipt);
+  return selected;
 });

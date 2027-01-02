@@ -71,9 +71,7 @@ test("escapes injected line and terminal controls after redacting a mount", () =
           databases: [],
         },
       ],
-      kept: [],
       holders: [service],
-      recreated: [],
       startScope: {
         services: [service],
         mayReplaceDriftedContainers: true,

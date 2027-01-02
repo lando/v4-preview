@@ -9,6 +9,7 @@ import {
 } from "@lando/state-store/volume-initialization";
 import { requireExclusiveVolumeLock } from "@lando/state-store/volume-lock";
 import {
+  type VolumePublicationRecord,
   planVolumePublicationWrite,
   readVolumePublication,
   volumePublication,
@@ -24,6 +25,9 @@ export type RemovalProof = {
 
 type AbsentVolume = Pick<VolumeIdentity, "coordinationKey" | "nativeName" | "ownerRoot">;
 
+export const isUnboundNativePublication = (record: VolumePublicationRecord | null): boolean =>
+  record?.providerId === "lando" && record.operation === "restore-native" && record.engine === undefined;
+
 export const volumeCleanupAdvice = (cause?: unknown) =>
   cause === undefined
     ? "Check that the app root and Lando data directory match the original volume's records."
@@ -37,6 +41,7 @@ export const settleVolumeRecords = Effect.fnUntraced(function* (
 ) {
   const { coordinationKey, nativeName, ownerRoot } = volume;
   const record = yield* readVolumePublication(store, coordinationKey);
+  if (isUnboundNativePublication(record)) return false;
   if (
     proof &&
     (proof.key !== coordinationKey ||

@@ -307,7 +307,7 @@ const openPlanLogs = Effect.fnUntraced(function* (
       : plan.id === "global"
         ? "global"
         : "user",
-    [plan],
+    "events" in plan ? [] : [plan],
   );
   return yield* openLogs(
     {

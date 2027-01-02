@@ -1,4 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { makeLandoPaths } from "@lando/paths";
 import { LandoEvent } from "@lando/sdk/events";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import { PluginManifest, type SubscriberManifestEntry } from "@lando/sdk/schema";
@@ -6,14 +10,18 @@ import { EventService } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 
 import type { RuntimeSubscriberFactory } from "../../src/lifecycle/subscriber-loader.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { subscriberRuntime } from "./subscriber-runtime-fixture.ts";
 
-const observer = (subscribers: ReadonlyArray<typeof SubscriberManifestEntry.Encoded>) => {
+const observer = (
+  subscribers: ReadonlyArray<typeof SubscriberManifestEntry.Encoded>,
+  name = "@example/observer",
+) => {
   const deliveries: string[] = [];
   const loads: string[] = [];
   const factories: string[] = [];
   const manifest = Schema.decodeUnknownSync(PluginManifest)({
-    name: "@example/observer",
+    name,
     version: "1.0.0",
     api: 4,
     contributes: {
@@ -43,7 +51,7 @@ const observer = (subscribers: ReadonlyArray<typeof SubscriberManifestEntry.Enco
       ]),
     ),
   };
-  return { deliveries, loads, factories, layer: subscriberRuntime([module]) };
+  return { module, deliveries, loads, factories, layer: subscriberRuntime([module]) };
 };
 
 const cliEvent = (commandId: string, phase: "init" | "run" | "error") =>
@@ -62,6 +70,77 @@ const cliEvent = (commandId: string, phase: "init" | "run" | "error") =>
   });
 
 describe("metadata-only subscriber runtime", () => {
+  test.each([false, true])(
+    "warns once for unusable state and preserves lifecycle guards (abortOnError=%s)",
+    async (abortOnError) => {
+      const root = await mkdtemp(join(tmpdir(), "lando-subscriber-"));
+      try {
+        const paths = makeLandoPaths({ userDataRoot: root });
+        const terminal = {
+          id: "terminal",
+          selectors: [{ family: "cli-command-terminal" }],
+          module: "./terminal.ts",
+        } as const;
+        const broken = observer(
+          [
+            terminal,
+            {
+              id: "guard",
+              abortOnError,
+              selectors: [{ event: "pre-init" }, { event: "post-init" }],
+              module: "./guard.ts",
+            },
+          ],
+          "@example/broken",
+        );
+        const healthy = observer([terminal]);
+        const path = paths.pluginStateDir(broken.module.name);
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(path, "occupied");
+        const warnings = makeCommandWarnings();
+
+        await Effect.runPromise(
+          Effect.gen(function* () {
+            const events = yield* EventService;
+            yield* events.publish(cliEvent("app:start", "run"));
+            yield* events.publish(cliEvent("app:start", "error"));
+            const init = {
+              app: { kind: "user", id: "demo", root },
+              timestamp: "2026-07-18T00:00:00.000Z",
+            };
+            const post = yield* Effect.result(
+              events.publish(Schema.decodeUnknownSync(LandoEvent)({ ...init, _tag: "post-init" })),
+            );
+            expect(post._tag).toBe(abortOnError ? "Failure" : "Success");
+            const guard = yield* Effect.result(
+              events.publish(Schema.decodeUnknownSync(LandoEvent)({ ...init, _tag: "pre-init" })),
+            );
+            expect(guard).toMatchObject({
+              _tag: "Failure",
+              failure: { _tag: "EventError", event: "pre-init", cause: { _tag: "StateStoreError", path } },
+            });
+          }).pipe(
+            Effect.provide(subscriberRuntime([broken.module, healthy.module], paths)),
+            Effect.provideService(CommandWarnings, warnings),
+          ),
+        );
+
+        expect(await Effect.runPromise(warnings.list)).toEqual([
+          {
+            code: "LANDO_PLUGIN_SUBSCRIBERS_UNAVAILABLE",
+            message: expect.stringContaining(path),
+            remediation: expect.stringContaining("real directory"),
+            context: { plugin: broken.module.name, path },
+          },
+        ]);
+        expect(broken.loads).toEqual([]);
+        expect(healthy.deliveries).toEqual(["terminal/cli-app:start-run", "terminal/cli-app:start-error"]);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   test.each(["app:db_reset", "app:123", "app:_private:123_reset", "app:Release.v2"])(
     "delivers retained run/error family events for %s",
     async (commandId) => {

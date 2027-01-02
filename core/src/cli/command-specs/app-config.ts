@@ -42,6 +42,7 @@ import {
 import { renderTranslateDiagnostics } from "../commands/app-config-translate-output";
 import { presentConfigKeyDescription } from "../commands/config-key-render";
 import { withMaskedSelection } from "../commands/config-redaction";
+import { presentConfigBatch } from "../commands/config-write-render";
 import { runAppConfig } from "../config-command-runtime";
 import { maskedResultText } from "../diagnostic-report";
 import { extractSpecFlags } from "../spec/command-boundary";
@@ -49,7 +50,12 @@ import type { LandoCommandSpec } from "../spec/command-spec";
 import { isMachineResultFormat } from "../spec/format-capabilities";
 import { booleanFlag, commandResultFormat, specFlagsOf, stringFlag } from "../spec/input-coercion";
 import { isUnattendedRun } from "../unattended-run";
-import { configSelectorConflict, configWriteOptionsFromInput, validateConfigInput } from "./shared";
+import {
+  configSelectorConflict,
+  configWriteOptionsFromInput,
+  resolveConfigWriteOptions,
+  validateConfigInput,
+} from "./shared";
 
 export const appConfigOptionsFromInput = (
   input: unknown,
@@ -108,11 +114,24 @@ export const appConfigOptionsFromInput = (
   }
 };
 
+const runAppConfigInput = (input: unknown, subcommand?: AppConfigSubcommand) =>
+  resolveConfigWriteOptions(input, appConfigOptionsFromInput(input, subcommand), {
+    command: subcommand === undefined ? "app:config" : `app:config:${subcommand}`,
+    label: "app:config",
+  }).pipe(Effect.flatMap(runAppConfig));
+
+const renderAppConfigInput = (result: AppConfigResult, input: unknown) => {
+  const flags = specFlagsOf(input);
+  if (result.subcommand === "set" && flags["from-file"] !== undefined) return presentConfigBatch(result);
+  const format = appConfigOptionsFromInput(input).format ?? "table";
+  return presentAppConfigResult(result, format, booleanFlag(flags, "summary"));
+};
+
 export const appConfigSpec: LandoCommandSpec<AppConfigResult> = withMaskedSelection<AppConfigResult>({
   ...builtInMeta("app:config"),
   resultSchema: AppConfigResultSchema,
   validateInput: (input) => validateConfigInput("app:config", input),
-  run: (input) => runAppConfig(appConfigOptionsFromInput(input)),
+  run: runAppConfigInput,
   documentOutput: {
     format: "yaml",
     reason:
@@ -127,10 +146,7 @@ export const appConfigSpec: LandoCommandSpec<AppConfigResult> = withMaskedSelect
     },
   },
   redactionTokens: appConfigRedactionTokens,
-  render: (result, input) => {
-    const format = appConfigOptionsFromInput(input).format ?? "table";
-    return presentAppConfigResult(result, format, booleanFlag(specFlagsOf(input), "summary"));
-  },
+  render: renderAppConfigInput,
 });
 
 const appConfigMcpMeta = (id: "app:config:get" | "app:config:view") => {
@@ -244,6 +260,7 @@ export const appConfigTranslateSpec: LandoCommandSpec<AppConfigTranslateResult> 
       write: flags.write === true,
       list: flags.list === true,
       detect: flags.detect === true,
+      restorePhpExtensions: flags["restore-php-extensions"] === true,
       ...(typeof flags.from === "string" ? { from: flags.from } : {}),
       ...(typeof flags.to === "string" ? { to: flags.to } : {}),
       ...(files === undefined ? {} : { files }),
@@ -278,15 +295,12 @@ export const appConfigTranslateSpec: LandoCommandSpec<AppConfigTranslateResult> 
 
 const makeAppConfigVerbSpec = (
   subcommand: Extract<AppConfigSubcommand, "set" | "unset" | "edit" | "validate">,
-): LandoCommandSpec<AppConfigResult> =>
-  withMaskedSelection<AppConfigResult>({
-    ...builtInMeta(`app:config:${subcommand}`),
-    resultSchema: AppConfigResultSchema,
-    redactionTokens: appConfigRedactionTokens,
-    run: (input) => runAppConfig(appConfigOptionsFromInput(input, subcommand)),
-    render: (result, input) =>
-      presentAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table", false),
-  });
+): LandoCommandSpec<AppConfigResult> => ({
+  ...builtInMeta(`app:config:${subcommand}`),
+  resultSchema: AppConfigResultSchema,
+  run: (input) => runAppConfigInput(input, subcommand),
+  render: renderAppConfigInput,
+});
 
 export const appConfigSetSpec = makeAppConfigVerbSpec("set");
 export const appConfigUnsetSpec = makeAppConfigVerbSpec("unset");

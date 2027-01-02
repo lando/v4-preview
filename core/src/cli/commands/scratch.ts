@@ -12,21 +12,14 @@ import {
 import { resolveScratchIsolation } from "@lando/engine/scratch-app/isolation-options";
 import { unrecordedScratchApp } from "@lando/engine/scratch-app/leftovers";
 import { emitOptionalStdout } from "@lando/renderer/output";
+import type { ScratchAcquireError } from "@lando/sdk/app";
 import type {
-  AppPlacementError,
   AppResolveError,
-  DebuggerHostUnavailableError,
-  LandofileVersionConstraintError,
   NoProviderInstalledError,
   ScratchAppNotFoundError,
   StateStoreError,
 } from "@lando/sdk/errors";
-import {
-  type RouteUrlBindingError,
-  ScratchAppError,
-  ScratchAppIdInvalidError,
-  ScratchSourceUnresolvedError,
-} from "@lando/sdk/errors";
+import { ScratchAppError, ScratchAppIdInvalidError, ScratchSourceUnresolvedError } from "@lando/sdk/errors";
 import { AbsolutePath, IsolateMode, OwnedResourcesCleanupResult, StartAppResult } from "@lando/sdk/schema";
 import type {
   ProviderError,
@@ -182,13 +175,9 @@ export const ScratchGcReportResultSchema = Schema.Struct({
 
 export type ScratchListFormat = "json" | "table";
 
-type ScratchStartError =
-  | RouteUrlBindingError
-  | AppPlacementError
-  | ScratchSourceUnresolvedError
-  | ScratchAppError
-  | DebuggerHostUnavailableError
-  | LandofileVersionConstraintError;
+type AdmissionError =
+  | import("@lando/sdk/errors").ExecutionPolicyError
+  | import("@lando/sdk/errors").ExecutionSessionClosedError;
 type ScratchIdCommandError = ScratchAppIdInvalidError | ScratchAppNotFoundError | ScratchAppError;
 
 export const waitForAbortSignal = (signal: AbortSignal | undefined): Effect.Effect<void> => {
@@ -311,7 +300,7 @@ export const classifyScratchStart = (
 
 export const scratchStart = (
   options: ScratchStartOptions = {},
-): Effect.Effect<ScratchStartResult, ScratchStartError, ScratchAppService> =>
+): Effect.Effect<ScratchStartResult, ScratchAcquireError, ScratchAppService> =>
   Effect.suspend(() =>
     Result.match(classifyScratchStart(options), {
       onFailure: Effect.fail,
@@ -443,7 +432,7 @@ export const renderScratchListResult = (
 
 export const scratchGc = (
   options: ScratchGcOptions = {},
-): Effect.Effect<ScratchGcReport, ScratchAppError, ScratchAppService> =>
+): Effect.Effect<ScratchGcReport, ScratchAppError | AdmissionError, ScratchAppService> =>
   Effect.flatMap(ScratchAppService, (service) => service.gc(options));
 
 export const renderScratchGcReport = (report: ScratchGcReport, ctx?: RenderContext): string => {
@@ -639,7 +628,7 @@ export const renderScratchInfoResult = (
 
 export const scratchStop = (
   id: string,
-): Effect.Effect<ScratchHandle, ScratchIdCommandError, ScratchAppService> =>
+): Effect.Effect<ScratchHandle, ScratchIdCommandError | AdmissionError, ScratchAppService> =>
   Effect.flatMap(validateScratchId(id), (validId) =>
     Effect.flatMap(ScratchAppService, (service) => service.stop(validId)),
   );
@@ -659,7 +648,7 @@ export const renderScratchStopResult = (result: ScratchHandle, ctx?: RenderConte
 export const scratchDestroy = (
   id: string,
   options: { readonly keepVolumes?: boolean } = {},
-): Effect.Effect<ScratchHandle, ScratchIdCommandError, ScratchAppService> =>
+): Effect.Effect<ScratchHandle, ScratchIdCommandError | AdmissionError, ScratchAppService> =>
   Effect.flatMap(validateScratchId(id), (validId) =>
     Effect.flatMap(ScratchAppService, (service) => service.destroy(validId, options)),
   );

@@ -29,19 +29,25 @@ const runStop = async (
   stop: (typeof callers)[number]["stop"] = cliStop,
 ) => {
   const stopped: string[] = [];
+  let statusReads = 0;
   const harness = leftoverHarness(observed, {
+    providerOverrides: {
+      getStatus: Effect.sync(() => ({
+        state: ++statusReads === 1 ? ("running" as const) : ("idle" as const),
+      })),
+    },
     onStop: ({ service }) => {
       stopped.push(service);
     },
   });
   const exit = await Effect.runPromiseExit(stop(names).pipe(Effect.provide(harness.layer)));
-  return { exit, stopped, listed: harness.listed };
+  return { exit, stopped, listed: harness.listed, statusReads };
 };
 
 test.each(callers)(
   "stop --service stops a running leftover and keeps the rest for $caller",
   async ({ stop }) => {
-    const { exit, stopped } = await runStop(
+    const { exit, stopped, statusReads } = await runStop(
       [
         container("web", { status: "running" }),
         container("worker", { status: "running" }),
@@ -62,6 +68,7 @@ test.each(callers)(
       },
     });
     expect(stopped).toEqual(["worker"]);
+    expect(statusReads).toBe(1);
   },
 );
 

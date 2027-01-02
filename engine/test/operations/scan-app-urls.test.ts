@@ -266,3 +266,32 @@ test("a scan without a selection adds no failure to its caller's error channel",
   // Then it can fail with nothing, so callers keep their declared error unions.
   expect(assertType<Equal<ScanErrors, never>>(true)).toBe(true);
 });
+
+test("selecting one masked check id probes only that address and keeps its id", async () => {
+  const { scanner, provider, events, scanned } = harness();
+  const addresses = ["fixture-one", "fixture-two"].map((value) => `http://localhost:3000/?MY_TOKEN=${value}`);
+  const input = {
+    plan: planned,
+    provider,
+    services: [
+      { name: "web", state: "running", routes: [], connections: addresses.map((url) => publication(url)) },
+    ],
+  } as const;
+  const run = (only?: string) =>
+    Effect.runPromise(
+      scanSelectedAppUrls({
+        ...input,
+        select: (available) => Effect.succeed(only === undefined ? available : [only]),
+      }).pipe(Effect.provideService(UrlScanner, scanner), Effect.provideService(EventService, events)),
+    );
+  const all = await run();
+  const second = all?.[1]?.id;
+  if (!second) throw new Error("Expected two masked checks");
+  scanned.length = 0;
+  const selected = await run(second);
+  expect(scanned.length).toBe(1);
+  expect(scanned).toEqual([`${addresses[1]}/`]);
+  expect(selected?.map(({ id }) => id)).toEqual([second]);
+  expect(all?.[0]?.id).not.toBe(second);
+  expect(JSON.stringify(all)).not.toContain("fixture-");
+});

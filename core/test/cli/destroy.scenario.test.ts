@@ -29,7 +29,6 @@ import {
   RouterService,
   RuntimeProviderRegistry,
 } from "@lando/core/services";
-import { makeTestStateStore } from "@lando/core/testing";
 import * as BunDataMover from "@lando/data-mover/service";
 import { FileSyncResolver } from "@lando/engine/plugins/file-sync-resolver";
 import {
@@ -66,7 +65,12 @@ import { destroySpec, runDestroyCommand } from "../../src/cli/command-specs/app-
 import { commandErrorMessage } from "../../src/cli/compiled-runtime.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { withCwd } from "../_support/temp-cwd.ts";
-import { makeDestroySnapshots } from "./destroy-snapshot-fixture.ts";
+import {
+  legacySnapshotEngine,
+  legacySnapshotProviderId,
+  makeDestroySnapshots,
+  podmanSnapshotEngine,
+} from "./destroy-snapshot-fixture.ts";
 import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const providerId = ProviderId.make("lando");
@@ -199,7 +203,15 @@ const makeDestroyLayer = (
 ) => {
   const plannedApp = options.plannedApp ?? plan;
   const appliedFileSync = options.appliedFileSync;
-  const stateStore = makeTestStateStore();
+  const sandbox = mkdtempSync(join(testAppRoot, "lando-state-"));
+  const paths = makeLandoPaths({
+    userDataRoot: options.userDataRoot ?? join(sandbox, "data"),
+    userCacheRoot: join(sandbox, "cache"),
+    userConfRoot: join(sandbox, "conf"),
+    systemPluginRoot: join(sandbox, "plugins"),
+    env: {},
+    platform: "linux",
+  });
   const snapshots = makeDestroySnapshots(options.removeSnapshotEffect);
 
   const events: string[] = [];
@@ -351,30 +363,26 @@ const makeDestroyLayer = (
   const baseCommandLayer = Layer.mergeAll(
     BunFileSystem.layer,
     PrivateFileAccessService.layer,
-    stateStore.layer,
+    // Preflight and removal must see the same sidecar and recording engine.
+    DiskStateStore.layerAt(paths.roots),
     Layer.succeed(
       LandofileService,
       LandofileService.of({
         discover: Effect.succeed(literalLandofile({ name: "test-destroy", services: {} }, testAppRoot)),
       }),
     ),
-    Layer.succeed(
-      PathsService,
-      makeLandoPaths({
-        userDataRoot: options.userDataRoot ?? join(testAppRoot, "lando-data"),
-        userCacheRoot: join(testAppRoot, "lando-cache"),
-        userConfRoot: join(testAppRoot, "lando-conf"),
-        systemPluginRoot: join(testAppRoot, "lando-plugins"),
-        env: {},
-        platform: "linux",
-      }),
-    ),
+    Layer.succeed(PathsService, paths),
     Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(currentTestPlan(plannedApp)) })),
     Layer.succeed(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        select: () => Effect.succeed(provider),
+        select: (target) =>
+          Effect.succeed(
+            target === legacySnapshotProviderId
+              ? { ...provider, id: legacySnapshotProviderId, ...snapshots.legacyOperations }
+              : provider,
+          ),
         // Teardown can find ownership or leftovers independently of the planned app.
         divergent: {
           resolveTeardownEvidence: () =>
@@ -489,7 +497,6 @@ const makeDestroyLayer = (
         eventLayer,
         Layer.succeed(RedactionService, makeRedactionService()),
         Layer.succeed(RuntimeProvider, provider),
-        DiskStateStore.layer,
       ),
     ),
   );
@@ -506,7 +513,6 @@ const makeDestroyLayer = (
     routeRemovals,
     volumes,
     evidenceRoots,
-    stateStore: stateStore.service,
     removedSnapshots: snapshots.removedSnapshots,
     snapshotImages: snapshots.images,
     mutations,
@@ -536,7 +542,12 @@ const runDestroyCli = (
 const seedSnapshot = async (
   harness: ReturnType<typeof makeDestroyLayer>,
   dataRoot: string,
-  input: { readonly id: string; readonly sourceRoot?: string; readonly appId?: string },
+  input: {
+    readonly id: string;
+    readonly sourceRoot?: string;
+    readonly appId?: string;
+    readonly recording?: "legacy-podman" | "legacy-third-party";
+  },
 ) => {
   const info = Schema.decodeUnknownSync(SnapshotInfo)({
     owner: { appRoot: input.sourceRoot ?? "/unknown", ownerKey: ownerKey(input.sourceRoot ?? "/unknown") },
@@ -546,11 +557,12 @@ const seedSnapshot = async (
     sizeBytes: 42,
     createdAt: "2026-05-15T00:00:00Z",
     native: {
-      provider: providerId,
+      provider: input.recording === "legacy-third-party" ? legacySnapshotProviderId : providerId,
       id: input.id,
       digest: "sha256:snapshot",
       sizeBytes: 42,
       format: "native",
+      ...(input.recording === undefined ? { engine: podmanSnapshotEngine } : {}),
     },
     ...(input.sourceRoot === undefined
       ? {}
@@ -583,7 +595,7 @@ const seedSnapshot = async (
         onCorrupt: "fail",
       });
       yield* bucket.set(info);
-    }).pipe(Effect.provide(DiskStateStore.layer)),
+    }).pipe(Effect.provide(harness.layer)),
   );
   if (info.native) harness.snapshotImages.set(info.id, info.native);
   return { info, sidecar };
@@ -684,9 +696,8 @@ describe("lando destroy", () => {
         const transcript = join(appDir, "app", "web", "install.log");
         await mkdir(join(appDir, "app", "web"), { recursive: true });
         await writeFile(transcript, "install output\n");
-        const bucket = await Effect.runPromise(
-          openAppBuildResults(harness.stateStore, BuildOwner.fromPlan(plan)),
-        );
+        const stateStore = await Effect.runPromise(StateStore.pipe(Effect.provide(harness.layer)));
+        const bucket = await Effect.runPromise(openAppBuildResults(stateStore, BuildOwner.fromPlan(plan)));
         const entry = {
           buildKey: "app-key",
           service: web.name,
@@ -698,7 +709,7 @@ describe("lando destroy", () => {
           transcriptPath: AbsolutePath.make(transcript),
         };
         await Effect.runPromise(recordBuildResult(bucket, entry));
-        const artifacts = await Effect.runPromise(openArtifactBuildResults(harness.stateStore));
+        const artifacts = await Effect.runPromise(openArtifactBuildResults(stateStore));
         for (const provider of ["lando", "docker"])
           await Effect.runPromise(
             recordArtifactBuildResult(artifacts, {
@@ -786,7 +797,11 @@ describe("lando destroy", () => {
               "Fix the handler or emitter for event `pre-destroy`, then re-run the operation that publishes it.",
           }),
         });
-        const owned = await seedSnapshot(harness, dataRoot, { id: "vetoed", sourceRoot: testAppRoot });
+        const owned = await seedSnapshot(harness, dataRoot, {
+          id: "vetoed",
+          sourceRoot: testAppRoot,
+          recording: "legacy-third-party",
+        });
         const result = await withCwd(testAppRoot, () =>
           Effect.runPromiseExit(
             destroyApp({ purgeSnapshots: true, volumes: true }).pipe(Effect.provide(harness.layer)),
@@ -803,6 +818,13 @@ describe("lando destroy", () => {
         expect(harness.mutations).not.toContain("remove:orphan");
         expect(harness.mutations).not.toContain("inventory");
         expect(await Bun.file(owned.sidecar).exists()).toBe(true);
+        // The veto prevents removal, so only preflight could have persisted the binding.
+        const listed = await Effect.runPromise(
+          DataMover.use((mover) => mover.listSnapshots({ id: owned.info.id })).pipe(
+            Effect.provide(harness.layer),
+          ),
+        );
+        expect(listed[0]?.native?.engine?.fingerprint).toBe(legacySnapshotEngine.fingerprint);
       });
     },
   );
@@ -1156,7 +1178,7 @@ describe("lando destroy", () => {
         id: "sibling",
         sourceRoot: join(dataRoot, "other-worktree"),
       });
-      const legacy = await seedSnapshot(harness, dataRoot, { id: "legacy" });
+      const legacy = await seedSnapshot(harness, dataRoot, { id: "legacy", recording: "legacy-podman" });
       const result = await Effect.runPromise(
         runDestroyCommand({ flags: { purge: true, yes: true } }).pipe(Effect.provide(harness.layer)),
       );
@@ -1185,17 +1207,20 @@ describe("lando destroy", () => {
   test("snapshot purge failure preserves retry handles and prevents provider teardown", async () => {
     await withTempCwd(async (dataRoot) => {
       const failure = new ProviderUnavailableError({
-        providerId,
+        providerId: legacySnapshotProviderId,
         operation: "removeVolumeSnapshot",
         message: "offline",
-        remediation:
-          "Install or start the `lando` provider and confirm it can perform `removeVolumeSnapshot`.",
+        remediation: `Restore the ${legacySnapshotProviderId} connection and retry snapshot removal.`,
       });
       const harness = makeDestroyLayer({
         userDataRoot: dataRoot,
         removeSnapshotEffect: Effect.fail(failure),
       });
-      const owned = await seedSnapshot(harness, dataRoot, { id: "retry", sourceRoot: plan.root });
+      const owned = await seedSnapshot(harness, dataRoot, {
+        id: "retry",
+        sourceRoot: plan.root,
+        recording: "legacy-third-party",
+      });
       const result = await Effect.runPromise(
         destroyApp({ purgeSnapshots: true }).pipe(Effect.provide(harness.layer), Effect.result),
       );
@@ -1213,6 +1238,7 @@ describe("lando destroy", () => {
         DataMover.use((mover) => mover.listSnapshots({ app: plan.id })).pipe(Effect.provide(harness.layer)),
       );
       expect(listed.map((info) => info.id)).toEqual([owned.info.id]);
+      expect(listed[0]?.native?.engine?.fingerprint).toBe(legacySnapshotEngine.fingerprint);
     });
   });
 
@@ -1350,7 +1376,11 @@ describe("lando destroy", () => {
     async (options) => {
       await withTempCwd(async (dataRoot) => {
         const harness = makeDestroyLayer({ userDataRoot: dataRoot });
-        const owned = await seedSnapshot(harness, dataRoot, { id: "preserved", sourceRoot: plan.root });
+        const owned = await seedSnapshot(harness, dataRoot, {
+          id: "preserved",
+          sourceRoot: plan.root,
+          recording: "legacy-podman",
+        });
         const result = await Effect.runPromise(destroyApp(options).pipe(Effect.provide(harness.layer)));
         expect(result.snapshotsRemoved).toBe(0);
         expect(harness.removedSnapshots).toEqual([]);
@@ -1361,6 +1391,7 @@ describe("lando destroy", () => {
           ),
         );
         expect(listed.map((info) => info.id)).toEqual([owned.info.id]);
+        expect(listed[0]?.native?.engine).toBeUndefined();
       });
     },
   );

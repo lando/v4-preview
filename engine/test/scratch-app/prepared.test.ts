@@ -8,7 +8,13 @@ import { OperationDiscovery } from "@lando/landofile/operation-discovery";
 import { provenanceOf, withAppRootProvenance } from "@lando/landofile/provenance";
 import { RedactionService } from "@lando/redaction/service";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
-import { DataTransferError, ScratchAppError, ServiceExecError } from "@lando/sdk/errors";
+import {
+  DataTransferError,
+  ExecutionPolicyError,
+  ExecutionSessionClosedError,
+  ScratchAppError,
+  ServiceExecError,
+} from "@lando/sdk/errors";
 import {
   AbsolutePath,
   type AppPlan,
@@ -44,6 +50,7 @@ import { effectiveToolingForPlan } from "../../src/planner/effective-tooling.ts"
 import * as Plugins from "../../src/plugins/registry.ts";
 import { projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import { admitScratchConfigSource, pinScratchConfigWorkspace } from "../../src/scratch-app/config-source.ts";
+import { scratchPathsFor } from "../../src/scratch-app/identity.ts";
 import { ScratchRegistry } from "../../src/scratch-app/registry.ts";
 import { scratchRuntime } from "../../src/scratch-app/service.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
@@ -131,6 +138,29 @@ const running = (target: Parameters<RuntimeProviderShape["inspect"]>[0]) =>
     lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(0)),
   });
 
+const replaceManagedRoot = (f: Parameters<Parameters<typeof withStartupFixture>[1]>[0]) => {
+  const [entry] = f.entries.values();
+  if (!entry || !/^scratch-prepared-[a-f0-9]{6}$/.test(entry.id)) throw new Error("Expected fixture scratch");
+  const { root, instanceRoot } = scratchPathsFor(join(f.root, "scratch"), entry.id);
+  expect(entry.rootPath).toBe(root);
+  renameSync(root, join(instanceRoot, "original"));
+  mkdirSync(root);
+  return root;
+};
+
+// The default fixture has no build orchestrator.
+const admissionStages = [
+  "desired plan",
+  "pre-start",
+  "preview",
+  "built plan",
+  "runtime plan",
+  "before prepare",
+  "after prepare",
+  "provider plan",
+  "post-start",
+] as const;
+
 test.each(["added", "changed", "removed"] as const)(
   "retained scratch runs from the supplied load and reaps it (copied file %s)",
   async (mutation) => {
@@ -172,7 +202,8 @@ test.each(["added", "changed", "removed"] as const)(
             expect(target.plan.root).toBe(handle.app.root);
             expect(handle.id).toBe(target.plan.id);
             expect(checked[0]).toBe(target.plan);
-            expect(checked).toHaveLength(3);
+            expect(checked).toHaveLength(admissionStages.length);
+            expect(checked[admissionStages.indexOf("provider plan")]).toBe(f.applied[0]);
             expect(f.entries.get(handle.id)?.status).toBe("running");
             const listed = yield* service.list();
             expect(listed[0]?.source.kind).toBe("config");
@@ -353,9 +384,8 @@ test.each([
   "wrong root",
   "wrong provenance",
   "capability",
-  "desired plan",
-  "built plan",
-  "runtime plan",
+  ...admissionStages,
+  "final root replacement",
   "registration",
 ] as const)("prepared acquisition rolls back a refusal at %s", async (at) => {
   const refusal = new ScratchAppError({
@@ -386,15 +416,16 @@ test.each([
                 at === "wrong provenance" ? withAppRootProvenance(landofile, f.sourceRoot) : landofile,
               admitPlan: () =>
                 Effect.suspend(() => {
-                  checks++;
-                  return at === (checks === 1 ? "desired plan" : checks === 2 ? "built plan" : "runtime plan")
-                    ? Effect.fail(refusal)
-                    : Effect.void;
+                  const stage = admissionStages[checks++];
+                  if (at === "final root replacement" && stage === "provider plan") replaceManagedRoot(f);
+                  return at === stage ? Effect.fail(refusal) : Effect.void;
                 }),
             };
           }),
         ).pipe(Effect.scoped, Effect.provide(f.dependencies)),
       );
+      const postApply = at === "post-start" || at === "registration";
+      expect(f.applied).toHaveLength(postApply ? 1 : 0);
       if (at === "wrong root" || at === "wrong provenance")
         expect(failureOf(exit)).toMatchObject({ _tag: "ScratchAppError", operation: "materialize" });
       else if (at === "capability")
@@ -402,16 +433,71 @@ test.each([
           _tag: "ScratchAppError",
           cause: { _tag: "CapabilityError", key: "deploy.resources" },
         });
+      else if (at === "final root replacement")
+        expect(failureOf(exit)).toMatchObject({
+          _tag: "ScratchAppError",
+          operation: "start",
+          cause: { _tag: "ScratchAppError", message: expect.stringContaining("changed") },
+        });
+      else if (["before prepare", "after prepare", "provider plan"].includes(at))
+        expect(failureOf(exit)).toMatchObject({
+          _tag: "ScratchAppError",
+          operation: "start",
+          cause: refusal,
+        });
       else expect(failureOf(exit)).toBe(refusal);
-      expect(ready).toBe(at === "built plan" || at === "runtime plan" || at === "registration");
-      expect(f.applied).toHaveLength(at === "registration" ? 1 : 0);
-      expect(f.destroyed).toHaveLength(ready ? 1 : 0);
+      expect(ready).toBe(!["wrong root", "wrong provenance", "capability", "desired plan"].includes(at));
+      expect(f.destroyed).toHaveLength(postApply ? 1 : 0);
+      if (!postApply) expect(f.nativeCalls).toEqual([]);
       expect(f.entries.size).toBe(0);
       expect(managed).not.toBe("");
       expect(existsSync(dirname(managed))).toBe(false);
       expect(existsSync(f.sourceRoot)).toBe(true);
     },
     { planner, registration: at === "registration" ? Effect.fail(refusal) : Effect.void },
+  );
+});
+
+test.each([
+  new ExecutionPolicyError({ message: "Mount refused.", remediation: "Check policy." }),
+  new ExecutionSessionClosedError({ message: "Closed.", remediation: "Reopen." }),
+])("config without a workspace propagates $_tag after mount preparation", async (refusal) => {
+  await withStartupFixture(
+    { inspect: running },
+    async (f) => {
+      let prepared = false;
+      let managed = "";
+      const exit = await Effect.runPromiseExit(
+        acquire(({ root }) =>
+          Effect.gen(function* () {
+            managed = root;
+            return {
+              landofile: yield* supplied(root),
+              admitPlan: () => (prepared ? Effect.fail(refusal) : Effect.void),
+            };
+          }),
+        ).pipe(
+          Effect.provideService(HostMountPoints, {
+            prepare: () =>
+              Effect.sync(() => {
+                prepared = true;
+              }),
+          }),
+          Effect.scoped,
+          Effect.provide(invocation),
+          Effect.provide(f.dependencies),
+        ),
+      );
+      expect(prepared).toBe(true);
+      expect(f.applied).toHaveLength(0);
+      expect(failureOf(exit)).toBe(refusal);
+      expect(f.destroyed).toHaveLength(0);
+      expect(f.nativeCalls).toEqual([]);
+      expect(f.entries.size).toBe(0);
+      expect(existsSync(dirname(managed))).toBe(false);
+      expect(await readFile(join(f.sourceRoot, "keep.txt"), "utf8")).toBe("source survives");
+    },
+    { planner },
   );
 });
 
@@ -453,6 +539,49 @@ const configMover = (f: Parameters<Parameters<typeof withStartupFixture>[1]>[0])
     Layer.provide(RedactionService.layer),
     Layer.provide(f.dependencies),
   );
+
+test("config acquisition refuses a replaced managed root without an external workspace", async () => {
+  await withStartupFixture(
+    { inspect: running },
+    async (f) => {
+      let managed = "";
+      const exit = await Effect.runPromiseExit(
+        Effect.gen(function* () {
+          const mover = Context.get(yield* Layer.build(configMover(f)), DataMover);
+          const { acquireConfig } = yield* scratchRuntime.pipe(Effect.provideService(DataMover, mover));
+          return yield* acquireConfig(
+            { name: "prepared", config: configWire, sourceRoot: f.sourceRoot },
+            { ...noMountAuthority, sourceRoots: [f.sourceRoot] },
+          );
+        }).pipe(
+          Effect.provideService(HostMountPoints, {
+            prepare: () =>
+              Effect.sync(() => {
+                managed = replaceManagedRoot(f);
+              }),
+          }),
+          Effect.provideService(HostExecutionDefaults, { cwd: f.sourceRoot, env: {}, platform: "linux" }),
+          Effect.scoped,
+          Effect.provide(invocation),
+          Effect.provide(f.dependencies),
+        ),
+      );
+      expect(managed).not.toBe("");
+      expect(f.applied).toHaveLength(0);
+      expect(failureOf(exit)).toMatchObject({
+        _tag: "ScratchAppError",
+        operation: "start",
+        cause: { _tag: "ScratchAppError", message: expect.stringContaining("changed") },
+      });
+      expect(f.destroyed).toHaveLength(0);
+      expect(f.nativeCalls).toEqual([]);
+      expect(f.entries.size).toBe(0);
+      expect(existsSync(dirname(managed))).toBe(false);
+      expect(await readFile(join(f.sourceRoot, "keep.txt"), "utf8")).toBe("source survives");
+    },
+    { planner },
+  );
+});
 
 test("interrupting a retained config exec releases the workload before reaping scratch", async () => {
   const started = Deferred.makeUnsafe<string>();
@@ -831,7 +960,7 @@ test.each([
           message: expect.stringContaining("mount"),
         });
         expect(f.applied).toHaveLength(0);
-        expect(f.destroyed).toHaveLength(at === "built plan swap" ? 1 : 0);
+        expect(f.nativeCalls).toEqual([]);
       }
       expect(f.entries.size).toBe(0);
       const scratchDir = join(f.root, "scratch");

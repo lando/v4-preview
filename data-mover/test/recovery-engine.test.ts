@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { listCheckpoints, publishCheckpoint } from "@lando/data-mover/checkpoints";
+import {
+  listCheckpoints,
+  preflightSnapshotRemovals,
+  publishCheckpoint,
+  purgeCheckpointManifests,
+} from "@lando/data-mover/checkpoints";
 import { prepareConfirmedRecovery, recoveryInventory } from "@lando/data-mover/recovery-catalog";
 import { StateStoreError } from "@lando/sdk/errors";
 import { type EngineIdentity, SnapshotInfo, type VolumeSnapshotRef, snapshotHandle } from "@lando/sdk/schema";
@@ -11,7 +16,8 @@ import {
   type RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
-import { Effect, Exit, Schema } from "effect";
+import { DateTime, Effect, Exit, Schema } from "effect";
+import { PreparedSnapshotOwner } from "../src/snapshot-removal.ts";
 import {
   type CheckpointFixture,
   manifest,
@@ -20,20 +26,31 @@ import {
   withCheckpoints,
 } from "./checkpoint-catalog-fixture.ts";
 
-const a = { fingerprint: "A", endpoint: "unix:///original" };
-const b = { fingerprint: "B", endpoint: "unix:///original" };
+const a = { fingerprint: `podman-storage-v1:${"a".repeat(64)}`, endpoint: "unix:///original" };
+const b = { fingerprint: `podman-storage-v1:${"b".repeat(64)}`, endpoint: "unix:///original" };
 const reconnected = { ...a, endpoint: "unix:///reconnected" };
+const legacyEngine = { ...a, fingerprint: "c".repeat(64) };
+const external = { ...a, fingerprint: "external-engine" };
 
-const managed = Effect.fnUntraced(function* (f: CheckpointFixture, source: "capture" | "legacy") {
+const managed = Effect.fnUntraced(function* (
+  f: CheckpointFixture,
+  source: "capture" | "unbound" | "pre-marker" | "third-party" | "compatible" | "custom-podman",
+) {
   const info = f.info();
+  const engine = source === "third-party" ? external : a;
   const image = {
-    provider: "lando",
+    provider:
+      source === "third-party" || source === "custom-podman"
+        ? "external"
+        : source === "compatible"
+          ? "docker"
+          : "lando",
     format: "native",
     id: info.id,
     digest: `sha256:${"a".repeat(64)}`,
     sizeBytes: info.sizeBytes,
   } as const;
-  const native = source === "capture" ? { ...image, engine: a } : image;
+  const native = source === "third-party" ? image : { ...image, engine };
   const snapshot = { ...info, native, digest: native.digest };
   yield* Effect.promise(() => f.put(snapshot));
   const path = join(f.paths.ownerSnapshotsDir(f.owner.ownerKey), info.store.store, `${info.id}.json`);
@@ -47,13 +64,14 @@ const managed = Effect.fnUntraced(function* (f: CheckpointFixture, source: "capt
     present: boolean;
     interrupt: boolean;
   } = {
-    inspected: a,
-    listed: { ...image, engine: a },
+    inspected: engine,
+    listed: { ...image, engine },
     present: true,
     interrupt: false,
   };
   const provider = f.provider({
     id: image.provider,
+    ...(source === "compatible" ? { readEngineIdentity: Effect.succeed(a) } : {}),
     ensureReady: Effect.die("GC must not start a runtime"),
     listVolumeSnapshots: () =>
       Effect.sync(() =>
@@ -79,6 +97,10 @@ const managed = Effect.fnUntraced(function* (f: CheckpointFixture, source: "capt
   const checkpoint = yield* publishCheckpoint(yield* manifest(snapshotHandle(snapshot))).pipe(
     Effect.provideService(RuntimeProviderRegistry, registry),
   );
+  if (source !== "capture" && source !== "third-party") {
+    const legacy = source === "pre-marker" ? { ...image, engine: legacyEngine } : image;
+    yield* Effect.promise(() => f.put({ ...snapshot, native: legacy, checkpointRefs: [checkpoint.id] }));
+  }
   const inventory = recoveryRecord(f);
   const prepare = (approval: string) =>
     prepareConfirmedRecovery(f.owner.appRoot, approval, Effect.succeed(true)).pipe(
@@ -87,6 +109,7 @@ const managed = Effect.fnUntraced(function* (f: CheckpointFixture, source: "capt
   const purge = (approval: string) => prepare(approval).pipe(Effect.flatMap(({ remove }) => remove));
   return {
     runtime,
+    registry,
     image,
     snapshot,
     path,
@@ -101,84 +124,104 @@ const managed = Effect.fnUntraced(function* (f: CheckpointFixture, source: "capt
 });
 
 test.each([
-  "identical image on B",
-  "listed on B",
-  "unbound listing",
-  "legacy disagreement",
-  "legacy absence",
-])("managed GC rejects conflicting or missing engine evidence before retiring pins: %s", (scenario) =>
-  withCheckpoints((f) =>
-    Effect.gen(function* () {
-      const { runtime, image, checkpoint, inventory, purge, calls } = yield* managed(
-        f,
-        scenario.startsWith("legacy") ? "legacy" : "capture",
-      );
-      if (scenario === "identical image on B") runtime.inspected = b;
-      runtime.listed = scenario === "unbound listing" ? image : { ...image, engine: b };
-      if (scenario === "legacy absence") runtime.present = false;
-      const before = yield* inventory;
-      const result = yield* purge(before.approval).pipe(Effect.result);
-      expect(calls).toEqual([]);
-      expect(result).toMatchObject({ _tag: "Failure", failure: { operation: "verify-snapshot" } });
-      expect(yield* listCheckpoints(f.owner)).toEqual([checkpoint]);
-      expect((yield* inventory).approval).toBe(before.approval);
-    }),
-  ),
+  ["identical image on B", "capture"],
+  ["listed on B", "capture"],
+  ["unbound listing", "capture"],
+  ["legacy identical image", "unbound"],
+  ["legacy absence", "unbound"],
+  ["pre-marker identity", "pre-marker"],
+  ["compatible unbound", "compatible"],
+  ["custom-podman unbound", "custom-podman"],
+  ["third-party disagreement", "third-party"],
+  ["third-party absence", "third-party"],
+] as const)(
+  "GC rejects conflicting or missing engine evidence before retiring pins: %s",
+  (scenario, source) =>
+    withCheckpoints((f) =>
+      Effect.gen(function* () {
+        const { runtime, image, checkpoint, inventory, purge, calls } = yield* managed(f, source);
+        if (scenario === "identical image on B") runtime.inspected = b;
+        if (scenario === "unbound listing") runtime.listed = image;
+        if (scenario === "listed on B" || scenario === "third-party disagreement")
+          runtime.listed = { ...image, engine: b };
+        if (scenario === "legacy absence" || scenario === "third-party absence") runtime.present = false;
+        if (scenario === "pre-marker identity") {
+          runtime.inspected = legacyEngine;
+          runtime.listed = { ...image, engine: legacyEngine };
+        }
+        const before = yield* inventory;
+        const result = yield* purge(before.approval).pipe(Effect.result);
+        expect(calls).toEqual([]);
+        expect(result).toMatchObject({ _tag: "Failure", failure: { operation: "verify-snapshot" } });
+        if (source !== "capture" && source !== "third-party")
+          expect(result).toMatchObject({
+            failure: { remediation: expect.stringContaining("Keep the snapshot and its catalog entry") },
+          });
+        expect(yield* listCheckpoints(f.owner)).toEqual([checkpoint]);
+        expect((yield* inventory).approval).toBe(before.approval);
+      }),
+    ),
 );
 
-test("a changed listing after legacy preflight cannot release a checkpoint or bind the sidecar", () =>
-  withCheckpoints((f) =>
-    Effect.gen(function* () {
-      const { runtime, image, inventory, prepare, checkpoint, calls } = yield* managed(f, "legacy");
-      const before = yield* inventory;
-      const { remove } = yield* prepare(before.approval);
-      runtime.listed = { ...image, engine: b };
-      expect(yield* remove.pipe(Effect.flip)).toMatchObject({ operation: "verify-snapshot" });
-      expect(calls).toEqual([]);
-      expect(yield* listCheckpoints(f.owner)).toEqual([checkpoint]);
-      expect((yield* inventory).approval).toBe(before.approval);
-    }),
-  ));
+test.each(["capture", "third-party"] as const)(
+  "a changed listing after %s preflight cannot release a checkpoint or bind the sidecar",
+  (source) =>
+    withCheckpoints((f) =>
+      Effect.gen(function* () {
+        const { runtime, image, inventory, prepare, checkpoint, calls } = yield* managed(f, source);
+        const before = yield* inventory;
+        const { remove } = yield* prepare(before.approval);
+        runtime.listed = { ...image, engine: b };
+        expect(yield* remove.pipe(Effect.flip)).toMatchObject({ operation: "verify-snapshot" });
+        expect(calls).toEqual([]);
+        expect(yield* listCheckpoints(f.owner)).toEqual([checkpoint]);
+        expect((yield* inventory).approval).toBe(before.approval);
+      }),
+    ),
+);
 
-test("legacy GC fails closed if the engine binding and removal proof cannot be persisted", () =>
-  withCheckpoints((f) =>
-    Effect.gen(function* () {
-      const { image, inventory, purge, calls } = yield* managed(f, "legacy");
-      const failure = yield* purge((yield* inventory).approval).pipe(
-        Effect.provideService(StateStore, {
-          ...f.stateStore,
-          open: (spec) =>
-            f.stateStore.open(spec).pipe(
-              Effect.map((bucket) =>
-                spec.key !== `${image.id}.json`
-                  ? bucket
-                  : {
-                      ...bucket,
-                      mutate: () =>
-                        Effect.fail(
-                          new StateStoreError({
-                            reason: "io",
-                            operation: "write",
-                            remediation: "Injected binding failure.",
-                          }),
-                        ),
-                    },
+test.each(["capture", "third-party"] as const)(
+  "GC fails closed if the %s binding and removal proof cannot be persisted",
+  (source) =>
+    withCheckpoints((f) =>
+      Effect.gen(function* () {
+        const { image, snapshot, inventory, purge, calls } = yield* managed(f, source);
+        const failure = yield* purge((yield* inventory).approval).pipe(
+          Effect.provideService(StateStore, {
+            ...f.stateStore,
+            open: (spec) =>
+              f.stateStore.open(spec).pipe(
+                Effect.map((bucket) =>
+                  spec.key !== `${image.id}.json`
+                    ? bucket
+                    : {
+                        ...bucket,
+                        mutate: () =>
+                          Effect.fail(
+                            new StateStoreError({
+                              reason: "io",
+                              operation: "write",
+                              remediation: "Injected proof write failure.",
+                            }),
+                          ),
+                      },
+                ),
               ),
-            ),
-        }),
-        Effect.flip,
-      );
-      expect(failure).toMatchObject({ operation: "prepare-removal" });
-      expect(calls).toEqual([]);
-      const remaining = yield* inventory;
-      expect(remaining.snapshots[0]?.native).toEqual(image);
-      expect(remaining.snapshots[0]).not.toHaveProperty("nativeRemovalProof");
-      expect(yield* purge(remaining.approval)).toBe(1);
-    }),
-  ));
+          }),
+          Effect.flip,
+        );
+        expect(failure).toMatchObject({ operation: "prepare-removal" });
+        expect(calls).toEqual([]);
+        const remaining = yield* inventory;
+        expect(remaining.snapshots[0]?.native).toEqual(snapshot.native);
+        expect(remaining.snapshots[0]).not.toHaveProperty("nativeRemovalProof");
+        expect(yield* purge(remaining.approval)).toBe(1);
+      }),
+    ),
+);
 
-test.each(["capture", "legacy"] as const)(
-  "managed GC binds the %s reference before DELETE and checks absence with that binding",
+test.each(["capture", "third-party"] as const)(
+  "GC journals proof before DELETE and checks absence with the %s binding",
   (source) =>
     withCheckpoints((f) =>
       Effect.gen(function* () {
@@ -186,10 +229,13 @@ test.each(["capture", "legacy"] as const)(
           f,
           source,
         );
-        runtime.inspected = reconnected;
-        const bound = { ...image, engine: source === "legacy" ? reconnected : a };
+        const current =
+          source === "third-party" ? { ...external, endpoint: reconnected.endpoint } : reconnected;
+        runtime.inspected = current;
+        if (source === "third-party") runtime.listed = image;
+        const bound = { ...image, engine: source === "third-party" ? current : a };
         expect(yield* purge((yield* inventory).approval)).toBe(1);
-        expect(calls).toEqual([[bound, { startRuntime: false, expectedEngine: reconnected }]]);
+        expect(calls).toEqual([[bound, { startRuntime: false, expectedEngine: current }]]);
         expect(diskAtDelete).toMatchObject([
           {
             version: 7,
@@ -202,7 +248,7 @@ test.each(["capture", "legacy"] as const)(
     ),
 );
 
-test.each(["capture", "legacy"] as const)(
+test.each(["capture", "third-party"] as const)(
   "interrupted %s removal on A refuses absence on B and recovers on A without a second DELETE",
   (source) =>
     withCheckpoints((f) =>
@@ -211,6 +257,7 @@ test.each(["capture", "legacy"] as const)(
           f,
           source,
         );
+        const engine = runtime.inspected;
         runtime.interrupt = true;
         const exit = yield* purge((yield* inventory).approval).pipe(Effect.exit);
         expect(Exit.hasInterrupts(exit)).toBe(true);
@@ -223,11 +270,11 @@ test.each(["capture", "legacy"] as const)(
         expect((yield* inventory).approval).toBe(remaining.approval);
         const mover = yield* DataMover;
         const listed = yield* mover.listSnapshots({});
-        expect(listed).toMatchObject([{ native: { ...image, engine: a }, checkpointRefs: [checkpoint.id] }]);
+        expect(listed).toMatchObject([{ native: { ...image, engine }, checkpointRefs: [checkpoint.id] }]);
         expect(listed[0]).not.toHaveProperty("nativeRemovalProof");
-        runtime.inspected = reconnected;
+        runtime.inspected = { ...engine, endpoint: reconnected.endpoint };
         expect(yield* purge(remaining.approval)).toBe(1);
-        expect(absenceChecks.at(-1)?.engine).toEqual(a);
+        expect(absenceChecks.at(-1)?.engine).toEqual(engine);
         expect(calls).toHaveLength(1);
         expect((yield* recoveryInventory(f)).records).toEqual([]);
       }),
@@ -248,3 +295,44 @@ test("version 6 sidecars preserve both recording engine and checkpoint protectio
       expect(diskAtDelete).toMatchObject([{ version: 7, data }]);
     }),
   ));
+
+test.each([
+  ["capture", false],
+  ["third-party", false],
+  ["third-party", true],
+] as const)(
+  "a separately approved owner purge verifies interrupted GC on the original engine (%s, present %s)",
+  (source, present) =>
+    withCheckpoints((f) =>
+      Effect.gen(function* () {
+        const { runtime, registry, inventory, purge, calls, snapshot } = yield* managed(f, source);
+        const engine = runtime.inspected;
+        runtime.interrupt = true;
+        expect(Exit.hasInterrupts(yield* purge((yield* inventory).approval).pipe(Effect.exit))).toBe(true);
+        runtime.interrupt = false;
+        const mover = f.mover(f.recording, f.stateStore, registry);
+        const snapshots = yield* mover.listSnapshots({});
+        const preflight = preflightSnapshotRemovals({
+          snapshots,
+          checkpointRoots: [f.owner.appRoot],
+          prepare: () => Effect.void,
+        }).pipe(Effect.provideService(RuntimeProviderRegistry, registry));
+        runtime.inspected = b;
+        expect(yield* preflight.pipe(Effect.flip)).toMatchObject({ operation: "inspectVolumeSnapshot" });
+        const current = { ...engine, endpoint: reconnected.endpoint };
+        runtime.inspected = current;
+        runtime.present = present;
+        yield* preflight;
+        yield* purgeCheckpointManifests(f.owner);
+        const older = { ...f.info("older"), createdAt: DateTime.makeUnsafe(-1000) };
+        yield* Effect.promise(() => f.put(older));
+        expect(yield* mover.pruneSnapshots({ keepLatest: 1 })).toEqual([]);
+        yield* mover
+          .removeSnapshot(snapshotHandle(snapshot))
+          .pipe(Effect.provideService(PreparedSnapshotOwner, snapshot.native.provider));
+        expect(calls).toHaveLength(present ? 2 : 1);
+        if (present) expect(calls[1]?.[1]).toEqual({ startRuntime: false, expectedEngine: current });
+        expect(yield* mover.listSnapshots({})).toEqual([older]);
+      }),
+    ),
+);

@@ -80,7 +80,8 @@ export const AdoptionBatch = Schema.Struct({
 export type AdoptionBatch = typeof AdoptionBatch.Type;
 
 export const RESOURCE_OWNERSHIP_NAMESPACE = "resource-ownership";
-export const RESOURCE_OWNERSHIP_VERSION = 4;
+/** v5 fences storage-backed Podman claims from older readers that could fall back to the endpoint. */
+export const RESOURCE_OWNERSHIP_VERSION = 5;
 
 /**
  * Records written against one engine. `engine` is absent on the single group a provider with no
@@ -108,9 +109,6 @@ export const groupIsEmpty = (group: InventoryGroup): boolean =>
 
 export const inventoryResources = (inventory: ResourceInventory | undefined): OwnedResource[] =>
   inventory?.groups.flatMap((group) => group.resources) ?? [];
-export const inventoryAdoptions = (inventory: ResourceInventory | undefined): AdoptionBatch[] =>
-  inventory?.groups.flatMap((group) => group.adoptions ?? []) ?? [];
-
 const OWNERSHIP_REMEDIATION = "Repair the provider plugin state and retry cleanup before starting this app.";
 
 /** Map ownership store failures; keep upgrade remediation for newer envelopes. */

@@ -65,6 +65,7 @@ interface RemoveResult extends ContainersResult {
 }
 
 export interface BringDownOptions {
+  readonly podman?: boolean;
   readonly api?: EngineHttpApi;
   readonly ctx: ProviderErrorContext;
   readonly endpointNamespace?: string;
@@ -219,7 +220,12 @@ export const bringDown = Effect.fn("RuntimeProvider.bringDown")(function* (
   };
 
   const stopCtx = { ...options.ctx, remediation: deps.remediation };
-  const volumeRuntime = { ...options, ctx: stopCtx, request };
+  const volumeRuntime = {
+    ...options,
+    ctx: stopCtx,
+    request,
+    podman: options.podman ?? options.dialect?.engine === "libpod",
+  };
   const snapshot = yield* planVolumeDeletions(volumeRuntime, plan, options);
   const containers = yield* bringDownServiceContainers(plan, "remove", { api, ctx: stopCtx, options });
   const shutdownObservations = containers.shutdownObservations;

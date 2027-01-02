@@ -15,6 +15,8 @@ export const writeConfigCommand = (
 export const editConfigInstruction = (advice: ConfigWriteAdvice) =>
   advice.local ? `Edit \`${advice.file}\` by hand` : `Use \`${writeConfigCommand(advice, "edit")}\``;
 
+export const documentSizeRemediation = "Make room in the config file, then retry.";
+
 /** A template command, never authored values: they may hold secrets. */
 export const replacementSuggestion = (
   advice: ConfigWriteAdvice,

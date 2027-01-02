@@ -13,7 +13,12 @@ import {
 } from "./checkpoint-store.ts";
 import { preflightSnapshotRemovals, requireCheckpointPayload } from "./checkpoint-verify.ts";
 import { recoveryJournal } from "./recovery-journal.ts";
-import { type SnapshotPersistence, findSnapshotInfo, openSnapshot } from "./snapshot-catalog.ts";
+import {
+  ExpectedSnapshotSidecar,
+  type SnapshotPersistence,
+  findSnapshotInfo,
+  openSnapshot,
+} from "./snapshot-catalog.ts";
 import { type SnapshotLocks, withCheckpointCapture, withSnapshotLocks } from "./snapshot-lock.ts";
 import { stateFailure } from "./snapshot-paths.ts";
 
@@ -211,7 +216,7 @@ export const deleteCheckpoint = Effect.fn("DataMover.deleteCheckpoint")(function
     [current, pending].some((record) => record !== null && !sameCheckpoint(record, checkpoint))
   )
     return yield* changedCheckpoint(checkpoint);
-  yield* preflightSnapshotRemovals({ checkpoint, retired: current === null });
+  const verified = yield* preflightSnapshotRemovals({ checkpoint, retired: current === null });
   // Record each local commit before cancellation can hide it. Provider cleanup stays interruptible.
   yield* advanceCheckpointEntry(retirement.bucket, "remember", checkpoint).pipe(
     Effect.tap(() => Effect.sync(() => removal?.onRetired(checkpoint.id))),
@@ -220,6 +225,7 @@ export const deleteCheckpoint = Effect.fn("DataMover.deleteCheckpoint")(function
   yield* advanceCheckpointEntry(entry.bucket, "remove", checkpoint).pipe(Effect.uninterruptible);
   for (const { handle } of checkpoint.members) {
     yield* mover.removeSnapshot(handle).pipe(
+      Effect.provideService(ExpectedSnapshotSidecar, verified(handle) ?? null),
       Effect.catchTag("SnapshotNotFoundError", () => Effect.void),
       Effect.catchTag("DataTransferError", (error) =>
         error.operation === "remove-checkpoint-member" ? Effect.void : Effect.fail(error),

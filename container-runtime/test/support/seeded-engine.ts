@@ -1,3 +1,5 @@
+import { mapFailures } from "@lando/sdk/command-result";
+import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   type AppPlan,
   BUILD_PREPARE_JOB_EXTENSION_KEY,
@@ -16,9 +18,21 @@ import { noPlanErrorFactory } from "../../src/provider-assembly.ts";
 import { encodeUstarHeader, endOfArchive, padToBlock } from "../../src/tar.ts";
 import { ownedNetworkInspection } from "../network-inspection-fixture.ts";
 import { FakeEngine } from "./fake-engine.ts";
+import { replacementStorageUuid, storageMarker } from "./fake-engine-assets.ts";
 import { json } from "./fake-engine-state.ts";
 import { tarFiles } from "./secret-file-archives.ts";
 import { commonContainerLabels } from "./service-creation.ts";
+
+const preserveTransportFailure = (error: ProviderError) =>
+  error instanceof ProviderUnavailableError || error instanceof ProviderInternalError
+    ? error
+    : new ProviderInternalError({
+        providerId: "lando",
+        operation: "fake-engine",
+        message: error.message,
+        remediation: "Fix the test engine fixture.",
+        cause: error,
+      });
 
 const tarOf = (path: string, content: string): Uint8Array => {
   const bytes = new TextEncoder().encode(content);
@@ -72,8 +86,7 @@ export const seededEngine = (plan: AppPlan, seeds: ReadonlyArray<Seed>) => {
         );
       if (input.method === "POST" && input.path.endsWith("/stop")) return Effect.succeed(json(204, {}));
       return engine.request(input).pipe(
-        // A failure of the fake itself, not one the code under test should handle.
-        Effect.orDie,
+        mapFailures(preserveTransportFailure),
         Effect.tap(() =>
           Effect.sync(() => {
             const started = /^\/containers\/([^/]+)\/start$/u.exec(input.path)?.[1];
@@ -97,11 +110,12 @@ export const seededEngine = (plan: AppPlan, seeds: ReadonlyArray<Seed>) => {
   return { engine, api };
 };
 
-/** Change the live Podman identity without changing the socket, and record writes after the switch. */
+/** Replace the Podman store without changing the socket, and record writes after the switch. */
 export const switchableEngine = (engine = new FakeEngine()) => {
   let changed = false;
   const change = () => {
     changed = true;
+    engine.assets.storageIdentity = storageMarker(replacementStorageUuid);
   };
   const foreign: string[] = [];
   engine.onRequest = ({ method, path }) => {
@@ -109,7 +123,7 @@ export const switchableEngine = (engine = new FakeEngine()) => {
   };
   const info = engine.request({ method: "GET", path: "/info" }).pipe(
     Effect.map(() => ({
-      host: { hostname: changed ? "foreign" : "fake-engine" },
+      host: { hostname: "fake-engine" },
       store: { graphRoot: "/storage" },
     })),
   );
@@ -126,7 +140,8 @@ export const nativeEngineProvider = (
   const ctx = { providerId, env: {}, remediation: "Run `lando doctor`." };
   const api = {
     info,
-    request: (input) => Effect.suspend(() => current().request(input)).pipe(Effect.orDie),
+    request: (input) =>
+      Effect.suspend(() => current().request(input)).pipe(mapFailures(preserveTransportFailure)),
     stream: (input) => Stream.suspend(() => current().stream(input)).pipe(Stream.orDie),
   } satisfies EngineHttpApi & { readonly info: typeof info };
   const { operations, capabilities } = assembleContainerRuntimeProvider({

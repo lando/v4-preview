@@ -276,6 +276,18 @@
       }
     },
     {
+      // Keep the published CommonJS starter byte-identical to the existing recipe snapshot.
+      "includes": ["templates/node-postgres/files/server.js"],
+      "formatter": { "enabled": false },
+      "linter": {
+        "rules": {
+          "suspicious": { "noRedundantUseStrict": "off" },
+          "style": { "useNodejsImportProtocol": "off", "useTemplate": "off" },
+          "complexity": { "useArrowFunction": "off" }
+        }
+      }
+    },
+    {
       // Hugo fills the lang attribute from the site locale when it renders this layout.
       "includes": ["templates/hugo/files/layouts/baseof.html"],
       "linter": {

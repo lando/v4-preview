@@ -1,8 +1,8 @@
 import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect";
 import { numberText } from "../yaml/index.ts";
-
 import { AppAgentEnvConfig } from "./agent-env.ts";
 import { GpgAgentConfig, SshAgentConfig } from "./agent-forwarding.ts";
+import { assignmentMapNameChecks } from "./assignment-map-names.ts";
 import { BuildBlock } from "./build-block.ts";
 import { CommandAliasesShape } from "./command-aliases.ts";
 import { ToolingWhenStopped } from "./compiled-tooling-task.ts";
@@ -27,11 +27,7 @@ import { ServiceCredsConfig } from "./database-connection.ts";
 import { DeprecationNotice } from "./deprecation.ts";
 import { ServiceDotenvConfig } from "./dotenv.ts";
 import { EndpointInput } from "./endpoint.ts";
-import {
-  ComposeEnvironmentInput,
-  ToolingEnvironment,
-  assignableEnvironmentNames,
-} from "./environment-input.ts";
+import { ComposeEnvironmentInput, ToolingEnvironment } from "./environment-input.ts";
 import { EnvironmentValue, SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { executionSite, executionSiteKey } from "./execution-site.ts";
 import { HOST_ALIAS_NAME_PATTERN } from "./hostname.ts";
@@ -69,7 +65,11 @@ import {
   ServiceName,
   ToolingVarLiteral,
 } from "./primitives.ts";
-import { indexedPropertyNameCheck, propertyNameCheckedRecord } from "./property-name-check.ts";
+import {
+  indexedPropertyNameCheck,
+  propertyNameCheckedRecord,
+  propertyNameCheckedRecordWithProjection,
+} from "./property-name-check.ts";
 import { RouterConfig } from "./proxy.ts";
 import { DatasetBinding, RemoteConfig } from "./remote-sync.ts";
 import { RouteFilter } from "./route-filter.ts";
@@ -282,30 +282,25 @@ const reservedMapKeyCheck = Schema.makeFilter(
   },
 );
 
-const StringRecord = Schema.Record(Schema.String, Schema.String);
-const ComposeScalarRecord = Schema.Record(
-  Schema.String,
-  Schema.Union([Schema.String, Schema.Number, Schema.Boolean, Schema.Null]),
-);
-
 const ServiceDependencyInputRecord = mapInputWithPrecheck(ReservedDependencyMapInput, reservedMapKeyCheck);
 
-const ComposeScalarMapInput = mapInputWithPrecheck(
-  ComposeScalarRecord,
-  reservedMapKeyCheck,
-  Schema.Record(
-    ComposeScalarRecord.key,
-    Schema.Union(
-      ComposeScalarRecord.value.members.map((member) => (member === Schema.Number ? Schema.Finite : member)),
-    ),
-  ),
+const LabelMap = propertyNameCheckedRecord(
+  Schema.Record(Schema.String, Schema.String),
+  ...assignmentMapNameChecks("labels"),
+);
+const labelValues = (numeric: typeof Schema.Number | typeof Schema.Finite) =>
+  Schema.Record(Schema.String, Schema.Union([Schema.String, numeric, Schema.Boolean, Schema.Null]));
+const ComposeLabelMapInput = propertyNameCheckedRecordWithProjection(
+  labelValues(Schema.Number),
+  labelValues(Schema.Finite),
+  ...assignmentMapNameChecks("labels"),
 );
 
 const COMPOSE_LABELS_DESCRIPTION =
-  "Service labels as a map or a Compose-style KEY=value list; canonicalized to a map, with null and bare entries becoming empty strings.";
+  "Service labels as a map or a Compose-style KEY=value list; names must be nonempty and cannot be __proto__. Null and bare entries become empty strings.";
 
 const ComposeLabelsInput = Schema.Union([
-  ComposeScalarMapInput,
+  ComposeLabelMapInput,
   Schema.Array(
     Schema.String.check(
       Schema.isPattern(/^(?!__proto__(?:=|$))/u, { message: reservedMapKeyMessage }),
@@ -319,7 +314,7 @@ const ComposeLabelsInput = Schema.Union([
   .annotate({ description: COMPOSE_LABELS_DESCRIPTION })
   .pipe(
     Schema.decodeTo(
-      StringRecord,
+      LabelMap,
       SchemaTransformation.transformEffect({
         decode: (input, _options) => {
           if (!Array.isArray(input)) {
@@ -1191,7 +1186,10 @@ export const BunShellScriptFrontMatter = Schema.Struct({
   summary: Schema.optionalKey(Schema.String),
   ...ToolingAuthoredInputFields,
   env: Schema.optionalKey(
-    propertyNameCheckedRecord(Schema.Record(Schema.String, Schema.String), assignableEnvironmentNames),
+    propertyNameCheckedRecord(
+      Schema.Record(Schema.String, Schema.String),
+      ...assignmentMapNameChecks("environment"),
+    ),
   ).annotateKey({
     description:
       "Environment values for the script process: literal text, or a public service route fact such as {{ services.web.url }} that Lando resolves when the script runs.",

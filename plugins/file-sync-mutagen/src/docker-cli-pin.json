@@ -1,0 +1,9 @@
+{
+  "version": "29.3.1",
+  "url": "https://download.docker.com/win/static/stable/x86_64/docker-29.3.1.zip",
+  "sha256": "9de0daaed958062d2005e2766c856a6671dd95e6202e1ac801c569e22dff7edf",
+  "sizeBytes": 46344787,
+  "member": "docker/docker.exe",
+  "executableSha256": "ae4b16d8f152c03db73a9c9e33f89874ec640bfe2128dbd776a172059c94280d",
+  "executableSizeBytes": 42072064
+}

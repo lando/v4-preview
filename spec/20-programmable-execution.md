@@ -155,4 +155,48 @@ Exactly five tagged errors are added, each with remediation; existing App (§16.
 
 Conformance is proved by the programmable-execution contract suite in §13.1, using public library and SDK-only plugin consumers. Tests live with the implementation owner.
 
+#### 22.12.1 Accepted Alpha PRD for the 4.0 execution prerequisites
+
+A retained runtime must refuse an expired credential even on a cache hit. The approved scope covers two private prerequisites for #1735 and #1737. Use trusted synthetic fixtures only. No public entry point or release milestone is authorized.
+
+**Session credentials (§22.6, §9.5.1).** Before opening, the engine must bind a fresh private owner identity, in-memory records and immutable exact grants together. Reject unverified `lando-session://<session>/<id>` references at open. Callers cannot choose the identity or extend grants later. Neither a URI nor matching metadata proves ownership. Each record expires independently and can be revoked while its owner and siblings remain live.
+
+At known-intent preflight and before any resolver cache or value access, verify the live invocation, owning scope, exact grant and record lifetime. Recheck after suspension before caching, returning or dispatching. Keep session values out of shared caches and register them with the runtime redactor before exposure. Invalidate on revocation or expiry and discard all records and cached values on close. Never persist session data, forward it to plugins or fall back to another store. Preserve typed admission errors (§22.11), ordinary reference behavior and the separate store requirement for `session-unavailable` (§9.5.1).
+
+- Resolve a permitted reference cold and warm through the actual resolver. Advance a controlled clock to expiry. Separately revoke an unexpired record. In each case a sibling must remain usable.
+- Replay with missing or foreign admission and with captured authority after invocation or owner closure. Assert zero forbidden reads, disclosures and workload calls, including on warm hits. Race revocation against an in-flight lookup and prove it cannot return or repopulate a revoked value.
+
+**Joint bootstrap test (§22.2).** Core tests may use one named engine testing subpath. Run a fixed probe through the private owner in the caller's existing minimal runtime and scope, exclusively with injected synthetic runners. Refuse missing or unverified doubles before dispatch. Return bounded evidence only. Expose no owner, credential, arbitrary callback or registration hook. Preserve package checks and the core-to-engine dependency direction. Verify one bootstrap, one runner acquisition and release, one authorized argv and one shell dispatch, retained overrides and tracing, and missing-tier refusal before materialization. Require zero app, provider, router, global-app, elevation, network or native process work.
+
+**Acceptance order.** Before joint acceptance, demonstrate that owner release never depends on arbitrary event subscribers returning (§22.7). Test a publisher that ignores interruption and one waiting for owner closure. A cooperative timeout alone is insufficient. Bound delivery, account for loss and preserve cancellation, primary failures and cleanup evidence without leaking workers.
+
+Keep production registration and the public facade disabled until joint review and acceptance through the authoritative receivers. Retain all public library and SDK-only proofs (§13.1). #1738 starts only after all its prerequisites, including #1735 and #1737, are resolved and merged. Broader remote contracts, durable storage, general credential APIs and plugin credential views (#1518, #1519) remain 4.1+ work.
+
+#### 22.12.2 Private proof of App origin for one exec call
+
+**Accepted design direction for #1735 and #1737 only.** Use one internal composition boundary per retained runtime and one fixed, private app-tier exec test. Implementation requires review and merge of this decision followed by a separate assignment. Neither this decision nor a passing test resolves an issue, changes a native dependency or starts #1738. Keep §22.12.1 and its host-only minimal bootstrap probe unchanged.
+
+**Issue and capture.** For explicit `bootstrap: "app"` only, `openRetainedRuntime` creates a fresh opaque identity after successful layer construction and before binding `run` and `app`. Keep two private closures tied to that open. Only its bound `runtime.app` path may record the exact handle returned by `makeAppHandle` in `buildAppHandle`, together with its target, root, desired or applied snapshot, captured hooks, lifecycle and handle scope. Preserve applied-only fallback without rediscovery. At creation the private owner independently captures the matching read side. Scratch opens, direct constructors and arbitrary effects passed to `runtime.run` cannot issue records. Never infer origin from services, contexts, scopes, brands or IDs. No caller-supplied verifier, ambient witness, global registry or second lease.
+
+**Internal boundary.** Core may consume one private engine composition function through the existing `@lando/engine/app/handle` boundary. Keep the owner inside the engine and load it only for the fixed proof. Preserve the package dependency direction and export map. No test-only package entry or change to the minimal probe. Keep both closures out of caller services, options and returned objects.
+
+**Use and close.** Derive verification for one call from the exact recorded handle. Require the operation and explicit mutable-target grants separately. Keep admission invocation-local and off the App. Reject missing or changed provenance before delegation. Recheck the selected service, owning engine, provider, user and derived target against that call, including after suspension and at stream subscription before dispatch. Revalidate used credentials under §22.12.1. Invalidate the call when runtime, handle, owner or invocation closure begins. Consume the call at most once, even with concurrent subscriptions. No replay after exit, failure or interruption. Never transfer ownership, change lifecycle or release the borrowed App.
+
+**Fixed joint proof.** Core tests use the actual retained open and App construction paths with the real engine owner and exec receivers. Use only trusted synthetic fixtures. Verify the injected inert receiver before any work. Only downstream I/O may simulate success. Return bounded evidence only. Expose no owner, identity, verifier or arbitrary callback.
+
+- Open two runtimes sharing a caller scope, injected services and App ID. Observe one authorized same-runtime dispatch through the handle and one exit, retaining overrides, tracing and redaction. Deny the other runtime's handle and a second handle substituted within the same runtime.
+- Vary the target, snapshot, provider and grants independently. Race closure with issuance, suspended preparation and delayed subscription. Require typed refusals, zero forbidden preparation, dispatch or disclosure, and no fallback to ordinary unadmitted behavior.
+- Verify unchanged cold imports, tier requirements, ordinary `run` and App semantics and no extra bootstrap, planning or provider calls. No new public or testing export, service registration, facade, tier promotion, real credentials, live workload or lifecycle mutation. Stop for separate review if the proof needs any such change.
+
+**Later work remains blocked.** Reconcile each applicable start gate in the specification and affected issues through separate explicit review before implementation. Require exact reviewed and merged evidence for each private prerequisite, including positive counts and negative cases. Preserve every other dependency. No decision starts the next stage or closes an issue.
+
+| Proposed review point | Evidence required |
+| --- | --- |
+| Private tooling and explicit start | Keep borrowed tooling disabled. After verified exec and separate approval, prove worker and lifecycle claims against synthetic state before locks, preparation and dispatch. Keep owned and borrowed checks distinct. Pair each permitted final receiver with known hook, secret and bind refusals before side effects. A selection stop proves no start. |
+| Private #1738 work | Review both #1735 and #1737 edges after these pairs and all other private criteria pass jointly, including §22.12.1, bounded event loss and drain, child narrowing, roots, transitive preflight, dynamic rechecks and exact-ID artifact grants. Reserve public imports for #1741 and storage proof for #1740. Keep unverifiable mounts and unsupported restrictions denied. |
+| #1739 and #1740 | After real #1738 acceptance and merge, review each outstanding #1737 edge separately. Require same-runtime borrow across invocations, stopped errors, no replan, automatic mutation or hook replay, and foreground scratch with drain, once-only release and recovery (§22.3). Synthetic grant records cannot prove storage, path safety, ACLs, publication races, retention or fresh-runtime access (§22.8). |
+| #1741 and public #1735 | After both implementations land, require joint acceptance through every authoritative receiver before registration or facade exposure. Separately review the #1737 edge for public implementation and require actual core imports, SDK-only plugin use and tier refusals before closing the corresponding issues. |
+
+All original tests and receipts remain mandatory, including cancellation, primary and cleanup causes, ordinary unadmitted behavior and §13.1 process, terminal, native, live, guide and performance proofs through #1742 and #1743. No change to release scope or the 4.1+ remote credential store.
+
 ---

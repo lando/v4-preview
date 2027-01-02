@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
+import { ExecutionPolicyError } from "@lando/sdk/errors";
 import { AbsolutePath, ServiceName } from "@lando/sdk/schema";
 import { ProcessRunner, RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Result, Stream } from "effect";
+import { ExecutionAdmission } from "../../src/execution/admission.ts";
 import { planWith } from "../services/build-app-runner-test-support.ts";
 import { registryLayer } from "./fixtures/error-registry.ts";
 
@@ -48,11 +50,20 @@ test.each(["host", "service"] as const)(
       stream: () => Stream.empty,
       streamWithExit: () => Stream.empty,
     });
+    const denied = new ExecutionPolicyError({ message: "Denied.", remediation: "Check permission." });
+    const invocation = { authorizeSecret: () => Effect.void, authorizeHost: () => Effect.fail(denied) };
     // When
     await Effect.runPromise(
       Effect.gen(function* () {
         const registry = yield* RuntimeProviderRegistry;
         const provider = yield* registry.select(original);
+        if (target === "host") {
+          const refusal = yield* provider
+            .apply(actual, { reconcile: false })
+            .pipe(Effect.provideService(ExecutionAdmission, invocation), Effect.flip);
+          expect(refusal).toBe(denied);
+          expect(seen).toEqual([]);
+        }
         yield* provider.apply(actual, { reconcile: false });
         yield* provider.apply(original, { reconcile: false });
       }).pipe(

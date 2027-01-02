@@ -7,52 +7,98 @@ import {
   RUNNER_SOURCE_COMMIT,
   RUNNER_VERSION,
   decodePinCatalog,
+  pinError,
 } from "../plugins/github-actions/src/pins-schema.ts";
 import { writeFormattedOutput } from "./_codegen-output.ts";
-import { GITHUB_ACTIONS_PIN_INPUTS as inputs } from "./github-actions-pin-inputs.ts";
+import { GITHUB_ACTIONS_PIN_INPUTS as reviewed } from "./github-actions-pin-inputs.ts";
+
+const architectures = ["x64", "arm64"] as const;
+const runtimes = ["node20", "node24"] as const;
+type Archive = {
+  readonly file: string;
+  readonly url: string;
+  readonly sizeBytes: number;
+  readonly sha256: string;
+};
+type Member = {
+  readonly member: string;
+  readonly sha256: string;
+  readonly sizeBytes: number;
+  readonly elfMachine: number;
+};
+type Inputs = Pick<typeof reviewed, "images" | "sourceFiles" | "notices"> & {
+  readonly nodeArchives: readonly Archive[];
+  readonly runnerArchives: readonly Archive[];
+  readonly members: ReadonlyArray<{ readonly archive: string; readonly members: readonly Member[] }>;
+};
+
+const runnerFile = (arch: string) => `actions-runner-linux-${arch}-${RUNNER_VERSION}.tar.gz`;
+const nodeRoot = (version: string, arch: string) => `node-v${version}-linux-${arch}`;
+const external = (runtime: string) => `./externals/${runtime}/bin/node`;
+const targets = architectures.flatMap((arch) => [
+  { arch, runtime: undefined, file: runnerFile(arch) },
+  ...runtimes.map((runtime) => ({ arch, runtime, file: `${nodeRoot(NODE_VERSIONS[runtime], arch)}.tar.gz` })),
+]);
 
 /** Pure offline projection of reviewed upstream receipts. Never download during codegen. */
-export const buildGithubActionsPins = () => {
-  const artifacts = [...inputs.nodeArchives, ...inputs.runnerArchives]
-    .map((receipt) => {
-      const runner = receipt.file.startsWith("actions-runner-");
-      const arch = receipt.file.includes("-arm64") ? "arm64" : "x64";
-      const runtime = receipt.file.includes("20.20.2") ? "node20" : "node24";
-      return {
-        id: receipt.file,
-        filename: receipt.file,
-        kind: runner ? "runner-archive" : "node-archive",
-        os: "linux",
-        arch,
-        libc: "glibc",
-        version: runner ? RUNNER_VERSION : NODE_VERSIONS[runtime],
-        url: receipt.url,
-        checksumSourceUrl: runner
-          ? `https://github.com/actions/runner/releases/tag/v${RUNNER_VERSION}`
-          : `https://nodejs.org/dist/v${NODE_VERSIONS[runtime]}/SHASUMS256.txt`,
-        sha256: receipt.sha256,
-        sizeBytes: receipt.sizeBytes,
-        archive: "tar.gz",
-        noticeIds: runner ? ["runner", "node20", "node24"] : [runtime],
-      };
-    })
-    .sort((a, b) => a.id.localeCompare(b.id));
-  const nodeRuntimes = (["node20", "node24"] as const)
+export const buildGithubActionsPins = (inputs: Inputs = reviewed) => {
+  if (
+    inputs.members.length !== targets.length ||
+    inputs.nodeArchives.length + inputs.runnerArchives.length !== targets.length
+  )
+    return Effect.fail(pinError("invalid-catalog"));
+  const artifacts = [];
+  const memberIndex = new Map<string, readonly Member[]>();
+  for (const { arch, runtime, file } of targets) {
+    const runner = runtime === undefined;
+    const version = runner ? RUNNER_VERSION : NODE_VERSIONS[runtime];
+    const receipt = (runner ? inputs.runnerArchives : inputs.nodeArchives).find(
+      (entry) => entry.file === file,
+    );
+    const members = inputs.members.find((entry) => entry.archive === file)?.members;
+    // Listener and Alpine receipts document the upstream runner layout only.
+    const allowed = runner
+      ? [
+          "./bin/Runner.Listener",
+          ...runtimes.map(external),
+          ...(arch === "x64" ? runtimes.map((id) => external(`${id}_alpine`)) : []),
+        ]
+      : [`${nodeRoot(version, arch)}/bin/node`];
+    if (
+      !receipt ||
+      !members ||
+      new Set(members.map(({ member }) => member)).size !== members.length ||
+      members.some(({ member }) => !allowed.includes(member))
+    )
+      return Effect.fail(pinError("invalid-catalog"));
+    memberIndex.set(file, members);
+    artifacts.push({
+      id: file,
+      filename: file,
+      kind: runner ? "runner-archive" : "node-archive",
+      os: "linux",
+      arch,
+      libc: "glibc",
+      version,
+      url: receipt.url,
+      checksumSourceUrl: runner
+        ? `https://github.com/actions/runner/releases/tag/v${RUNNER_VERSION}`
+        : `https://nodejs.org/dist/v${version}/SHASUMS256.txt`,
+      sha256: receipt.sha256,
+      sizeBytes: receipt.sizeBytes,
+      archive: "tar.gz",
+      noticeIds: runner ? ["runner", ...runtimes] : [runtime],
+    });
+  }
+  artifacts.sort((a, b) => a.id.localeCompare(b.id));
+  const nodeRuntimes = runtimes
     .flatMap((runtime) =>
-      (["x64", "arm64"] as const).flatMap((arch) =>
+      architectures.flatMap((arch) =>
         (["nodejs", "runner-externals"] as const).map((source) => {
           const version = NODE_VERSIONS[runtime];
-          const artifactId =
-            source === "nodejs"
-              ? `node-v${version}-linux-${arch}.tar.gz`
-              : `actions-runner-linux-${arch}-${RUNNER_VERSION}.tar.gz`;
-          const member =
-            source === "nodejs"
-              ? `node-v${version}-linux-${arch}/bin/node`
-              : `./externals/${runtime}/bin/node`;
-          const binary = inputs.members
-            .find((archive) => archive.archive === artifactId)
-            ?.members.find((entry) => entry.member === member);
+          const artifactId = source === "nodejs" ? `${nodeRoot(version, arch)}.tar.gz` : runnerFile(arch);
+          const member = source === "nodejs" ? `${nodeRoot(version, arch)}/bin/node` : external(runtime);
+          const binary = memberIndex.get(artifactId)?.find((entry) => entry.member === member);
           return {
             id: `${runtime}-linux-${arch}-${source}`,
             runtime,

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { EngineHttpRequest, EngineHttpResponse } from "@lando/container-runtime/engine-api";
-import { APP_LABEL, APP_ROOT_LABEL, SERVICE_LABEL } from "@lando/container-runtime/labels";
+import { APP_LABEL, APP_ROOT_LABEL, PROVIDER_LABEL, SERVICE_LABEL } from "@lando/container-runtime/labels";
 import { ProviderInternalError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -63,6 +63,7 @@ type Container = {
   Id: string;
   Config: { Labels: Record<string, string> | null };
   Mounts: { Type: string; Name?: string }[];
+  State?: { Status: string; Running: boolean; ExitCode?: number } | undefined;
 };
 const volume = "demo-web-app-mount";
 const helper: Container = {
@@ -74,6 +75,7 @@ const writer = (id = "writer-id"): Container => ({
   Id: id,
   Config: { Labels: { [APP_LABEL]: "demo-id", [APP_ROOT_LABEL]: root, [SERVICE_LABEL]: "web" } },
   Mounts: [{ Type: "volume", Name: volume }],
+  State: { Status: "running", Running: true },
 });
 const targets = [{ containerId: helper.Id, volumeName: volume }];
 
@@ -84,6 +86,9 @@ const fake = (initial: Container[]) => {
     failDelete?: string;
     failInspect?: string;
     afterDelete?: () => void;
+    afterStop?: (id: string) => number;
+    beforeList?: () => void;
+    beforeInspect?: (id: string) => void;
     malformedList?: boolean;
   } = {};
   const response = (status: number, body: unknown = {}): EngineHttpResponse => ({
@@ -94,15 +99,24 @@ const fake = (initial: Container[]) => {
     request: (input: EngineHttpRequest) =>
       Effect.sync(() => {
         calls.push(input);
-        if (input.method === "GET" && input.path === "/containers/json?all=true")
+        if (input.method === "GET" && input.path === "/containers/json?all=true") {
+          controls.beforeList?.();
           return response(200, controls.malformedList ? {} : [...containers.keys()].map((Id) => ({ Id })));
+        }
         const match = /^\/containers\/([^/?]+)(.*)$/u.exec(input.path);
         const id = decodeURIComponent(match?.[1] ?? "");
         if (input.method === "GET") {
+          controls.beforeInspect?.(id);
           if (controls.failInspect === id) return response(500);
           return containers.has(id) ? response(200, containers.get(id)) : response(404);
         }
-        if (input.method === "POST") return response(containers.has(id) ? 204 : 404);
+        if (input.method === "POST") {
+          const container = containers.get(id);
+          if (container === undefined) return response(404);
+          if (controls.afterStop !== undefined) return response(controls.afterStop(id));
+          container.State = { Status: "exited", Running: false, ExitCode: 0 };
+          return response(204);
+        }
         if (input.method === "DELETE") {
           if (controls.failDelete === id) return response(500);
           containers.delete(id);
@@ -130,21 +144,135 @@ describe("retained Windows sync writer quiescence", () => {
       remediation: "Restore the managed Podman API connection before destroying retained writers.",
     });
     const result = await Effect.runPromise(
-      quiesceRetainedWindowsSyncWriters({ request: () => Effect.fail(cause) }, plan(), targets).pipe(
-        Effect.result,
-      ),
+      quiesceRetainedWindowsSyncWriters(
+        { request: () => Effect.fail(cause) },
+        plan(),
+        targets,
+        "remove",
+      ).pipe(Effect.result),
     );
     expect(Result.isFailure(result)).toBe(true);
     if (Result.isFailure(result))
       expect(result.failure).toMatchObject({ _tag: "ProviderUnavailableError", cause });
   });
 
+  test("stops an unfinished writer and retains its writable layer and anonymous volume", async () => {
+    const appWriter = writer();
+    appWriter.Mounts.push({ Type: "volume", Name: "anonymous-volume" });
+    const runtime = fake([helper, appWriter]);
+    const result = await Effect.runPromise(
+      quiesceRetainedWindowsSyncWriters(runtime.api, plan(), targets, "stop"),
+    );
+    expect(runtime.mutations().map(({ path }) => path)).toEqual(["/containers/writer-id/stop"]);
+    expect(runtime.containers.get(appWriter.Id)?.Mounts).toEqual(appWriter.Mounts);
+    expect(result).toMatchObject({
+      containers: [{ service: "web", containerId: "writer-id", action: "stopped" }],
+      shutdownObservations: [{ service: "web", containerId: "writer-id", status: "exited", exitCode: 0 }],
+    });
+  });
+
+  test("reports a writer that disappeared between inventory and stop", async () => {
+    const runtime = fake([helper, writer()]);
+    runtime.controls.afterStop = (id) => {
+      runtime.containers.delete(id);
+      return 404;
+    };
+    const result = await Effect.runPromise(
+      quiesceRetainedWindowsSyncWriters(runtime.api, plan(), targets, "stop"),
+    );
+    expect(result).toMatchObject({
+      containers: [{ service: "web", containerId: "writer-id", action: "absent" }],
+      shutdownObservations: [
+        { service: "web", containerId: "writer-id", status: "unknown", reason: "container-absent" },
+      ],
+    });
+    expect(runtime.mutations().map(({ method }) => method)).toEqual(["POST"]);
+  });
+
+  test("keeps the native absence receipt when the writer disappears before the stop request", async () => {
+    const runtime = fake([helper, writer()]);
+    let writerInspections = 0;
+    runtime.controls.beforeInspect = (id) => {
+      if (id === "writer-id" && ++writerInspections === 2) runtime.containers.delete(id);
+    };
+    const result = await Effect.runPromise(
+      quiesceRetainedWindowsSyncWriters(runtime.api, plan(), targets, "stop"),
+    );
+    expect(result.containers).toEqual([{ service: ServiceName.make("web"), action: "absent" }]);
+    expect(result.shutdownObservations).toMatchObject([
+      { service: "web", containerId: "writer-id", status: "unknown", reason: "container-absent" },
+    ]);
+    expect(runtime.mutations()).toEqual([]);
+  });
+
+  test("rejects an idle writer owned by another provider before touching active writers", async () => {
+    const other = writer("foreign");
+    other.State = { Status: "exited", Running: false };
+    other.Config.Labels = { ...other.Config.Labels, [PROVIDER_LABEL]: "docker" };
+    const runtime = fake([helper, writer(), other]);
+    const result = await Effect.runPromiseExit(
+      quiesceRetainedWindowsSyncWriters(runtime.api, plan(), targets, "stop"),
+    );
+    expect(Exit.isFailure(result)).toBe(true);
+    expect(runtime.mutations()).toEqual([]);
+  });
+
+  test.each(["created", "exited"])("verifies a %s writer without stopping it again", async (status) => {
+    const idle = writer();
+    idle.State = { Status: status, Running: false };
+    const unrelated = writer("other");
+    unrelated.Mounts = [];
+    const runtime = fake([helper, idle, unrelated]);
+    const result = await Effect.runPromise(
+      quiesceRetainedWindowsSyncWriters(runtime.api, plan(), targets, "stop"),
+    );
+    expect(runtime.mutations()).toEqual([]);
+    expect(result.containers).toEqual([]);
+    expect(runtime.containers.get("writer-id")?.State).toEqual(idle.State);
+  });
+
+  for (const state of ["running", "unknown", "restarted", "replacement"] as const) {
+    test(`retained stop fails closed when the writer is ${state} after stop`, async () => {
+      const runtime = fake([helper, writer()]);
+      if (state === "running") runtime.controls.afterStop = () => 204;
+      if (state === "unknown") {
+        runtime.controls.afterStop = (id) => {
+          const container = runtime.containers.get(id);
+          if (container !== undefined) container.State = undefined;
+          return 204;
+        };
+      }
+      if (state === "restarted" || state === "replacement") {
+        runtime.controls.beforeList = () => {
+          if (runtime.mutations().length === 0) return;
+          const id = state === "restarted" ? "writer-id" : "replacement-id";
+          runtime.containers.delete("writer-id");
+          runtime.containers.set(id, writer(id));
+        };
+      }
+      expect(
+        Exit.isFailure(
+          await Effect.runPromiseExit(
+            quiesceRetainedWindowsSyncWriters(runtime.api, plan(), targets, "stop"),
+          ),
+        ),
+      ).toBe(true);
+      expect(runtime.mutations().map(({ path }) => path)).toEqual(["/containers/writer-id/stop"]);
+    });
+  }
+
   test("removes exact app writer IDs and leaves helpers and unrelated containers intact", async () => {
     const unrelated = writer("unrelated-id");
     unrelated.Config.Labels = null;
     unrelated.Mounts = [];
     const runtime = fake([helper, writer(), unrelated]);
-    await Effect.runPromise(quiesceRetainedWindowsSyncWriters(runtime.api, plan(), targets));
+    const result = await Effect.runPromise(
+      quiesceRetainedWindowsSyncWriters(runtime.api, plan(), targets, "remove"),
+    );
+    expect(result).toMatchObject({
+      containers: [{ service: "web", containerId: "writer-id", action: "removed" }],
+      shutdownObservations: [{ service: "web", containerId: "writer-id", status: "exited", exitCode: 0 }],
+    });
     expect([...runtime.containers.keys()]).toEqual(["helper-id", "unrelated-id"]);
     expect(runtime.mutations().map(({ path }) => path)).toEqual([
       "/containers/writer-id/stop",
@@ -163,7 +291,7 @@ describe("retained Windows sync writer quiescence", () => {
       if (kind === "unlabeled") foreign.Config.Labels = null;
       const runtime = fake([helper, writer(), foreign]);
       const result = await Effect.runPromiseExit(
-        quiesceRetainedWindowsSyncWriters(runtime.api, plan(), targets),
+        quiesceRetainedWindowsSyncWriters(runtime.api, plan(), targets, "remove"),
       );
       expect(Exit.isFailure(result)).toBe(true);
       expect(runtime.mutations()).toEqual([]);
@@ -172,7 +300,9 @@ describe("retained Windows sync writer quiescence", () => {
 
   test("partial preparation with an owned volume but no helper can quiesce its writers", async () => {
     const runtime = fake([writer()]);
-    await Effect.runPromise(quiesceRetainedWindowsSyncWriters(runtime.api, plan(), [{ volumeName: volume }]));
+    await Effect.runPromise(
+      quiesceRetainedWindowsSyncWriters(runtime.api, plan(), [{ volumeName: volume }], "remove"),
+    );
     expect(runtime.containers.size).toBe(0);
   });
 
@@ -181,7 +311,9 @@ describe("retained Windows sync writer quiescence", () => {
     foreign.Config.Labels = null;
     const runtime = fake([foreign]);
     expect(
-      Exit.isFailure(await Effect.runPromiseExit(quiesceRetainedWindowsSyncWriters(runtime.api, plan(), []))),
+      Exit.isFailure(
+        await Effect.runPromiseExit(quiesceRetainedWindowsSyncWriters(runtime.api, plan(), [], "remove")),
+      ),
     ).toBe(true);
     expect(runtime.mutations()).toEqual([]);
   });
@@ -193,7 +325,9 @@ describe("retained Windows sync writer quiescence", () => {
     const runtime = fake([helper, writer(), foreign]);
     expect(
       Exit.isFailure(
-        await Effect.runPromiseExit(quiesceRetainedWindowsSyncWriters(runtime.api, plan(), targets)),
+        await Effect.runPromiseExit(
+          quiesceRetainedWindowsSyncWriters(runtime.api, plan(), targets, "remove"),
+        ),
       ),
     ).toBe(true);
     expect(runtime.mutations()).toEqual([]);
@@ -205,7 +339,9 @@ describe("retained Windows sync writer quiescence", () => {
     const runtime = fake([changed, writer()]);
     expect(
       Exit.isFailure(
-        await Effect.runPromiseExit(quiesceRetainedWindowsSyncWriters(runtime.api, plan(), targets)),
+        await Effect.runPromiseExit(
+          quiesceRetainedWindowsSyncWriters(runtime.api, plan(), targets, "remove"),
+        ),
       ),
     ).toBe(true);
     expect(runtime.mutations()).toEqual([]);
@@ -218,7 +354,9 @@ describe("retained Windows sync writer quiescence", () => {
       else runtime.controls.failInspect = "writer-id";
       expect(
         Exit.isFailure(
-          await Effect.runPromiseExit(quiesceRetainedWindowsSyncWriters(runtime.api, plan(), targets)),
+          await Effect.runPromiseExit(
+            quiesceRetainedWindowsSyncWriters(runtime.api, plan(), targets, "remove"),
+          ),
         ),
       ).toBe(true);
       expect(runtime.mutations()).toEqual([]);
@@ -230,12 +368,14 @@ describe("retained Windows sync writer quiescence", () => {
     runtime.controls.failDelete = "writer-id";
     expect(
       Exit.isFailure(
-        await Effect.runPromiseExit(quiesceRetainedWindowsSyncWriters(runtime.api, plan(), targets)),
+        await Effect.runPromiseExit(
+          quiesceRetainedWindowsSyncWriters(runtime.api, plan(), targets, "remove"),
+        ),
       ),
     ).toBe(true);
     expect(runtime.containers.has("helper-id")).toBe(true);
     runtime.controls.failDelete = "";
-    await Effect.runPromise(quiesceRetainedWindowsSyncWriters(runtime.api, plan(), targets));
+    await Effect.runPromise(quiesceRetainedWindowsSyncWriters(runtime.api, plan(), targets, "remove"));
     expect([...runtime.containers.keys()]).toEqual(["helper-id"]);
   });
 
@@ -246,7 +386,9 @@ describe("retained Windows sync writer quiescence", () => {
     };
     expect(
       Exit.isFailure(
-        await Effect.runPromiseExit(quiesceRetainedWindowsSyncWriters(runtime.api, plan(), targets)),
+        await Effect.runPromiseExit(
+          quiesceRetainedWindowsSyncWriters(runtime.api, plan(), targets, "remove"),
+        ),
       ),
     ).toBe(true);
     expect(runtime.containers.has("replacement-id")).toBe(true);
@@ -258,14 +400,16 @@ describe("retained Windows sync writer quiescence", () => {
     for (const supplied of [targets.concat(targets), [{ volumeName: "foreign" }]]) {
       expect(
         Exit.isFailure(
-          await Effect.runPromiseExit(quiesceRetainedWindowsSyncWriters(runtime.api, plan(), supplied)),
+          await Effect.runPromiseExit(
+            quiesceRetainedWindowsSyncWriters(runtime.api, plan(), supplied, "remove"),
+          ),
         ),
       ).toBe(true);
     }
     expect(
       Exit.isFailure(
         await Effect.runPromiseExit(
-          quiesceRetainedWindowsSyncWriters(runtime.api, { ...plan(), fileSync: [] }, targets),
+          quiesceRetainedWindowsSyncWriters(runtime.api, { ...plan(), fileSync: [] }, targets, "remove"),
         ),
       ),
     ).toBe(true);

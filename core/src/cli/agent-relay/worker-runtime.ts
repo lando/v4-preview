@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { withTeardownStorage } from "@lando/container-runtime/provider-assembly";
 import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
 import {
   type AgentRelayOptions,
@@ -143,22 +144,35 @@ export const scopedAgentRelayWorker = Effect.fn("AgentRelay.scopedWorker")(funct
           metadata: { resolvedAt: yield* DateTime.now, source: input.app.root, runtime: 4 },
         };
         const provider = yield* registry.select(plan).pipe(mapFailures(workerError("bridge")));
+        const approvedStorage = input.approvedStorage;
+        if (approvedStorage !== undefined) {
+          const current = yield* provider.readEngineIdentity ?? Effect.succeed(undefined);
+          if (provider.id !== plan.provider || current?.fingerprint !== approvedStorage.fingerprint)
+            return yield* Effect.fail(
+              workerError("bridge")(
+                new Error("The selected provider could not prove the approved storage marker."),
+              ),
+            );
+        }
         if (provider.openAgentSocketBridge === undefined)
           return yield* Effect.fail(workerError("bridge")(undefined));
         const upstream = yield* Schema.decodeUnknownEffect(AgentSocketUpstream)({
           ...relay.address,
           ...(token === undefined ? {} : { token }),
         }).pipe(mapFailures(workerError("broker")));
-        return yield* provider
-          .openAgentSocketBridge({
+        return yield* withTeardownStorage(
+          approvedStorage === undefined
+            ? undefined
+            : { providerId: plan.provider, identity: approvedStorage },
+          provider.openAgentSocketBridge({
             appId: input.plan.id,
             appRoot: input.app.root,
             sessionId: identity.sessionId,
             kind: input.kind,
             upstream,
             socketName: input.socketName,
-          })
-          .pipe(mapFailures(workerError("bridge")));
+          }),
+        ).pipe(mapFailures(workerError("bridge")));
       }),
     ),
     Match.exhaustive,

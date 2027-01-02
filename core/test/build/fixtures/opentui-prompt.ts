@@ -42,6 +42,17 @@ const closeSpawnStdin = async (proc: { readonly stdin: { end(): unknown } }): Pr
   }
 };
 
+const promptPollMs = 20;
+const promptPollAttempts = 500;
+
+const waitForPromptOrExit = async (isReady: () => boolean): Promise<boolean> => {
+  for (let attempt = 0; attempt < promptPollAttempts; attempt += 1) {
+    if (isReady()) return true;
+    await Bun.sleep(promptPollMs);
+  }
+  return isReady();
+};
+
 export const runPrompt = async (
   command: ReadonlyArray<string>,
   cwd: string,
@@ -49,6 +60,12 @@ export const runPrompt = async (
   env: NodeJS.ProcessEnv,
 ): Promise<string> => {
   let output = "";
+  let exited = false;
+  const markExited = () => {
+    exited = true;
+  };
+  const isReady = () => exited || output.includes("╭") || output.includes("(value or index):");
+  let ready: boolean;
   if (process.platform === "win32") {
     const winpty = resolve(process.env.ProgramFiles ?? "C:/Program Files", "Git/usr/bin/winpty.exe");
     if (!(await Bun.file(winpty).exists())) throw new Error(`Missing Git for Windows PTY helper: ${winpty}`);
@@ -71,14 +88,8 @@ export const runPrompt = async (
     };
     const stdout = consumeOutput(proc.stdout);
     const stderr = consumeOutput(proc.stderr);
-    let exited = false;
-    const completion = proc.exited.then(() => {
-      exited = true;
-    });
-    for (let attempt = 0; attempt < 500; attempt += 1) {
-      if (exited || output.includes("╭") || output.includes("(value or index):")) break;
-      await Bun.sleep(20);
-    }
+    const completion = proc.exited.then(markExited);
+    ready = await waitForPromptOrExit(isReady);
     try {
       if (!exited) await terminateWindowsProcessTree(proc);
     } catch (cause) {
@@ -103,20 +114,19 @@ export const runPrompt = async (
         },
       },
     });
-    let exited = false;
-    const completion = proc.exited.then(() => {
-      exited = true;
-    });
+    const completion = proc.exited.then(markExited);
     try {
-      for (let attempt = 0; attempt < 500; attempt += 1) {
-        if (exited || output.includes("╭") || output.includes("(value or index):")) break;
-        await Bun.sleep(20);
-      }
+      ready = await waitForPromptOrExit(isReady);
     } finally {
       proc.terminal?.close();
       if (!exited) proc.kill("SIGKILL");
       await completion;
     }
+  }
+  if (!ready) {
+    throw new Error(
+      `PTY command showed no prompt and did not exit within ${promptPollMs * promptPollAttempts} ms.`,
+    );
   }
   return output.replaceAll("\r\n", "\n");
 };

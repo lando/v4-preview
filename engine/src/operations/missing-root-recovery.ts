@@ -86,7 +86,7 @@ export const prepareRecoveryOwners = Effect.fnUntraced(function* (root: Absolute
     return {
       outcome: "retained" as const,
       reason:
-        "A snapshot does not match its image reference. Restore the original records and retry apps:gc.",
+        "Kept the backups because a native snapshot's reference or original storage identity cannot be verified; a matching image alone cannot prove its origin.",
     };
   if (recordingOwners.size === 0) return;
   yield* readTeardownSeed(root);

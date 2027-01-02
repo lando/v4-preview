@@ -322,6 +322,25 @@ export const makeTraefikRouterService = (
       wait: "operation",
       resource: "the router configuration",
     });
+  const withdraw = (owner: AppRouteOwner, mode: "normal" | "host-files") =>
+    guardRouterMutation(
+      Effect.gen(function* () {
+        yield* requireOwnedRouteFile(dependencies, owner);
+        const appKey = owner.ownerKey;
+        const file = routeFile(dependencies.paths, owner);
+        const hadRouteFile = mode === "normal" && (yield* dependencies.fileSystem.exists(file));
+        if (dependencies.paths.platform === "win32") {
+          yield* invalidateAcknowledgement(dependencies.stateStore, appKey);
+        }
+        yield* Effect.uninterruptible(dependencies.fileSystem.remove(file));
+        yield* removeAppCertificates(dependencies, owner);
+        routes.delete(appKey);
+        if (mode === "normal") {
+          if (hadRouteFile) pendingReload.add(appKey);
+          if (pendingReload.has(appKey)) yield* reloadWindowsRouter(appKey);
+        }
+      }),
+    ).pipe(mapFailures((cause) => proxyError("route removal", cause)));
   const { loopbackForwarder, paths } = dependencies;
   const root = paths.platform === "darwin" ? paths.userDataRoot : undefined;
   const mac =
@@ -477,26 +496,8 @@ export const makeTraefikRouterService = (
         },
         (effect, _nextRoutes, owner) => effect.pipe(mapFailures((cause) => applyError(owner.id, cause))),
       ),
-      removeRoutes: Effect.fn("RouterService.removeRoutes")(
-        (owner) => {
-          const remove = Effect.gen(function* () {
-            yield* requireOwnedRouteFile(dependencies, owner);
-            const appKey = owner.ownerKey;
-            const file = routeFile(dependencies.paths, owner);
-            const hadRouteFile = yield* dependencies.fileSystem.exists(file);
-            if (dependencies.paths.platform === "win32") {
-              yield* invalidateAcknowledgement(dependencies.stateStore, appKey);
-            }
-            yield* Effect.uninterruptible(dependencies.fileSystem.remove(file));
-            yield* removeAppCertificates(dependencies, owner);
-            routes.delete(appKey);
-            if (hadRouteFile) pendingReload.add(appKey);
-            if (pendingReload.has(appKey)) yield* reloadWindowsRouter(appKey);
-          });
-          return guardRouterMutation(remove);
-        },
-        mapFailures((cause) => proxyError("route removal", cause)),
-      ),
+      removeRoutes: Effect.fn("RouterService.removeRoutes")((owner) => withdraw(owner, "normal")),
+      removeRouteFiles: Effect.fn("RouterService.removeRouteFiles")((owner) => withdraw(owner, "host-files")),
       // The global app reads the applied apps inside this lock, so concurrent operations cannot
       // apply an older picture of which apps exist.
       reconcileAppNetworks: Effect.fn("RouterService.reconcileAppNetworks")(

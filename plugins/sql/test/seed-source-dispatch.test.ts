@@ -40,14 +40,23 @@ import { sourcePlan } from "./support/source-plan.ts";
 
 afterEach(cleanupSqlTestDeps);
 
-test("db:seed reads defaults from the selected applied source, retaining redacted source failures", async () => {
+const sourceScenarios = ["source query fails", "source engine changed"] as const;
+
+test.each(sourceScenarios)("db:seed when the %s", async (scenario) => {
   const fixture = makeSqlTestDeps({ password: "target-secret" });
-  const origin = appliedPlanRecord(sourcePlan("/shop", "mysql:8.4", ["reports"]));
+  const engine = (marker: "a" | "b") => ({
+    fingerprint: `podman-storage-v1:${marker.repeat(64)}`,
+    endpoint: "unix:///managed/podman.sock",
+  });
+  const engineIdentity = engine("a");
+  let currentEngine = engineIdentity;
+  const origin = appliedPlanRecord({ ...sourcePlan("/shop", "mysql:8.4", ["reports"]), engineIdentity });
   const database = ServiceName.make("database");
   const target = appliedPlanRecord({
     ...sourcePlan(fixture.root),
     id: AppId.make("sql-app"),
     name: "sql-app",
+    engineIdentity,
     services: {
       [database]: makeServicePlanFixture({
         name: database,
@@ -72,6 +81,8 @@ test("db:seed reads defaults from the selected applied source, retaining redacte
   const provider: RuntimeProviderShape = {
     ...makeTestRuntimeProvider(),
     id: origin.provider,
+    engineIdentity,
+    readEngineIdentity: Effect.sync(() => currentEngine),
     inspect: ({ app, service }) =>
       Effect.succeed({
         app,
@@ -128,7 +139,12 @@ test("db:seed reads defaults from the selected applied source, retaining redacte
       makeTestRuntimeProviderRegistry({
         select: () => Effect.succeed(provider),
         resolveAppliedPlan: () => Effect.succeed(target),
-        readAppliedPlanStrict: ({ id }) => Effect.succeed(id === origin.id ? origin : target),
+        readAppliedPlanStrict: ({ id }) =>
+          Effect.sync(() => {
+            if (id !== origin.id) return target;
+            if (scenario === "source engine changed") currentEngine = engine("b");
+            return origin;
+          }),
       }),
     ),
     Layer.succeed(DataMover, mover.service),
@@ -160,6 +176,15 @@ test("db:seed reads defaults from the selected applied source, retaining redacte
       .pipe(Effect.provide(layers), Effect.result),
   );
 
+  expect(await Effect.runPromise(mover.reads())).toEqual([]);
+  expect(await Effect.runPromise(mover.transfers())).toEqual([]);
+  if (scenario === "source engine changed") {
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "AppPlacementError", app: { id: origin.id } },
+    });
+    return;
+  }
   if (!Result.isFailure(result)) throw new Error("Expected the source database defaults query to fail");
   if (!(result.failure instanceof SqlCommandFailedError))
     throw new Error("Unexpected seed failure", { cause: result.failure });
@@ -170,6 +195,4 @@ test("db:seed reads defaults from the selected applied source, retaining redacte
     remediation: expect.stringContaining("lando db:seed"),
   });
   expect(JSON.stringify(result.failure)).not.toContain("not safe to retain");
-  expect(await Effect.runPromise(mover.reads())).toEqual([]);
-  expect(await Effect.runPromise(mover.transfers())).toEqual([]);
 });

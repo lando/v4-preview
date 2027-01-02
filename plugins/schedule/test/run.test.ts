@@ -31,6 +31,7 @@ import {
   type PlannedService,
   engineIdentity as identity,
   scheduleAppPlan,
+  storageIdentity,
 } from "./applied-plan-fixture.ts";
 
 const appRoot = AbsolutePath.make("/tmp/schedule-run");
@@ -121,6 +122,7 @@ const makeRuntime = (
     readonly recordedRoot?: AbsolutePath;
     readonly recordedEngine?: EngineIdentity;
     readonly engineIdentity?: EngineIdentity;
+    readonly readEngineIdentity?: RuntimeProviderShape["readEngineIdentity"];
     readonly omitExit?: boolean;
     readonly ended?: { readonly state: "running" | "exited" };
   } = {},
@@ -133,6 +135,7 @@ const makeRuntime = (
     ...TestRuntimeProvider,
     id: String(plan.provider),
     ...(options.engineIdentity === undefined ? {} : { engineIdentity: options.engineIdentity }),
+    ...(options.readEngineIdentity === undefined ? {} : { readEngineIdentity: options.readEngineIdentity }),
     execStream: (target, command) =>
       Stream.suspend(() => {
         execs.push({ target, command });
@@ -247,6 +250,16 @@ describe("schedule:run", () => {
 
     expect(result.exitCode).toBe(0);
     expect(runtime.execs).toHaveLength(1);
+  });
+
+  test("runs a job when the managed engine proves ownership on demand", async () => {
+    const recordedEngine = storageIdentity("a");
+    const runtime = makeRuntime({
+      recordedEngine,
+      readEngineIdentity: Effect.succeed(recordedEngine),
+    });
+
+    expect(await runtime.run("ok")).toMatchObject({ name: "ok", exitCode: 0 });
   });
 
   test("runs a job when the applied record names the canonical form of the app root", async () => {

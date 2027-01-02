@@ -150,7 +150,14 @@ export const createContext = (site: ContextSite, facts: ContextFacts): data.Dict
   if (!(converted instanceof data.Dictionary)) throw new ExpressionLimit();
   const values = new Map(converted.pairs().map(({ key, value }) => [key, value]));
   if (values.has("needs") && facts.needs !== undefined) values.set("needs", needsData(facts.needs));
-  for (const root of facts.open ?? []) {
+  const open = Object.getOwnPropertyDescriptor(facts, "open");
+  if (open !== undefined && !("value" in open)) throw new ExpressionLimit();
+  const roots: unknown = open?.value;
+  if (roots === undefined) return new LazyContext(policies[site], values);
+  if (!Array.isArray(roots)) throw new ExpressionLimit();
+  expressionDataFromUnknownSync(roots);
+  for (const root of new Set(roots)) {
+    if (root !== "github" && root !== "vars") throw new ExpressionLimit();
     if (!(policies[site] as readonly string[]).includes(root)) continue;
     const value = values.get(root);
     values.set(

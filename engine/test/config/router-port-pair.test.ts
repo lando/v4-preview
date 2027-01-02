@@ -147,25 +147,52 @@ describe("global config router port pair validation", () => {
     expect(await readFile(file, "utf8")).toBe(before);
   });
 
-  test("config set warns instead of failing when the clash comes from an env override", async () => {
+  test.each([
+    { phase: "positional write", changed: true },
+    { phase: "private preview", redactValue: true, dryRun: true, changed: true },
+    { phase: "private write", redactValue: true, changed: true },
+    { phase: "private no-op", redactValue: true, changed: false },
+  ])("config set $phase warns about the env override clash", async ({ dryRun, redactValue, changed }) => {
     const file = join(root, "config.yml");
-    await writeFile(file, "defaultRenderer: plain\n");
+    const value = redactValue ? "31873" : "8080";
+    const prefix = redactValue ? "# keep\n" : "defaultRenderer: plain\n";
+    const before = redactValue ? `${prefix}router:\n  httpPort: 8080\n` : prefix;
+    const after = `${prefix}router:\n  httpPort: ${value}\n`;
+    await writeFile(file, changed ? before : after);
     const { result, warnings } = await run(
-      { subcommand: "set", key: "router.httpPort", value: "8080" },
-      { LANDO_ROUTER_HTTPS_PORT: "8080" },
+      {
+        subcommand: "set",
+        key: "router.httpPort",
+        value,
+        ...(redactValue && { redactValue }),
+        ...(dryRun && { dryRun }),
+      },
+      { LANDO_ROUTER_HTTPS_PORT: value },
     );
+
     expect(Result.isSuccess(result)).toBe(true);
-    expect(await readFile(file, "utf8")).toContain("httpPort: 8080");
+    if (Result.isSuccess(result)) {
+      expect(result.success).toMatchObject({ changed, dryRun: dryRun ?? false });
+      expect(result.success).not.toHaveProperty("value");
+    }
+    expect(await readFile(file, "utf8")).toBe(dryRun ? before : after);
     expect(warnings).toMatchObject([
       {
         code: "LANDO_CONFIG_OTHER_SOURCE_INVALID",
+        remediation: expect.stringContaining("LANDO_ROUTER_HTTPS_PORT"),
         issues: [
           {
             path: ["router", "httpsPort"],
-            source: { layer: "env", variable: "LANDO_ROUTER_HTTPS_PORT" },
+            source: { layer: "env", variable: "LANDO_ROUTER_HTTPS_PORT", path: ["router", "httpsPort"] },
           },
         ],
       },
     ]);
+    const issue = warnings[0]?.issues?.[0];
+    for (const key of ["router.httpPort", "router.httpsPort"]) {
+      expect(issue?.message).toContain(key);
+      expect(issue?.suggestion).toContain(key);
+    }
+    if (redactValue) expect(JSON.stringify(warnings)).not.toContain(value);
   });
 });

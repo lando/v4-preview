@@ -731,6 +731,67 @@ version: 1.0.0
       }),
   },
   {
+    id: "reviewed-index-retry-after",
+    reason:
+      "Retry transient reviewed-index 429 responses within budget and fail fast with retryAfterMs above it.",
+    tags: ["cli", "template"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const counts = new Map<string, number>();
+        const { origin, env } = yield* serveTrusted(context.testDir, (request) => {
+          const { pathname } = new URL(request.url);
+          const count = (counts.get(pathname) ?? 0) + 1;
+          counts.set(pathname, count);
+          if (pathname === "/retry.json") {
+            return count === 1
+              ? new Response("rate limited", { status: 429, headers: { "retry-after": "1" } })
+              : Response.json({ schemaVersion: 1, entries: [] });
+          }
+          return new Response("rate limited", { status: 429, headers: { "retry-after": "30" } });
+        });
+
+        const retried = yield* context.runCli(
+          [
+            "create",
+            "index:missing-demo",
+            "--index-url",
+            `${origin}/retry.json`,
+            "--describe",
+            "--format=json",
+          ],
+          { env },
+        );
+        expect(retried.exitCode).toBe(1);
+        expect(counts.get("/retry.json")).toBe(2);
+        expect(JSON.parse(retried.stdout).error).toMatchObject({
+          _tag: "TemplateSourceError",
+          kind: "index-missing",
+        });
+
+        const overBudget = yield* context.runCli(
+          [
+            "create",
+            "index:missing-demo",
+            "--index-url",
+            `${origin}/over-budget.json`,
+            "--describe",
+            "--format=json",
+          ],
+          { env },
+        );
+        expect(overBudget.exitCode).toBe(1);
+        expect(counts.get("/over-budget.json")).toBe(1);
+        expect(JSON.parse(overBudget.stdout).error).toMatchObject({
+          _tag: "TemplateSourceError",
+          kind: "index-unavailable",
+          reason: "http-status",
+          retryAfterMs: 30_000,
+          remediation: expect.stringContaining("wait 30 seconds"),
+        });
+      }),
+  },
+  {
     tags: ["cli", "template"],
     layer: "scenario",
     platforms: ["linux", "darwin"],
@@ -4656,6 +4717,56 @@ includes:
               `name: project\nservices: {web: {image: alpine}}\n${config}\n`,
             ),
           );
+          const plan = yield* runJson(expectedExit, ["create", template, "--add", "--dry-run"], project);
+          if (expectedExit === 1) expect(plan.error._tag).toBe("TemplatePolicyError");
+          else expect(plan.result.lando.fragments).toEqual([{ path: ".lando/adjust.yml", included: false }]);
+        }
+      }),
+  },
+  {
+    id: "add-mode-opaque-host-task-defaults",
+    reason: "Refuse a proven change to inherited host settings even when another task field is malformed.",
+    tags: ["template", "add"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const runJson = runAddCaseCli(context);
+        const template = join(context.testDir, "adjust");
+        const project = join(context.testDir, "project");
+        yield* Effect.promise(async () => {
+          await mkdir(template);
+          await mkdir(project);
+        });
+        for (const [task, expectedExit, fragment = "{dir: /work}", defaults = "{}"] of [
+          ["{service: ':host', cmd: echo deploy, vars: bad}", 1],
+          ["{cmds: [{service: ':host', cmd: echo deploy}], vars: bad}", 1],
+          ["{service: ':host', cmd: echo deploy, dir: /own, vars: bad}", 0],
+          ["{cmds: [{service: ':host', cmd: echo deploy, dir: /own}], vars: bad}", 0],
+          ["{service: ':host', cmd: echo deploy, dir: false, vars: bad}", 0],
+          ["{service: ':host', cmd: echo deploy, disabled: true, vars: bad}", 0],
+          ["{service: web, cmd: echo deploy, vars: bad}", 0],
+          ["{service: ':host', cmd: echo deploy, vars: bad}", 0, "{service: web}"],
+          ["disabled", 0, "{dir: /work}", "{service: ':host'}"],
+          ["{service: ':host', cmds: [''], vars: bad}", 0],
+          ["{service: ':host', cmds: [{cmd: ' '}], vars: bad}", 0],
+          ["{service: ':host', cmd: echo deploy, env: {BROKEN: null}}", 1, "{env: {STAGE: new}}"],
+          ["{service: ':host', cmd: echo deploy, vars: {BROKEN: []}}", 1, "{vars: {STAGE: new}}"],
+          ["{service: ':host', cmd: echo deploy, vars: bad}", 1, "{env: {STAGE: new}}"],
+          ["{service: ':host', cmd: echo deploy, vars: bad, env: {STAGE: own}}", 0, "{env: {STAGE: new}}"],
+          ["{service: ':host', cmd: echo deploy, vars: bad}", 0, "{env: {STAGE: '1'}}", "{env: {STAGE: 1}}"],
+          ["{service: ':host', cmd: echo deploy, env: bad}", 1, "{vars: {STAGE: new}}"],
+          ["{service: ':host', cmd: echo deploy, env: bad, vars: {STAGE: own}}", 0, "{vars: {STAGE: new}}"],
+        ] as const) {
+          yield* Effect.promise(async () => {
+            await writeFile(
+              join(template, "template.yml"),
+              `id: adjust\ntitle: Adjust\ndescription: Changes a tooling default\nversion: 1.0.0\ntarget: existing\nlando:\n  fragment:\n    toolingDefaults: ${fragment}\n`,
+            );
+            await writeFile(
+              join(project, ".lando.yml"),
+              `name: project\nservices: {web: {image: alpine}}\ntoolingDefaults: ${defaults}\ntooling: {deploy: ${task}}\n`,
+            );
+          });
           const plan = yield* runJson(expectedExit, ["create", template, "--add", "--dry-run"], project);
           if (expectedExit === 1) expect(plan.error._tag).toBe("TemplatePolicyError");
           else expect(plan.result.lando.fragments).toEqual([{ path: ".lando/adjust.yml", included: false }]);

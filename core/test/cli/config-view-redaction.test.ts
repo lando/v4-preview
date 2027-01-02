@@ -40,7 +40,7 @@ const runtime = Layer.succeed(GlobalConfigSources, {
   sources: { user: false, env: false },
 });
 
-test("config collection distinguishes env maps from structural metadata and scalar set results", () => {
+test("config collection distinguishes env maps from structural metadata in views and selections", () => {
   const config = {
     defaultSecretStore: "env",
     tokenFile: "./token.txt",
@@ -69,26 +69,27 @@ test("config collection distinguishes env maps from structural metadata and scal
     "root-private",
     "api-private",
   ]);
-  expect(configRedactionTokens({ key: "defaultSecretStore", value: "env" })).toEqual([]);
-  expect(
-    configRedactionTokens({ key: "serviceDefaults.environment.stripeSecretKey", value: "set-private" }),
-  ).toContain("set-private");
-  expect(configRedactionTokens({ key: "plugin.clientSecret", value: "set-private" })).toContain(
-    "set-private",
-  );
-});
-
-test("marks arbitrary OTLP header names as secrets in scalar set and map get shapes", () => {
+  expect(configRedactionTokens({ subcommand: "get", key: "defaultSecretStore", value: "env" })).toEqual([]);
   expect(
     configRedactionTokens({
-      key: "x-label",
-      value: secret,
-      affectedPaths: ["x-label", "tracing.otlp.headers.x-team"],
+      subcommand: "get",
+      key: "serviceDefaults.environment.stripeSecretKey",
+      value: "selected-private",
     }),
-  ).toContain(secret);
+  ).toContain("selected-private");
   expect(
-    configRedactionTokens({ key: "tracing.otlp.headers.x-team", value: "opaque-set-header-669" }),
-  ).toContain("opaque-set-header-669");
+    configRedactionTokens({ subcommand: "get", key: "plugin.clientSecret", value: "selected-private" }),
+  ).toContain("selected-private");
+});
+
+test("marks arbitrary OTLP header names as secrets in scalar and map selections", () => {
+  expect(
+    configRedactionTokens({
+      subcommand: "get",
+      key: "tracing.otlp.headers.x-team",
+      value: "opaque-get-header-669",
+    }),
+  ).toContain("opaque-get-header-669");
   expect(
     configRedactionTokens({ key: "tracing.otlp.headers", value: { "x-team": "opaque-get-header-669" } }),
   ).toContain("opaque-get-header-669");

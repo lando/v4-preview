@@ -153,6 +153,27 @@ export const parseActionReference = Effect.fn("ActionSource.parseReference")(fun
     source,
   } satisfies RepositoryActionReference;
 });
+export const validateResolvedReference = Effect.fn("ActionSource.validateResolvedReference")(function* (
+  reference: ResolvedRepositoryReference,
+) {
+  const parsed = yield* parseActionReference(
+    `${reference.repository}${reference.subpath ? `/${reference.subpath}` : ""}@${reference.requestedRef}`,
+    reference.source,
+    { origin: reference.origin },
+  );
+  if (
+    parsed.kind !== "repository" ||
+    parsed.repository !== reference.repository ||
+    parsed.origin !== reference.origin ||
+    parsed.subpath !== reference.subpath ||
+    parsed.requestedRef !== reference.requestedRef ||
+    !/^[a-f0-9]{40}$/u.test(reference.commit) ||
+    (parsed.commit !== undefined && parsed.commit !== reference.commit) ||
+    reference.provenance !== (parsed.commit === undefined ? "trusted-fixture" : "immutable-pin")
+  )
+    return yield* sourceError("integrity-mismatch", reference.source);
+  return reference;
+});
 export const resolveFixtureReference = Effect.fn("ActionSource.resolveFixtureReference")(function* (
   referenceInput: RepositoryActionReference,
   resolutionInput?: TrustedFixtureResolution,
@@ -169,11 +190,11 @@ export const resolveFixtureReference = Effect.fn("ActionSource.resolveFixtureRef
   });
   const { reference, resolution } = admitted;
   if (reference.commit !== undefined)
-    return {
+    return yield* validateResolvedReference({
       ...reference,
       commit: reference.commit,
-      provenance: "immutable-pin" as const,
-    } satisfies ResolvedRepositoryReference;
+      provenance: "immutable-pin",
+    });
   if (resolution === undefined) return yield* sourceError("resolver-required", reference.source);
   if (resolution.origin !== reference.origin) return yield* sourceError("origin-mismatch", reference.source);
   if (
@@ -183,9 +204,9 @@ export const resolveFixtureReference = Effect.fn("ActionSource.resolveFixtureRef
     resolution.provenance !== "trusted-fixture"
   )
     return yield* sourceError("integrity-mismatch", reference.source);
-  return {
+  return yield* validateResolvedReference({
     ...reference,
     commit: resolution.commit.toLowerCase(),
-    provenance: "trusted-fixture" as const,
-  } satisfies ResolvedRepositoryReference;
+    provenance: "trusted-fixture",
+  });
 });

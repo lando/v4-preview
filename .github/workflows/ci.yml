@@ -85,6 +85,10 @@ jobs:
         if: startsWith(matrix.platform, 'windows-')
         run: bun run test:selection windows-private-file-access
 
+      - name: Native Windows program lookup tests
+        if: startsWith(matrix.platform, 'windows-')
+        run: bun run test:selection windows-program-lookup
+
       - name: Install BusyBox for shell dialect conformance
         if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends busybox
@@ -100,7 +104,7 @@ jobs:
         if: runner.os != 'Linux'
         run: bun run test:selection staged-create-portable
 
-      - name: Portable Git tests
+      - name: Portable Git and staging tests
         if: runner.os != 'Linux'
         run: bun run test:selection git-portable
 
@@ -216,6 +220,18 @@ jobs:
         uses: ./.github/actions/upload-test-results
         with:
           job-index: ${{ strategy.job-index }}
+
+      - name: Report advisory unit shard observation
+        if: ${{ success() && steps.unit-tests.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          # Reserve five minutes of the 25-minute cap for checkout, observation and cleanup.
+          # This is approximate because setup-ci starts its clock after checkout.
+          [[ $CI_JOB_STARTED_AT =~ ^[1-9][0-9]{9}$ ]] || exit 0
+          elapsed=$(( $(date +%s) - CI_JOB_STARTED_AT ))
+          if (( elapsed >= 0 && elapsed < 1200 )); then
+            timeout -k 2s 15s bun scripts/hybrid-ci.ts observe-hosted ${{ matrix.shard }}/4 2>/dev/null
+          fi
 
   process-signal-tests-darwin:
     needs: [selection]
@@ -472,6 +488,10 @@ jobs:
   guide-scenarios-darwin-arm64:
     needs: [selection, static-checks-platform, container-helper-arm64]
     if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -501,11 +521,11 @@ jobs:
       - name: Run generated guide scenarios
         env:
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
-        run: bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/**
+        run: bun run scripts/test-reporters/run-guide-scenarios.ts --non-live --shard=${{ matrix.shard }}/2
       - name: Report job timing
         if: always()
         run: |
-          echo "::notice title=ci-timing::guide-scenarios-darwin-arm64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
+          echo "::notice title=ci-timing::guide-scenarios-darwin-arm64/shard ${{ matrix.shard }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
       - name: Upload test results
         if: ${{ !cancelled() }}
@@ -687,6 +707,8 @@ jobs:
           prepull-mode: standard
 
       - name: Run e2e smoke guide scenarios
+        # Leave time in the 30-minute job for setup, teardown and failure uploads.
+        timeout-minutes: 22
         env:
           LANDO_GUIDE_E2E: "1"
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
@@ -698,6 +720,7 @@ jobs:
         run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --include-changed --shard=${{ matrix.shard }}/4
 
       - name: Teardown guide e2e provider
+        timeout-minutes: 1
         if: always()
         run: |
           dist/lando poweroff --yes || true
@@ -715,7 +738,7 @@ jobs:
         if: failure()
         run: |
           mkdir -p guide-e2e-provider-diagnostics
-          dist/lando doctor --format json > guide-e2e-provider-diagnostics/doctor.json 2>&1 || true
+          timeout -k 5s 30s dist/lando doctor --format json > guide-e2e-provider-diagnostics/doctor.json 2>&1 || true
           journalctl --no-pager --since "-30 minutes" > guide-e2e-provider-diagnostics/journalctl.log 2>&1 || true
 
       - name: Upload guide scenario transcripts
@@ -1440,6 +1463,8 @@ jobs:
           bun run test:selection provider-capabilities
 
       - name: Run provider integration tests
+        # Reserve diagnostic time for providers without cutting the longer services suites short.
+        timeout-minutes: ${{ matrix.suite == 'providers' && 38 || 50 }}
         env:
           LANDO_PROVIDER_TEST_SUITE: ${{ matrix.suite }}
           LANDO_SCENARIO_E2E_BINARY: ${{ github.workspace }}/dist/lando
@@ -1519,6 +1544,7 @@ jobs:
           bun run test:selection router-refused-ports
 
       - name: Teardown Lando runtime
+        timeout-minutes: 2
         if: always()
         run: |
           dist/lando poweroff --yes || true
@@ -1536,7 +1562,7 @@ jobs:
         if: failure() || cancelled()
         run: |
           mkdir -p provider-diagnostics/test-logs
-          dist/lando doctor --format json > provider-diagnostics/doctor.json 2>&1 || true
+          timeout -k 5s 30s dist/lando doctor --format json > provider-diagnostics/doctor.json 2>&1 || true
           journalctl --no-pager --since "-30 minutes" > provider-diagnostics/journalctl.log 2>&1 || true
           for log in /tmp/lando-provider-test-logs/*.log; do
             test -f "$log" || continue
@@ -1550,8 +1576,8 @@ jobs:
           LP="$LANDO_RT/bin/podman"
           if test -x "$LP"; then
             ldd "$LP" > provider-diagnostics/managed-podman-ldd.txt 2>&1 || true
-            timeout 20 "$LP" --root "$LANDO_RT/storage" --runroot "$LANDO_RT/run" --log-level=debug info > provider-diagnostics/managed-podman-info.log 2>&1 || true
-            timeout 25 "$LP" --root "$LANDO_RT/storage" --runroot "$LANDO_RT/run" --log-level=debug system service --time=10 "unix:///tmp/diag-podman.sock" > provider-diagnostics/managed-podman-service.log 2>&1 || true
+            timeout -k 5s 20s "$LP" --root "$LANDO_RT/storage" --runroot "$LANDO_RT/run" --log-level=debug info > provider-diagnostics/managed-podman-info.log 2>&1 || true
+            timeout -k 5s 25s "$LP" --root "$LANDO_RT/storage" --runroot "$LANDO_RT/run" --log-level=debug system service --time=10 "unix:///tmp/diag-podman.sock" > provider-diagnostics/managed-podman-service.log 2>&1 || true
           fi
 
       - name: Upload provider integration diagnostics
@@ -1573,6 +1599,26 @@ jobs:
         uses: ./.github/actions/upload-test-results
         with:
           job-index: ${{ strategy.job-index }}
+
+  # Builds nothing unless the change affects how a PHP extension builds.
+  php-extension-builds-linux-x64:
+    needs: [selection]
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'providers') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - uses: ./.github/actions/setup-ci
+        with:
+          timing: 'true'
+      - name: Build the PHP extensions this change affects
+        run: bun run scripts/check-php-extensions-build.ts --changed-since HEAD^1
+      - name: Report job timing
+        if: always()
+        run: |
+          echo "::notice title=ci-timing::php-extension-builds-linux-x64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 45m)"
 
   provider-integration-windows-x64:
     needs: [selection, build-windows-x64, runtime-bundle-win32-x64, container-helper]
@@ -1702,7 +1748,7 @@ jobs:
           job-index: ${{ strategy.job-index }}
 
   ci:
-    needs: [selection, static-checks-platform, docs-build, schema-snapshot, library-and-recipe-tests, container-helper, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64, runtime-bundle-linux-arm64, guide-scenarios-linux-x64-runner, guide-e2e-linux-x64-runner, unit-tests-linux-x64-shard, test-isolation-linux-x64, process-signal-tests-darwin, perf-budget-linux-x64, runtime-bundle-win32-x64, build-darwin-arm64, guide-scenarios-darwin-arm64, provider-integration-darwin-arm64, build-darwin-x64, guide-scenarios-darwin-x64, provider-integration-darwin-x64, build-linux-arm64, guide-scenarios-linux-arm64, provider-integration-linux-arm64, build-windows-x64, guide-scenarios-windows-x64, provider-integration-windows-x64, build-windows-arm64, guide-scenarios-windows-arm64, provider-integration-windows-arm64, provider-integration-linux-x64-runner]
+    needs: [selection, static-checks-platform, docs-build, schema-snapshot, library-and-recipe-tests, container-helper, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64, runtime-bundle-linux-arm64, guide-scenarios-linux-x64-runner, guide-e2e-linux-x64-runner, unit-tests-linux-x64-shard, test-isolation-linux-x64, process-signal-tests-darwin, perf-budget-linux-x64, runtime-bundle-win32-x64, build-darwin-arm64, guide-scenarios-darwin-arm64, provider-integration-darwin-arm64, build-darwin-x64, guide-scenarios-darwin-x64, provider-integration-darwin-x64, build-linux-arm64, guide-scenarios-linux-arm64, provider-integration-linux-arm64, build-windows-x64, guide-scenarios-windows-x64, provider-integration-windows-x64, build-windows-arm64, guide-scenarios-windows-arm64, provider-integration-windows-arm64, provider-integration-linux-x64-runner, php-extension-builds-linux-x64]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -1750,7 +1796,7 @@ jobs:
         run: bun run scripts/ci-skip-report.ts --results "$RUNNER_TEMP/test-results" --changed-since HEAD^1
 
   report-failure:
-    needs: [selection, static-checks-platform, docs-build, schema-snapshot, library-and-recipe-tests, container-helper, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64, runtime-bundle-linux-arm64, guide-scenarios-linux-x64-runner, guide-e2e-linux-x64-runner, unit-tests-linux-x64-shard, test-isolation-linux-x64, process-signal-tests-darwin, perf-budget-linux-x64, runtime-bundle-win32-x64, build-darwin-arm64, guide-scenarios-darwin-arm64, provider-integration-darwin-arm64, build-darwin-x64, guide-scenarios-darwin-x64, provider-integration-darwin-x64, build-linux-arm64, guide-scenarios-linux-arm64, provider-integration-linux-arm64, build-windows-x64, guide-scenarios-windows-x64, provider-integration-windows-x64, build-windows-arm64, guide-scenarios-windows-arm64, provider-integration-windows-arm64, provider-integration-linux-x64-runner, deploy-docs, ci]
+    needs: [selection, static-checks-platform, docs-build, schema-snapshot, library-and-recipe-tests, container-helper, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64, runtime-bundle-linux-arm64, guide-scenarios-linux-x64-runner, guide-e2e-linux-x64-runner, unit-tests-linux-x64-shard, test-isolation-linux-x64, process-signal-tests-darwin, perf-budget-linux-x64, runtime-bundle-win32-x64, build-darwin-arm64, guide-scenarios-darwin-arm64, provider-integration-darwin-arm64, build-darwin-x64, guide-scenarios-darwin-x64, provider-integration-darwin-x64, build-linux-arm64, guide-scenarios-linux-arm64, provider-integration-linux-arm64, build-windows-x64, guide-scenarios-windows-x64, provider-integration-windows-x64, build-windows-arm64, guide-scenarios-windows-arm64, provider-integration-windows-arm64, provider-integration-linux-x64-runner, php-extension-builds-linux-x64, deploy-docs, ci]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

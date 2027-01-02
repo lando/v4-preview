@@ -475,6 +475,31 @@ describe("TaskTreeCollection session aggregate", () => {
     expect(collection.expandedTaskId).toBeUndefined();
   });
 
+  test.each([true, false])(
+    "releases a completed standalone tail once on replacement (collapse=%s)",
+    (collapse) => {
+      const collection = makeCollection();
+      collection.consume(treeStart("build", "Building", ["appserver"]));
+      collection.consume(
+        taskStart("appserver", "build appserver", "build", "/tmp/lando/builds/appserver.log"),
+      );
+      collection.expandTask("appserver");
+      collection.consume(taskComplete("appserver", "image built"));
+      expect(collection.consume(treeComplete("build", "Built")).completedLines).toEqual([]);
+      expect(plainFrame(collection)).toContain("╰─ tail");
+      if (collapse) collection.collapse();
+
+      const result = collection.consume(treeStart("apply", "Applying", ["db"]));
+      expect(result.completedLines.join("\n")).toContain("image built");
+      expect(result.completedLines.join("\n")).not.toContain("╰─ tail");
+      expect(plainFrame(collection)).toContain("Applying");
+      expect(collection.retire("apply")).toBe(true);
+      expect(collection.expandedTaskId).toBeUndefined();
+      expect(collection.frameLines()).toEqual([]);
+      expect(collection.consume(treeStart("routes", "Routes", ["proxy"])).completedLines).toEqual([]);
+    },
+  );
+
   test("without a session, expandedTaskId follows the selected tree", () => {
     const collection = makeCollection();
     collection.consume(treeStart("build", "Building", ["appserver"]));

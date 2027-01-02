@@ -34,7 +34,7 @@ const unplannedLabels = (app: string) => ({
 // The planned web container exists, the planned database container does not, and two containers
 // no plan accounts for (one of them a scratch run) carry Lando labels.
 const api: DockerApiClient = {
-  info: Effect.succeed({}),
+  info: Effect.succeed({ ID: "fixture-docker" }),
   request: (input) => {
     if (input.path.startsWith("/containers/json"))
       return Effect.succeed({

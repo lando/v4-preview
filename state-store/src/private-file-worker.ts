@@ -226,8 +226,11 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
       run(kind === "directory" ? "verify-directory" : "verify", path),
     close: async () => {
       closed = true;
-      await closeProcess();
-      await queue;
+      // The process is already killed, so a slow exit must not fail the command that is finishing.
+      await closeProcess().then(
+        () => queue,
+        () => undefined,
+      );
     },
   };
 };

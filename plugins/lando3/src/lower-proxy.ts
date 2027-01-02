@@ -3,6 +3,7 @@ import {
   isLegacyTagged,
   mergeLandofiles,
   parseRouteHostname,
+  routeMatchKey,
 } from "@lando/sdk/landofile";
 import { EndpointInput, type RouteFilter, type RouteObjectInput, ServiceConfig } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
@@ -10,7 +11,7 @@ import { CATALOG, catalogTypeId, resolveCatalogType } from "./catalog.ts";
 import type { ClaimReporter } from "./claims.ts";
 import type { Lando3Path, Lando3TranslatorPorts } from "./contract.ts";
 import { LANDO3_DEFAULT_PORT, numericPort } from "./lower-listen-port.ts";
-import { type V4Wire, hasPlainObjectPrototype } from "./lowering-contract.ts";
+import { type V4Wire, asList, hasPlainObjectPrototype } from "./lowering-contract.ts";
 import { type Report, lowerText } from "./lowering-report.ts";
 import { mapping } from "./recipe-layer-choices.ts";
 
@@ -109,16 +110,38 @@ const lowerMiddleware = (
   };
 };
 
-const emitRoutes = (group: RouteGroup, reporting: ClaimReporter): readonly RouteWire[] => {
+// A Lando 3 address covers both schemes. Lando 4 matches by host and path, even if the port changes.
+const addressOf = ({ hostname, pathPrefix }: V4Wire) =>
+  typeof hostname === "string"
+    ? routeMatchKey({ hostname, ...(typeof pathPrefix === "string" ? { pathPrefix } : {}) })
+    : undefined;
+
+const emitRoutes = (group: RouteGroup, reporting: ClaimReporter, below: unknown): readonly RouteWire[] => {
+  if (group.middlewares.size === 0) return [group.route];
   const plain: RouteFilter[] = [...(group.route.filters ?? [])];
   const secured: RouteFilter[] = [];
+  // Earlier converted files may already use this middleware name on the same address.
+  const inherited = new Map<string, string>();
+  const headerKey = (kind: unknown, header: string) => `${kind}:${header.toLowerCase()}`;
+  const address = addressOf(group.route);
+  for (const earlier of asList(below)) {
+    if (addressOf(mapping(earlier)) !== address) continue;
+    const { filters } = mapping(earlier);
+    for (const raw of asList(filters)) {
+      const { name, kind, header } = mapping(raw);
+      if (typeof name === "string" && typeof header === "string")
+        inherited.set(name, headerKey(kind, header));
+    }
+  }
   const names = new Set<string>();
   for (const middleware of group.middlewares.values()) {
     const filter = lowerMiddleware(middleware, reporting);
     if (filter === undefined) continue;
     // Lando 4 merges filters by name. Lando 3 let one name set several headers.
     let { name } = filter;
-    while (names.has(name)) name += `-${filter.kind}-${filter.header}`;
+    const key = headerKey(filter.kind, filter.header);
+    while (names.has(name) || (inherited.has(name) && inherited.get(name) !== key))
+      name += `-${filter.kind}-${filter.header}`;
     names.add(name);
     (filter.name.endsWith("-secured") ? secured : plain).push({ ...filter, name });
   }
@@ -141,6 +164,7 @@ export const lowerProxy = (
   value: unknown,
   reporting: ClaimReporter,
   unroutableAt: (service: string) => UnroutablePort | undefined,
+  routesBelow: (service: string) => unknown,
 ): LoweredProxy => {
   const { cursor, report } = reporting;
   cursor.take(["proxy"]);
@@ -218,7 +242,7 @@ export const lowerProxy = (
         "The route now explicitly serves HTTP and HTTPS and strips any matched path prefix.",
         "Review the route endpoint, path prefix and filters before starting the app.",
       );
-      const identity = JSON.stringify([route.hostname, route.endpoint, route.pathPrefix]);
+      const identity = JSON.stringify([addressOf(route), route.endpoint]);
       const object = hasPlainObjectPrototype(entry) ? entry : undefined;
       const existing = objects.get(identity);
       const group = existing ?? { route, middlewares: new Map<string | symbol, Middleware>() };
@@ -257,7 +281,7 @@ export const lowerProxy = (
         });
       });
     });
-    const routes = groups.flatMap((group) => emitRoutes(group, reporting));
+    const routes = groups.flatMap((group) => emitRoutes(group, reporting, routesBelow(service)));
     if (routes.length > 0) lowered.set(service, routes);
   }
   return { fragment: {}, routes: Object.fromEntries(lowered) };

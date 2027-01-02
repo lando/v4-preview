@@ -24,7 +24,7 @@ import {
   volumeArchiveReconcileCommand,
 } from "./volume-archive.ts";
 import { GLOBAL_CACHE_OWNER, isGlobalCacheStore } from "./volume-ownership.ts";
-import { settleVolumeRecords } from "./volume-settlement.ts";
+import { isUnboundNativePublication, settleVolumeRecords } from "./volume-settlement.ts";
 
 export {
   type InterruptedPublicationRefusal,
@@ -97,6 +97,7 @@ export const finishInterruptedPublication = Effect.fn("Volume.finishInterruptedP
   const held = yield* Effect.result(requireExclusiveVolumeLock(coordinationKey));
   if (Result.isFailure(held)) return refuse({ reason: "lock-not-held" });
   const engine = record?.engine;
+  if (isUnboundNativePublication(record)) return refuse({ reason: "engine-unverified" });
   if (record?.engine && record.providerId !== provider.id) return refuse({ reason: "engine-unverified" });
   const guarded = withPublicationEngine(engine && { providerId: provider.id, identity: engine });
   const failed = (

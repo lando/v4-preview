@@ -2,7 +2,8 @@ import { expect, expectTypeOf, onTestFinished, spyOn, test } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type BootstrapLevel, makeLandoRuntime, openLandoRuntime } from "@lando/core";
+import { makeLandoRuntime, openLandoRuntime } from "@lando/core";
+import { BootstrapLevel } from "@lando/core/schema";
 import {
   AppPlanner,
   EventService,
@@ -19,29 +20,82 @@ import {
   ScratchAppService,
   ShellRunner,
 } from "@lando/core/services";
+import { makeBootstrapProbe } from "@lando/engine/testing/execution-bootstrap";
 import { makeTestPrivilegeService } from "@lando/sdk/test";
-import { Context, Effect, Layer, type Scope, Stream } from "effect";
+import { Context, Effect, Layer, Option, References, type Scope, Stream, Tracer } from "effect";
 
 class CallerDependency extends Context.Service<CallerDependency, string>()("@test/CallerDependency") {}
 
 const scratchInput = { source: { kind: "fork" }, detached: false } satisfies ScratchAcquireInput;
+const hostBootstrapLevels = BootstrapLevel.literals.filter((level) => level !== "none");
 
-test.each(["minimal", "app", "scratch"] as const)(
+const isolatedOptions = async () => {
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), "lando-host-execution-")));
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+  return {
+    cwd,
+    config: { userDataRoot: join(cwd, "data"), userCacheRoot: join(cwd, "cache") },
+    configSources: { user: false, env: false },
+  };
+};
+
+test("the none runtime does not install process or shell services by default", async () => {
+  const options = await isolatedOptions();
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* openLandoRuntime({ ...options, bootstrap: "none" });
+        expect(yield* runtime.run(Effect.serviceOption(ScratchAppService))).toEqual(Option.none());
+        expect(yield* runtime.run(Effect.serviceOption(ProcessRunner))).toEqual(Option.none());
+        expect(yield* runtime.run(Effect.serviceOption(ShellRunner))).toEqual(Option.none());
+      }),
+    ),
+  );
+});
+
+const guardHost = () => {
+  const rejectSpawn = () => {
+    throw new Error("Unexpected native spawn in a fake-runner test");
+  };
+  const nativeSpawn = spyOn(Bun, "spawn").mockImplementation(rejectSpawn);
+  const syncSpawn = spyOn(Bun, "spawnSync").mockImplementation(rejectSpawn);
+  const rejectNetwork = () => {
+    throw new Error("Unexpected network call in a fake-runner test");
+  };
+  const network = spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(rejectNetwork, { preconnect: rejectNetwork }),
+  );
+  const sockets = spyOn(Bun, "connect").mockImplementation(() => {
+    throw new Error("Unexpected native socket in a fake-runner test");
+  });
+  onTestFinished(() => {
+    sockets.mockRestore();
+    network.mockRestore();
+    syncSpawn.mockRestore();
+    nativeSpawn.mockRestore();
+  });
+
+  return () => {
+    expect(syncSpawn).not.toHaveBeenCalled();
+    expect(nativeSpawn).not.toHaveBeenCalled();
+    expect(network).not.toHaveBeenCalled();
+    expect(sockets).not.toHaveBeenCalled();
+  };
+};
+
+test.each(hostBootstrapLevels)(
   "the public %s runtime dispatches argv and shell through its one injected process runner",
   async (level) => {
-    const cwd = await realpath(await mkdtemp(join(tmpdir(), "lando-host-execution-")));
-    const nativeSpawn = spyOn(Bun, "spawn").mockImplementation(() => {
-      throw new Error("Unexpected native spawn in a fake-runner test");
-    });
-    const rejectNetwork = () => {
-      throw new Error("Unexpected network call in a fake-runner test");
-    };
-    const network = spyOn(globalThis, "fetch").mockImplementation(
-      Object.assign(rejectNetwork, { preconnect: rejectNetwork }),
-    );
-    const sockets = spyOn(Bun, "connect").mockImplementation(() => {
-      throw new Error("Unexpected native socket in a fake-runner test");
-    });
+    const options = await isolatedOptions();
+    const { cwd } = options;
+    let privilegeCalls = 0;
+    const rejectPrivilege = () =>
+      Effect.sync(() => {
+        privilegeCalls++;
+        throw new Error("Unexpected privilege request during host dispatch");
+      });
+    const privilege = makeTestPrivilegeService({ open: rejectPrivilege, elevate: rejectPrivilege });
+    const assertIdle = guardHost();
     const calls: ProcessSpawnOptions[] = [];
     let runnerAcquisitions = 0;
     let runnerReleases = 0;
@@ -65,23 +119,17 @@ test.each(["minimal", "app", "scratch"] as const)(
         () => Effect.sync(() => void runnerReleases++),
       ),
     );
-    onTestFinished(async () => {
-      sockets.mockRestore();
-      network.mockRestore();
-      nativeSpawn.mockRestore();
-      await rm(cwd, { recursive: true, force: true });
-    });
-
     const values = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const runtime = yield* openLandoRuntime({
             bootstrap: level,
-            cwd,
-            config: { userDataRoot: join(cwd, "data"), userCacheRoot: join(cwd, "cache") },
-            configSources: { user: false, env: false },
-            plugins: { layers: [processLayer] },
+            ...options,
+            plugins: { layers: [processLayer, Layer.succeed(PrivilegeService, privilege)] },
           });
+          if (level !== "scratch") {
+            expect(yield* runtime.run(Effect.serviceOption(ScratchAppService))).toEqual(Option.none());
+          }
           if (level === "minimal") {
             const history = yield* runtime.run(EventService.use((events) => events.subscribeWithHistory()));
             expect(history.history.map((event) => event._tag)).toEqual([
@@ -95,7 +143,6 @@ test.each(["minimal", "app", "scratch"] as const)(
                 Effect.serviceOption(PluginRegistry),
                 Effect.serviceOption(LandofileService),
                 Effect.serviceOption(AppPlanner),
-                Effect.serviceOption(ScratchAppService),
                 Effect.serviceOption(RuntimeProviderRegistry),
                 Effect.serviceOption(RouterService),
                 Effect.serviceOption(GlobalAppService),
@@ -132,13 +179,13 @@ test.each(["minimal", "app", "scratch"] as const)(
       { cmd: process.execPath, cwd },
     ]);
     expect(calls[1]?.args.slice(-2)).toEqual(["exec", "fake-shell-probe | fake-shell-filter"]);
-    expect(nativeSpawn).not.toHaveBeenCalled();
-    expect(network).not.toHaveBeenCalled();
-    expect(sockets).not.toHaveBeenCalled();
+    expect(privilegeCalls).toBe(0);
+    assertIdle();
   },
 );
 
 test("minimal refuses app and scratch work before calling injected discovery or elevation services", async () => {
+  const isolated = await isolatedOptions();
   const calls: string[] = [];
   const reject = (name: string) =>
     Effect.sync(() => {
@@ -158,7 +205,7 @@ test("minimal refuses app and scratch work before calling injected discovery or 
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const options = { bootstrap: "minimal", plugins } as const;
+        const options = { ...isolated, bootstrap: "minimal", plugins } as const;
         const openFailure = yield* Effect.flip(openLandoRuntime({ ...options, scratch: scratchInput }));
         expect(openFailure).toMatchObject({
           _tag: "LandoRuntimeBootstrapError",
@@ -184,9 +231,10 @@ test("minimal refuses app and scratch work before calling injected discovery or 
   );
 });
 
-test.each(["minimal", "app", "scratch"] as const)(
+test.each(hostBootstrapLevels)(
   "the %s runtime preserves an explicit shell override alongside a process override",
   async (level) => {
+    const options = await isolatedOptions();
     const shell = ShellRunner.of({
       exec: () => Effect.succeed({ exitCode: 0, stdout: "custom shell", stderr: "" }),
       run: () => Effect.die("Unexpected run call"),
@@ -203,6 +251,7 @@ test.each(["minimal", "app", "scratch"] as const)(
         Effect.gen(function* () {
           const runtime = yield* openLandoRuntime({
             bootstrap: level,
+            ...options,
             plugins: { layers: [Layer.succeed(ShellRunner, shell), Layer.succeed(ProcessRunner, runner)] },
           });
           expect(yield* runtime.run(ShellRunner)).toBe(shell);
@@ -280,4 +329,93 @@ function* checkRequirements(
 
 test("both public factories discharge only the services guaranteed by the selected tier", () => {
   expectTypeOf(checkRequirements).toBeFunction();
+});
+
+test("minimal runs a fixed private probe through one retained bootstrap", async () => {
+  const options = await isolatedOptions();
+  const assertIdle = guardHost();
+  const fixture = makeBootstrapProbe();
+  const spans: string[] = [];
+  const tracer = Tracer.make({
+    span(options) {
+      spans.push(options.name);
+      return new Tracer.NativeSpan(options);
+    },
+  });
+  let elevations = 0;
+  const reject = () => {
+    elevations++;
+    return Effect.die("Unexpected elevation");
+  };
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* openLandoRuntime({
+          ...options,
+          bootstrap: "minimal",
+          plugins: {
+            layers: [
+              fixture.layer,
+              Layer.succeed(PrivilegeService, makeTestPrivilegeService({ open: reject, elevate: reject })),
+            ],
+          },
+        });
+        const unrelated = yield* runtime.run(
+          Effect.all([
+            Effect.serviceOption(ScratchAppService),
+            Effect.serviceOption(LandofileService),
+            Effect.serviceOption(AppPlanner),
+            Effect.serviceOption(RuntimeProviderRegistry),
+            Effect.serviceOption(RouterService),
+            Effect.serviceOption(GlobalAppService),
+          ]),
+        );
+        expect(unrelated.every((service) => service._tag === "None")).toBe(true);
+        expect(yield* runtime.run(fixture.probe).pipe(Effect.provideService(Tracer.Tracer, tracer))).toBe(
+          true,
+        );
+        expect(fixture.counts()).toEqual({ acquisitions: 1, releases: 0, argv: 1, shell: 1 });
+        const { history } = yield* runtime.run(EventService.use((events) => events.subscribeWithHistory()));
+        expect(history.filter((e) => e._tag === "pre-bootstrap-minimal")).toHaveLength(1);
+      }),
+    ).pipe(Effect.provideService(References.TracerEnabled, true)),
+  );
+  expect(spans).toContain("fixture.invoke");
+  expect(fixture.counts()).toEqual({ acquisitions: 1, releases: 1, argv: 1, shell: 1 });
+  expect(elevations).toBe(0);
+  assertIdle();
+});
+
+test("private bootstrap probe refuses missing and foreign runners before dispatch", async () => {
+  const options = await isolatedOptions();
+  const fixture = makeBootstrapProbe();
+
+  const assertIdle = guardHost();
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const none = yield* openLandoRuntime({ ...options, bootstrap: "none" });
+        expect(yield* Effect.flip(none.run(fixture.probe))).toMatchObject({
+          _tag: "ExecutionCapabilityUnavailableError",
+          capability: "minimal",
+        });
+        const runtime = yield* openLandoRuntime({
+          ...options,
+          bootstrap: "minimal",
+          plugins: { layers: [fixture.layer] },
+        });
+        const runner = yield* runtime.run(ProcessRunner);
+        const shell = yield* runtime.run(ShellRunner);
+        // Each lookalike has all the same methods, but was not issued by the fixture.
+        for (const altered of [
+          fixture.probe.pipe(Effect.provideService(ProcessRunner, { ...runner })),
+          fixture.probe.pipe(Effect.provideService(ShellRunner, { ...shell })),
+        ]) {
+          expect((yield* Effect.flip(runtime.run(altered)))._tag).toBe("ExecutionPolicyError");
+        }
+      }),
+    ),
+  );
+  expect(fixture.counts()).toEqual({ acquisitions: 1, releases: 1, argv: 0, shell: 0 });
+  assertIdle();
 });

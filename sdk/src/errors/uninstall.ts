@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { PurgeProofFailure } from "../schema/purge.ts";
 
 export class UninstallProtectedPathError extends Schema.TaggedError<UninstallProtectedPathError>()(
   "UninstallProtectedPathError",
@@ -101,6 +102,7 @@ export class UninstallUnverifiedEnginesError extends Schema.TaggedError<Uninstal
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
     claims: Schema.Array(
       Schema.Struct({
+        proofFailure: Schema.optionalKey(PurgeProofFailure),
         id: Schema.String,
         engine: Schema.String,
         endpoint: Schema.String,

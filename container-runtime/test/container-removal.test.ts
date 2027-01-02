@@ -37,6 +37,31 @@ describe("checked container removal", () => {
     });
   });
 
+  for (const { providerId, status, message } of [
+    {
+      providerId: "docker",
+      status: 500,
+      message: "netavark: failed to delete container veth eth0: Netlink error: No such device",
+    },
+    {
+      providerId: "lando",
+      status: 503,
+      message: "netavark: failed to delete container veth eth0: Netlink error: No such device",
+    },
+    { providerId: "lando", status: 500, message: "netavark: failed to delete firewall rule: No such device" },
+  ]) {
+    test(`preserves generic removal guidance for ${providerId} HTTP ${status}`, async () => {
+      const api = { request: () => Effect.succeed({ status, body: JSON.stringify({ message }) }) };
+      const result = await Effect.runPromise(
+        Effect.result(removeRuntimeContainer(api, "id", { ...ctx, providerId })),
+      );
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "ProviderUnavailableError", operation: "cleanup", remediation: ctx.remediation },
+      });
+    });
+  }
+
   test("preserves a transport failure when deletion cannot reach the engine", async () => {
     // Given
     const failure = new ProviderUnavailableError({ ...ctx, message: "Connection refused" });

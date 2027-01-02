@@ -60,7 +60,7 @@ describe("app config set", () => {
       appConfigSet({ key: "services.web.routes[0].pathPrefix", value: "/api", cwd: dir, dryRun }),
     );
     // Then
-    expect(result.value).toBe("/api");
+    expect(result).not.toHaveProperty("value");
     expect(await readLandofile()).toBe(
       dryRun ? source : source.replace("pathPrefix: /v1", "pathPrefix: /api"),
     );
@@ -151,7 +151,7 @@ describe("app config set", () => {
     // When
     const result = await run(appConfigSet({ key: "router.httpPort", value: "8080", cwd: dir }));
     // Then
-    expect(result.value).toBe(8080);
+    expect(result).not.toHaveProperty("value");
     expect(Bun.YAML.parse(await readLandofile())).toMatchObject({ router: { httpPort: 8080 } });
   });
 

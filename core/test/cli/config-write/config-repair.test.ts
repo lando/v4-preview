@@ -32,7 +32,7 @@ test.each(["app", "global"] as const)(
       );
       // Then the write succeeds with one warning naming the remaining issue and its fix.
       expect(outcome.changed).toBe(true);
-      expect(outcome.value).toBe(8080);
+      expect(outcome).not.toHaveProperty("value");
       const recorded = await Effect.runPromise(warnings.list);
       expect(recorded).toHaveLength(1);
       expect(recorded[0]?.code).toBe("LANDO_CONFIG_PREEXISTING_ISSUES");

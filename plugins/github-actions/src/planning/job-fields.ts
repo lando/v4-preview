@@ -11,6 +11,7 @@ import {
 } from "../contexts/index.ts";
 import { type LanguageError, UnavailableContext, languageError } from "../language/errors.ts";
 import { tokenSource } from "../language/template.ts";
+import { jobLimits } from "./compatibility.ts";
 import { type PlanningError, planningError } from "./errors.ts";
 import type { MatrixValue } from "./matrix.ts";
 
@@ -94,7 +95,7 @@ export const evaluateStrategy = Effect.fnUntraced(function* (
       (typeof maxParallel !== "number" ||
         !Number.isInteger(maxParallel) ||
         maxParallel < 1 ||
-        maxParallel > 256)
+        maxParallel > jobLimits.expansion.maxParallel)
     )
       return undefined;
     return {
@@ -137,8 +138,11 @@ export const evaluateLegFields = Effect.fnUntraced(function* (
   const timeout = map(
     yield* evaluateField(raw.find("timeout-minutes"), "job.timeout-minutes", facts, file),
     (value) => {
-      const minutes = value ?? 360;
-      return typeof minutes === "number" && Number.isFinite(minutes) && minutes > 0 && minutes <= 360
+      const minutes = value ?? jobLimits.expansion.timeoutMinutes;
+      return typeof minutes === "number" &&
+        Number.isFinite(minutes) &&
+        minutes > 0 &&
+        minutes <= jobLimits.expansion.timeoutMinutes
         ? minutes
         : undefined;
     },

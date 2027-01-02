@@ -8,7 +8,9 @@ import {
   CREATE_CONFIG_LABEL,
   HELPER_SOURCE_LABEL,
   PARKED_LABEL,
+  PROVIDER_LABEL,
   REDACTED_ENV_LABEL,
+  SCRATCH_ID_LABEL,
   SECRET_FILES_LABEL,
   SERVICE_LABEL,
   containerIntegrationLabels,
@@ -79,17 +81,19 @@ export const serviceCreateLabels = (
 ): ServiceCreateLabels => {
   const authored = authoredLabels(service);
   const helperSource = containerHelperBindSource(service.mounts);
+  const scratchLabels = scratchLabelsForPlan(plan);
   const lando = {
     [APP_LABEL]: plan.id,
     [APP_ROOT_LABEL]: plan.root,
     [SERVICE_LABEL]: service.name,
-    ...scratchLabelsForPlan(plan),
+    ...scratchLabels,
     ...(service.parked === true ? { [PARKED_LABEL]: "true" } : {}),
     // The mount proof accepts a proxy-rewritten bind source only from what Lando recorded here.
     ...(helperSource === undefined ? {} : { [HELPER_SOURCE_LABEL]: helperSource }),
     ...secretLabels(service),
     ...extra,
     ...dataRootLabels(plan.identity?.dataRoot),
+    ...(scratchLabels[SCRATCH_ID_LABEL] === undefined ? {} : { [PROVIDER_LABEL]: plan.provider }),
   };
   const planned = containerIntegrationLabels(
     service.environment,

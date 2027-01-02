@@ -9,7 +9,7 @@ import {
   dataHelperImage,
   volumeWitnessImage,
 } from "../../src/data-plane.ts";
-import { FakeAssets } from "./fake-engine-assets.ts";
+import { FakeAssets, fakeStorageUuid } from "./fake-engine-assets.ts";
 import { FakeContainers } from "./fake-engine-containers.ts";
 import { Filters, type Operation, matchesLabels, route } from "./fake-engine-routes.ts";
 import {
@@ -23,10 +23,11 @@ import {
 export type { Operation } from "./fake-engine-routes.ts";
 
 const info = { host: { hostname: "fake-engine" }, store: { graphRoot: "/storage" } };
-export const fakeEngineIdentity = engineIdentityFor(
-  ["podman", info.host.hostname, info.store.graphRoot],
-  "/test.sock",
-);
+const storageIdentity = engineIdentityFor(["podman-storage-v1", fakeStorageUuid], "/test.sock");
+export const fakeEngineIdentity = {
+  ...storageIdentity,
+  fingerprint: `podman-storage-v1:${storageIdentity.fingerprint}`,
+};
 
 export class FakeEngine implements DataPlaneApiClient {
   readonly containers = new FakeContainers();
@@ -122,6 +123,7 @@ export class FakeEngine implements DataPlaneApiClient {
         case "volume.create":
           return Effect.sync(() => this.assets.createVolume(input));
         case "volume.inspect":
+        case "storage.identity":
           return Effect.succeed(this.assets.inspectVolume(name));
         case "volume.list":
           return Effect.succeed(this.assets.listVolumes(filters().label ?? []));

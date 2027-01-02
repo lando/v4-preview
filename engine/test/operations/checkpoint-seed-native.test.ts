@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { copyFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { IdleRuntimeGuard } from "@lando/container-runtime/runtime-provider";
 import { snapshotArchivePath, snapshotPaths } from "@lando/data-mover/snapshot-paths";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { ProviderId, SNAPSHOT_INFO_VERSION, SnapshotInfo } from "@lando/sdk/schema";
@@ -26,11 +27,11 @@ const seed = (
   target = worktree(app.applied),
 ) => seedUntilBuild({ ...app, provider }, { source: app.applied, target, checkpoint });
 
-const bindSnapshots = (provider: RuntimeProviderShape) => {
+const bindSnapshots = (provider: RuntimeProviderShape, recorded = engine) => {
   const { snapshotVolume } = provider;
   Object.assign(provider, {
-    snapshotVolume: (spec) => snapshotVolume(spec).pipe(Effect.map((ref) => ({ ...ref, engine }))),
-    inspectVolumeSnapshot: () => Effect.succeed({ status: "present", engine }),
+    snapshotVolume: (spec) => snapshotVolume(spec).pipe(Effect.map((ref) => ({ ...ref, engine: recorded }))),
+    inspectVolumeSnapshot: () => Effect.succeed({ status: "present", engine: recorded }),
   } satisfies Partial<RuntimeProviderShape>);
 };
 
@@ -90,6 +91,60 @@ test.each(["provider", "engine"] as const)(
       expect(preparation).toEqual([]);
       expect(error).toMatchObject({ reason: "provider-mismatch" });
     }, "native"),
+);
+
+test.each([
+  "running replacement",
+  "running unverified",
+  "idle replacement",
+  "idle unverified",
+  "idle match",
+] as const)("native seed uses fresh marker evidence before inspection: %s", (scenario) =>
+  withApp(async (app) => {
+    const recorded = { ...engine, fingerprint: `podman-storage-v1:${"a".repeat(64)}` };
+    const replacement = { ...recorded, fingerprint: `podman-storage-v1:${"b".repeat(64)}` };
+    bindSnapshots(app.provider, recorded);
+    const checkpoint = await app.capture();
+    const initiallyIdle = scenario.startsWith("idle");
+    let prepared = false;
+    const inspected: string[] = [];
+    const provider: RuntimeProviderShape = {
+      ...app.provider,
+      engineIdentity: recorded,
+      getStatus: Effect.sync(() => ({ state: initiallyIdle && !prepared ? "idle" : "running" })),
+      readEngineIdentity: Effect.sync(() => {
+        if (scenario.endsWith("unverified") || (initiallyIdle && !prepared)) return undefined;
+        return scenario === "idle match" ? recorded : replacement;
+      }),
+      ensureReady: Effect.gen(function* () {
+        const guard = yield* IdleRuntimeGuard;
+        if (guard === undefined) return yield* Effect.die("Native seed must guard idle startup.");
+        yield* guard;
+        prepared = true;
+      }),
+      inspectVolumeSnapshot: (ref) =>
+        Effect.sync(() => {
+          inspected.push(ref.id);
+          return { status: "present" as const, engine: recorded };
+        }),
+    };
+
+    const { error, preparation } = await seed(app, checkpoint.id, provider);
+
+    if (scenario === "idle match") {
+      expect(error).toMatchObject({ cause: { operation: "fixture-build" } });
+      expect(inspected).toEqual(checkpoint.members.map(({ handle }) => handle.id));
+      expect(preparation).toEqual(["provider", "build"]);
+    } else {
+      expect(error).toMatchObject(
+        scenario.endsWith("unverified")
+          ? { cause: { _tag: "ProviderUnavailableError", operation: "checkpoint-seed" } }
+          : { _tag: "AppWorktreeError", reason: "provider-mismatch" },
+      );
+      expect(inspected).toEqual([]);
+      expect(preparation).toEqual(initiallyIdle ? ["provider"] : []);
+    }
+  }, "native"),
 );
 
 test.each(["store-incompatible", "duplicate-target"] as const)(

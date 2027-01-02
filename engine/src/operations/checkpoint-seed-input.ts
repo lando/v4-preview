@@ -1,9 +1,13 @@
+import { IdleRuntimeGuard } from "@lando/container-runtime/runtime-provider";
 import { requireSeedVolumePreparation } from "@lando/container-runtime/seed-volume-preparation";
 import {
   admitMemberOn,
   requireCheckpointNotRetiring,
   resolveCheckpoint,
 } from "@lando/data-mover/checkpoints";
+import { mapFailures } from "@lando/sdk/command-result";
+import { isPodmanStorageIdentity, readCurrentEngine } from "@lando/sdk/engine-placement";
+import { AppWorktreeError, ProviderUnavailableError } from "@lando/sdk/errors";
 import type { AppCheckpointInfo, AppPlanBase, SnapshotInfo, VolumeSnapshotRef } from "@lando/sdk/schema";
 import { planAppIdentity, planDataId } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
@@ -64,13 +68,51 @@ export const seedRuntime = Effect.fnUntraced(function* (target: AppPlanBase) {
       );
     if (native.provider !== target.provider) return yield* mismatch();
     const { provider, prepare } = yield* select;
-    const engine = provider.engineIdentity;
-    if (
-      provider.id !== native.provider ||
-      (native.engine && engine && native.engine.fingerprint !== engine.fingerprint)
-    )
-      return yield* mismatch();
-    return { provider, prepare: prepare.pipe(Effect.asVoid) };
+    if (provider.id !== native.provider) return yield* mismatch();
+    const recorded = native.engine;
+    const differs = (current: typeof recorded) =>
+      recorded !== undefined && current !== undefined && recorded.fingerprint !== current.fingerprint;
+    const requiresMarker = provider.readEngineIdentity !== undefined;
+    if (requiresMarker && !isPodmanStorageIdentity(recorded))
+      return yield* seedRefused(
+        target.root,
+        "provider-mismatch",
+        `Store ${store}: The native snapshot has no recorded Podman storage marker.`,
+        "Use a checkpoint captured with a recorded Podman storage marker.",
+      );
+    // Admit every member before any preparation or artifact probe can run.
+    if (differs(yield* readCurrentEngine(provider))) return yield* mismatch();
+    if (!requiresMarker) return { provider, prepare: prepare.pipe(Effect.asVoid) };
+
+    // The probe accepts provider failures; preserve the worktree refusal for the caller.
+    const unverified = (cause?: AppWorktreeError) =>
+      new ProviderUnavailableError({
+        providerId: provider.id,
+        operation: "checkpoint-seed",
+        message:
+          cause?.message ?? `Store ${store}: The native snapshot's recording engine could not be verified.`,
+        remediation: cause?.remediation ?? "Use the engine that recorded the checkpoint.",
+        cause,
+      });
+    const verifyAndPrepare = Effect.gen(function* () {
+      const current = yield* readCurrentEngine(provider);
+      if (differs(current)) return yield* unverified(mismatch());
+      if (current === undefined) {
+        if (provider.ensureReady === undefined || (yield* provider.getStatus).state !== "idle")
+          return yield* unverified();
+      }
+      const guard = provider.getStatus.pipe(
+        mapFailures(() => unverified()),
+        Effect.flatMap(({ state }) =>
+          state === "idle" && current !== undefined ? Effect.fail(unverified()) : Effect.succeed(state),
+        ),
+      );
+      yield* prepare.pipe(Effect.provideService(IdleRuntimeGuard, guard));
+      const verified = yield* readCurrentEngine(provider);
+      if (verified === undefined) return yield* unverified();
+      if (differs(verified)) return yield* unverified(mismatch());
+    });
+    return { provider, prepare: verifyAndPrepare };
   });
   return { target, select, selectNative };
 });
@@ -177,7 +219,16 @@ export const loadSeedInput = Effect.fnUntraced(function* (
             "database-family-mismatch",
             `Checkpoint member ${member.service}/${member.store} must match the database service and family in both checkouts.`,
           );
-        return verify.pipe(Effect.map((snapshot) => ({ ...matched, snapshot })));
+        return verify.pipe(
+          mapFailures((cause) =>
+            cause instanceof ProviderUnavailableError &&
+            cause.operation === "checkpoint-seed" &&
+            cause.cause instanceof AppWorktreeError
+              ? cause.cause
+              : cause,
+          ),
+          Effect.map((snapshot) => ({ ...matched, snapshot })),
+        );
       }),
     );
     const stores = yield* Effect.all(verifications);

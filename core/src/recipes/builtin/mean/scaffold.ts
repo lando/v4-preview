@@ -1,19 +1,7 @@
 import { nodeWelcomeHelpers } from "../node-welcome.ts";
+import { starterPackageJson } from "../starter-files.ts";
 
-export const MEAN_PACKAGE_JSON_TEMPLATE = `${JSON.stringify(
-  {
-    name: "{{ app.name }}",
-    private: true,
-    scripts: {
-      start: "node server.js",
-    },
-    dependencies: {
-      express: "^4.21.2",
-    },
-  },
-  null,
-  2,
-)}\n`;
+export const MEAN_PACKAGE_JSON_TEMPLATE = starterPackageJson("mean");
 
 export const MEAN_SERVER_JS = `"use strict";
 const express = require("express");

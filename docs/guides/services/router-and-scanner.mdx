@@ -236,6 +236,8 @@ lando check --format=json --jq '.result.checks[].id'
 lando check --only http:web:https://web.myapp.lndo.site/
 ```
 
+When masking hides the difference between two URLs, Lando numbers both ids, starting with `1:` and `2:`. Copy the entire id, including the number, and quote it when you pass it to `--only`. The unnumbered id won't match either check. List the ids again if the running services or their addresses change.
+
 Two errors stop the command before it requests any URL, and both exit `1`:
 
 - `AppNotRunningError` when Lando has never started the app (`reason` is `not-started`) or every service is stopped (`stopped`). Run `lando start`.
@@ -337,6 +339,8 @@ re-enabling requests you disabled for the whole machine.
       <Run command="lando check --format=json" capture={{ name: "checkId", json: "checks.0.id" }} />
       <Verify command="lando check --format=json" expect={{ stdout: { regex: "^(?=[\\s\\S]*\"command\":\\s*\"app:check\")(?=[\\s\\S]*\"id\":\\s*\"http:idle:https://idle[.]scan-verdicts[.]lndo[.]site(?::[0-9]+)?/\")[\\s\\S]+$" } }} />
       <Verify command="lando check --only {{capture:checkId}} --jq '.result.checks | length'" expect={{ stdout: { regex: "^\\s*1\\s*$" } }} />
+      <Run command="lando check --format=json" env={{ FIRST_TOKEN: "/local/", SECOND_TOKEN: "/external/" }} capture={{ name: "maskedId", json: "checks.1.id" }} />
+      <Verify command="lando check --only {{capture:maskedId}} --jq '.result.checks[].id'" env={{ FIRST_TOKEN: "/local/", SECOND_TOKEN: "/external/" }} expect={{ stdout: { regex: "^\\s*2:http:redirects:https://redirects[.]scan-verdicts[.]lndo[.]site(?::[0-9]+)?\\[redacted\\]\\s*$" } }} />
     </Step>
     <Step name="check-after-stop">
       <Run command="lando stop" />

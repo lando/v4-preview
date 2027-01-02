@@ -127,6 +127,7 @@ export const CODEGEN_CATALOG = [
   },
   {
     id: "bundled-recipes",
+    dependsOn: ["bundled-templates"],
     ownership: "derived",
     script: "build-bundled-recipes.ts",
     workspace: "repo",

@@ -136,4 +136,104 @@ export const cases: readonly GuideCase[] = [
         );
       }),
   },
+  {
+    id: "set-value-file",
+    reason:
+      "--value-file stores a file or piped stdin as a config.yml value, keeps it out of the confirmation, and is refused when empty or off the set commands",
+    tags: ["config", "cli"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const conf = join(context.testDir, "value-config");
+        const env = { LANDO_USER_CONF_ROOT: conf };
+        const run = Effect.fnUntraced(function* (exitCode: number, command: string) {
+          const result = yield* context.runCli(`lando ${command} --format=json`, { env });
+          expect(result.exitCode, result.stdout + result.stderr).toBe(exitCode);
+          return JSON.parse(result.stdout);
+        });
+        const commands = Effect.map(run(0, "config get notify.commands"), ({ result }) => result.value);
+        yield* Effect.promise(() => mkdir(conf));
+        yield* Effect.promise(() => writeFile(join(conf, "config.yml"), "{}\n"));
+        yield* Effect.promise(() =>
+          writeFile(join(context.testDir, "commands.yml"), "- app:start\n- app:stop\n"),
+        );
+
+        const set = "config set notify.commands --type yaml --value-file commands.yml";
+        const preview = yield* run(0, `${set} --dry-run`);
+        expect(preview.result).toMatchObject({ changed: true, dryRun: true, key: "notify.commands" });
+        expect(preview.result).not.toHaveProperty("value");
+        expect(yield* Effect.promise(() => readFile(join(conf, "config.yml"), "utf8"))).toBe("{}\n");
+        for (const changed of [true, false]) {
+          const confirmed = yield* run(0, set);
+          expect(confirmed.result).toMatchObject({ changed, key: "notify.commands" });
+          expect(confirmed.result).not.toHaveProperty("value");
+          expect(JSON.stringify(confirmed)).not.toContain("app:stop");
+        }
+        expect(yield* commands).toEqual(["app:start", "app:stop"]);
+
+        yield* Effect.promise(() =>
+          writeFile(join(context.testDir, "refused.yml"), "[canary-command, !reset]\n"),
+        );
+        const refused = yield* run(1, "config set notify.commands --type yaml --value-file refused.yml");
+        expect(refused.error._tag).toBe("LandofileWriteValidationError");
+        expect(JSON.stringify(refused)).not.toContain("canary");
+        expect(yield* commands).toEqual(["app:start", "app:stop"]);
+
+        const max = "services.mailpit.environment.MP_MAX_MESSAGES";
+        yield* Effect.promise(() => writeFile(join(context.testDir, "max.txt"), "1000\n"));
+        for (const command of ["global:config set", "global:config:set"]) {
+          const global = yield* run(0, `${command} ${max} --value-file max.txt --dry-run`);
+          expect(global.result).toMatchObject({ dryRun: true, key: max });
+          expect(global.result).not.toHaveProperty("value");
+        }
+        const positional = yield* run(0, `global:config set ${max} 1000 --dry-run`);
+        expect(positional.result).toMatchObject({ dryRun: true, key: max });
+        expect(positional.result).not.toHaveProperty("value");
+
+        // An argument that repeats the stored list is a no-op, confirmed the same way.
+        const argument = yield* run(0, "config set notify.commands '[app:start, app:stop]' --type yaml");
+        expect(argument.result).toMatchObject({ changed: false, key: "notify.commands" });
+        expect(argument.result).not.toHaveProperty("value");
+
+        // Nothing but a byte-order mark and one newline is a producer that failed.
+        yield* Effect.promise(() => writeFile(join(context.testDir, "empty.yml"), "\uFEFF\r\n"));
+        const written = yield* Effect.promise(() => readFile(join(conf, "config.yml"), "utf8"));
+        for (const [command, reason] of [
+          ["config set notify.commands '[app:start]' --value-file commands.yml", "conflict"],
+          ["config set notify.commands", "required"],
+          ["config set notify.commands --value-file absent.yml", "missing"],
+          ["config set notify.commands --type yaml --value-file empty.yml", "empty-content"],
+          [`global:config set ${max} --value-file empty.yml`, "empty-content"],
+          [`global:config:set ${max} --value-file empty.yml`, "empty-content"],
+          ["config get notify.commands --value-file commands.yml", "unsupported"],
+          ["config unset notify.commands --value-file -", "unsupported"],
+          [`global:config set ${max} 1000 --value-file max.txt`, "conflict"],
+          [`global:config:set ${max}`, "required"],
+          ["global:config get name --value-file max.txt", "unsupported"],
+        ] as const) {
+          const { error } = yield* run(2, command);
+          expect(error, command).toMatchObject({
+            _tag: "CommandInputValidationError",
+            field: "value-file",
+            reason,
+          });
+        }
+        expect(yield* Effect.promise(() => readFile(join(conf, "config.yml"), "utf8"))).toBe(written);
+
+        // A real child reads the pipe and sees EOF as soon as the value is written.
+        const child = yield* context.startCli(
+          "lando config set telemetry.enabled --value-file - --format=json",
+          { stdin: "pipe" },
+        );
+        yield* child.write("false\n");
+        yield* child.closeInput;
+        const piped = yield* child.result;
+        expect(piped.exitCode, piped.stdout + piped.stderr).toBe(0);
+        expect(JSON.parse(piped.stdout).result).not.toHaveProperty("value");
+        const stored = yield* context.runCli("lando config get telemetry.enabled --format=json");
+        expect(JSON.parse(stored.stdout).result.value).toBe(false);
+        const unset = yield* context.runCli("lando config unset telemetry.enabled --format=json");
+        expect(unset.exitCode, unset.stdout + unset.stderr).toBe(0);
+      }),
+  },
 ];

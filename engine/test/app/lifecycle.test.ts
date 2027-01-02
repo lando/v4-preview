@@ -30,7 +30,7 @@ test("discarding an unused staged scope leaves the current owner intact", async 
         expect(stagedClosed).toBe(1);
         yield* lifecycle.discardStaged(current);
         expect(currentClosed).toBe(0);
-        yield* lifecycle.closeCurrent;
+        yield* lifecycle.closeManaged;
         expect(currentClosed).toBe(1);
       }),
     ),
@@ -59,3 +59,47 @@ test("a scope that became current is retained until its normal owner closes", as
   await Effect.runPromise(Scope.close(owner, Exit.void));
   expect(closed).toBe(1);
 });
+
+test.each(["close", "replace"] as const)(
+  "destroy closes the active generation while explicit %s closes all held generations",
+  async (release) => {
+    const closed: string[] = [];
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const lifecycle = yield* makeAppLifecycle(yield* Effect.scope);
+        const original = yield* lifecycle.stageFresh;
+        const second = yield* lifecycle.stageFresh;
+        const active = yield* lifecycle.stageFresh;
+        const replacement = yield* lifecycle.stageFresh;
+        for (const [name, scope] of [
+          ["original", original],
+          ["second", second],
+          ["active", active],
+          ["replacement", replacement],
+        ] as const)
+          yield* Scope.addFinalizer(
+            scope,
+            Effect.sync(() => {
+              closed.push(name);
+            }),
+          );
+        yield* lifecycle.replaceCurrent(original);
+        yield* lifecycle.destroyScope.retain;
+        yield* lifecycle.destroyScope.close;
+        expect(closed).toEqual([]);
+        yield* lifecycle.activate(second);
+        yield* lifecycle.destroyScope.retain;
+        yield* lifecycle.activate(active);
+        yield* lifecycle.destroyScope.close;
+        expect(closed).toEqual(["active"]);
+        if (release === "replace") yield* lifecycle.replaceCurrent(replacement);
+        else yield* lifecycle.closeManaged;
+        expect(closed).toEqual(["active", "original", "second"]);
+        if (release === "close") yield* lifecycle.activate(replacement);
+        yield* lifecycle.closeManaged;
+        expect(closed).toEqual(["active", "original", "second", "replacement"]);
+      }).pipe(Effect.scoped),
+    );
+    expect(closed).toEqual(["active", "original", "second", "replacement"]);
+  },
+);

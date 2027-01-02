@@ -13,7 +13,17 @@ const write = async (root: string, path: string, content: string): Promise<void>
 
 const wrapperMatch = "Named wrapper only returns Effect.gen; use Effect.fn or Effect.fnUntraced";
 const importMatch = "Import @effect/platform; use effect subpaths";
+const timerMatch = "Unmanaged timer; use Effect timing, clear the handle on release, or call .unref()";
 const failingFixtures = [
+  ["timer-race", "\nPromise.race([done, new Promise(resolve => setTimeout(resolve, 1000))]);", timerMatch],
+  ["timer-qualified", "\nglobalThis.setInterval(tick, 100);", timerMatch],
+  ["timer-bracket", '\nglobal["setTimeout"](tick, 100);', timerMatch],
+  ["timer-import", 'import { setInterval as every } from "node:timers";\nevery(tick, 100);', timerMatch],
+  [
+    "timer-shadow",
+    "function clear(timer) { clearTimeout(timer); }\nconst timer = setTimeout(tick, 100);",
+    timerMatch,
+  ],
   ...[
     "promise.catch(() => null)",
     "promise?.catch(() => (null))",
@@ -214,6 +224,18 @@ const failingFixtures = [
 ] as const;
 
 describe("effect idioms boundary lint gate", () => {
+  test("checks timer ownership in the entry point and runtime adapters", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-timer-ownership-"));
+    try {
+      const paths = ["core/bin/lando.ts", "container-runtime/src/session.ts", "sdk/src/adapter.ts"];
+      for (const path of paths) await write(root, path, "setInterval(tick, 1000);");
+      const result = await checkEffectIdiomsBoundary({ root });
+      expect(result.offenders.map(({ match }) => match)).toEqual(paths.map(() => timerMatch));
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test("rejects error mapping forms in every shipped source root and accepts SDK helpers", async () => {
     const root = await mkdtemp(join(tmpdir(), "lando-provider-mapping-"));
     const prefixes = [
@@ -298,6 +320,10 @@ describe("effect idioms boundary lint gate", () => {
     const root = await mkdtemp(join(tmpdir(), "lando-effect-idioms-boundary-"));
     try {
       const fixtures = [
+        "setTimeout(tick, 1).unref();",
+        "const timer = setInterval(tick, 1); timer.unref();",
+        "let timer; try { timer = setTimeout(tick, 1); } finally { clearTimeout(timer); }",
+        "function run(setTimeout, global) { setTimeout(tick, 1); global.setInterval(tick, 2); socket.setTimeout(1); }",
         'import { Effect, Predicate } from "effect"; export const work = Effect.fn("work")(function* () {}); Predicate.isObject({}); export const layer = {};',
         'import { Effect } from "effect"; const work = () => Effect.gen(function* () {}).pipe(Effect.asVoid);',
         'import { Effect } from "effect"; use(() => Effect.gen(function* () {})); use(function namedCallback() { return Effect.gen(function* () {}); });',

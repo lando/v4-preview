@@ -289,7 +289,7 @@ describe("bring-down failure contract", () => {
     expect(new Set(details.shutdownObservations?.map((entry) => entry.containerId)).size).toBe(40);
   });
 
-  test("a failing container removal deletes no network and no volume", async () => {
+  test("a missing managed Podman veth fails removal with recovery guidance before network or volume deletion", async () => {
     const plan = planOf([service("web")], [{ name: "app-data", kind: "data", scope: "app" }]);
     const volume = {
       Name: "app-data",
@@ -298,9 +298,10 @@ describe("bring-down failure contract", () => {
         [VOLUME_INSTANCE_LABEL]: "data-generation",
       },
     };
+    const message = "netavark: failed to delete container veth eth0: Netlink error: No such device";
     const fake = makeFake(plan, {
-      stopStatus: { web: 500 },
-      inspect: { web: "running" },
+      deleteStatus: { web: 500 },
+      deleteBody: () => JSON.stringify({ message, cause: message, response: 500 }),
       volumes: [volume],
       networkId: "owned-network",
     });
@@ -311,12 +312,19 @@ describe("bring-down failure contract", () => {
     );
 
     expect(failure._tag).toBe("ProviderUnavailableError");
+    expect(failure.operation).toBe("bringDown.remove");
+    expect(failure.message).toContain(message);
+    expect(failure.remediation).toContain(
+      "Check its Podman network namespace and whether the container still exists",
+    );
     expect(detailsOf(failure).service).toBe("web");
     // The pre-stop volume snapshot is a read and stays allowed.
     expect(fake.requests.some((request) => request.method === "GET" && request.path === "/volumes")).toBe(
       true,
     );
-    expect(fake.requests.some((request) => request.method === "DELETE")).toBe(false);
+    expect(fake.requests.filter((request) => request.method === "DELETE").map(({ path }) => path)).toEqual([
+      "/containers/id-web?force=true&v=true",
+    ]);
     expect(fake.requests.some((request) => request.path.startsWith("/libpod/volumes/prune"))).toBe(false);
   });
 

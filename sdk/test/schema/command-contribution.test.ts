@@ -32,13 +32,18 @@ test.each([
   "scratch:owned",
   "apps:scratch:owned",
   "global:owned",
+  "workspace:foo",
+  "apps:workspace:create",
 ])("rejects reserved canonical namespace %s", (id) => {
-  // Given a plugin claiming a host-owned namespace.
-  const descriptor = { id, summary: "Inspect a resource." };
-  // When decoding the command descriptor.
-  const decoded = Schema.decodeUnknownResult(CommandContribution)(descriptor);
-  // Then the command cannot enter a plugin index.
-  expect(Result.isFailure(decoded)).toBe(true);
+  const input = {
+    name: "@example/commands",
+    version: "1.0.0",
+    api: 4,
+    contributes: { commands: [{ id, summary: "Inspect a resource." }] },
+  };
+  expect(() => Schema.decodeUnknownSync(PluginManifest)(input)).toThrow(
+    /Choose a plugin-owned namespace; .*workspace.*apps:workspace.*reserved for Lando/,
+  );
 });
 
 test("publishes command descriptors as a standalone JSON schema", () => {

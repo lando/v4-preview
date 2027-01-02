@@ -11,9 +11,9 @@ import { buildStartSummary, renderStartAppResult } from "./start-result";
 
 type ResetStore = StorageResetAppResult["storage"]["reset"][number];
 type KeptStore = StorageResetAppResult["storage"]["kept"][number];
-type StorageResetPreview = Omit<
+type StorageResetPreview = Pick<
   Effect.Success<ReturnType<typeof previewAppStorageReset>>,
-  "target" | "volumes"
+  "app" | "reset" | "holders" | "startScope"
 >;
 
 export const storageLabel = (store: Pick<ResetStore, "role" | "databaseFamily">): string => {

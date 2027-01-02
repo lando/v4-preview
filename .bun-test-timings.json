@@ -3147,7 +3147,6 @@
     "core/test/scripts/build-guide-scenarios.test.ts": 0,
     "core/test/scripts/platform-readiness-cells.test.ts": 0,
     "core/test/scripts/provider-matrix-native-init.test.ts": 0,
-    "core/test/unit/utils.test.ts": 0,
     "engine/test/config/router-enabled.test.ts": 0,
     "engine/test/operations/app-config-result.test.ts": 0,
     "engine/test/operations/connection-state.test.ts": 0,

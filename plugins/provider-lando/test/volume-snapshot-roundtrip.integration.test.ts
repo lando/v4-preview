@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { dataHelperImage } from "@lando/container-runtime/data-plane";
-import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
 import { finishInterruptedPublication } from "@lando/container-runtime/interrupted-publication";
 import {
   APP_LABEL,
@@ -14,6 +13,7 @@ import {
   VOLUME_SELECTOR_LABEL,
   VOLUME_SNAPSHOT_LABEL,
 } from "@lando/container-runtime/labels";
+import { makePodmanStorageIdentity } from "@lando/container-runtime/podman/storage-identity";
 import { encodeUstarHeader } from "@lando/container-runtime/tar";
 import { volumeSnapshotCaptureCommand } from "@lando/container-runtime/volume-archive";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
@@ -176,7 +176,9 @@ describe("live volume snapshot round trip", () => {
             // Then: the committed image carries the provider's labels, DataMover's pass through, and
             // no ownership proof leaks onto it.
             expect(snapshot).toMatchObject({ provider: "lando", id: snapshotId, format: "native" });
-            const engine = podmanEngineIdentity(yield* api.info, fx.socketPath);
+            const engine = yield* makePodmanStorageIdentity(api, fx.socketPath, {
+              providerId: "lando",
+            }).read();
             if (!engine || !fx.provider.inspectVolumeSnapshot)
               return yield* Effect.die(new Error("Cannot verify native snapshots on the live engine"));
             expect(snapshot.engine?.fingerprint).toBe(engine.fingerprint);
@@ -230,10 +232,11 @@ describe("live volume snapshot round trip", () => {
           Effect.gen(function* () {
             const fx = yield* liveFixture;
             const { provider, volume, stateStore, lock, plan } = fx;
-            const engine = podmanEngineIdentity(
-              yield* makePodmanApiClient(fx.socketPath).info,
+            const engine = yield* makePodmanStorageIdentity(
+              makePodmanApiClient(fx.socketPath),
               fx.socketPath,
-            );
+              { providerId: "lando" },
+            ).read();
             if (!engine || !provider.inspectVolumeSnapshot)
               throw new TypeError("Cannot verify native images");
             const mover = yield* fx.mover;

@@ -10,13 +10,20 @@ import { inspectPodmanSnapshot } from "../src/snapshot-images.ts";
 import { ContainerTransportError } from "../src/transport-error.ts";
 import { classifyVolumeArchiveCommand } from "../src/volume-archive.ts";
 import { echoHelperPull } from "./helper-pull-support.ts";
-import { FakeEngine } from "./support/fake-engine.ts";
+import { FakeEngine, fakeEngineIdentity } from "./support/fake-engine.ts";
+import { fakeStorageUuid, replacementStorageUuid, storageMarker } from "./support/fake-engine-assets.ts";
 
 const endpoint = "/run/managed.sock";
 const volume = { app: AppId.make("app"), store: "data" };
 const capture = { volume, snapshotId: "saved" };
 const tag = "localhost/lando-volume-snapshot:saved";
-const identity = (host: string) => engineIdentityFor(["podman", host, "/storage"], endpoint);
+const identity = (store: "a" | "b", address = endpoint) => {
+  const recorded = engineIdentityFor(
+    ["podman-storage-v1", store === "a" ? fakeStorageUuid : replacementStorageUuid],
+    address,
+  );
+  return { ...recorded, fingerprint: `podman-storage-v1:${recorded.fingerprint}` };
+};
 
 const managed = (initial: string, pullHelperImage = echoHelperPull()) => {
   const engine = new FakeEngine();
@@ -24,7 +31,16 @@ const managed = (initial: string, pullHelperImage = echoHelperPull()) => {
     Name: volume.store,
     Labels: { "dev.lando.volume-instance": "gen-1" },
   });
-  let hostname = initial;
+  let hostname = "original";
+  const change = (store: string) => {
+    engine.assets.storageIdentity =
+      store === "a"
+        ? storageMarker(fakeStorageUuid)
+        : store === "b"
+          ? storageMarker(replacementStorageUuid)
+          : undefined;
+  };
+  change(initial);
   const info = Effect.sync(() => ({ host: { hostname }, store: { graphRoot: "/storage" } }));
   const plane = makeProviderDataPlane({
     providerId: "lando",
@@ -34,11 +50,11 @@ const managed = (initial: string, pullHelperImage = echoHelperPull()) => {
     pullHelperImage,
     api: { ...engine.api, info },
   });
-  const inspect = (snapshot: VolumeSnapshotRef) =>
+  const inspect = (snapshot: VolumeSnapshotRef, address = endpoint) =>
     inspectPodmanSnapshot(
       {
         providerId: "lando",
-        endpoint,
+        endpoint: address,
         api: { info, ping: Effect.void, request: (input) => engine.request(input).pipe(Effect.orDie) },
       },
       snapshot,
@@ -47,22 +63,43 @@ const managed = (initial: string, pullHelperImage = echoHelperPull()) => {
     plane,
     engine,
     inspect,
-    change: (name: string) => {
+    change,
+    rename: (name: string) => {
       hostname = name;
     },
   };
 };
 
-test("managed capture binds the live engine; absence on that engine remains retryable", async () => {
+test("managed capture binds storage across a host rename and a live endpoint alias", async () => {
   const a = managed("a");
   const snapshot = await Effect.runPromise(Effect.scoped(a.plane.snapshotVolume(capture)));
   expect(snapshot).toMatchObject({ engine: identity("a") });
-  const alias = { ...snapshot, engine: { ...identity("a"), endpoint: "/another.sock" } };
-  expect(await Effect.runPromise(a.inspect(alias))).toEqual({ engine: identity("a"), status: "present" });
-  await Effect.runPromise(Effect.scoped(a.plane.removeVolumeSnapshot(alias)));
+  a.rename("renamed");
+  expect(await Effect.runPromise(a.inspect(snapshot, "/another.sock"))).toEqual({
+    engine: identity("a", "/another.sock"),
+    status: "present",
+  });
   await Effect.runPromise(Effect.scoped(a.plane.removeVolumeSnapshot(snapshot)));
   expect(await Effect.runPromise(a.inspect(snapshot))).toEqual({ engine: identity("a"), status: "absent" });
   expect(a.engine.requests.filter(({ operation }) => operation === "image.delete")).toHaveLength(1);
+});
+
+test("inspection and capture do not initialize an unidentified store", async () => {
+  const { engine, plane, inspect } = managed("");
+  const ref = {
+    provider: "lando",
+    id: "saved",
+    digest: "a".repeat(64),
+    sizeBytes: 7,
+    format: "native",
+    engine: fakeEngineIdentity,
+  } as const;
+  expect(await Effect.runPromise(inspect(ref).pipe(Effect.result))).toMatchObject({ _tag: "Failure" });
+  expect(
+    await Effect.runPromise(Effect.scoped(plane.snapshotVolume(capture)).pipe(Effect.result)),
+  ).toMatchObject({ _tag: "Failure", failure: { _tag: "VolumeOperationError" } });
+  expect(engine.assets.storageIdentity).toBeUndefined();
+  expect(engine.requests.every(({ method }) => method === "GET")).toBe(true);
 });
 
 test.each(["empty", "identical"])(
@@ -89,24 +126,34 @@ test.each(["empty", "identical"])(
   },
 );
 
-test("an unbound reference cannot establish absence, even with approval", async () => {
-  const { inspect, plane } = managed("a");
-  const legacy = {
-    provider: "lando",
-    id: "saved",
-    digest: "a".repeat(64),
-    sizeBytes: 7,
-    format: "native",
-  } as const;
-  for (const operation of [
-    inspect(legacy).pipe(Effect.asVoid),
-    plane.removeVolumeSnapshot(legacy),
-    plane.removeVolumeSnapshot(legacy, { expectedEngine: identity("a") }),
-  ]) {
-    const result = await Effect.runPromise(Effect.scoped(operation).pipe(Effect.result));
-    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "VolumeOperationError" } });
-  }
-});
+test.each(["absent", "present", "hostname-bound"])(
+  "a legacy reference cannot act on an image: %s",
+  async (state) => {
+    const { inspect, plane, engine } = managed("a");
+    const legacy = {
+      provider: "lando",
+      id: "saved",
+      digest: "a".repeat(64),
+      sizeBytes: 7,
+      format: "native",
+      ...(state === "hostname-bound" && {
+        engine: engineIdentityFor(["podman", "original", "/storage"], endpoint),
+      }),
+    } as const;
+    if (state !== "absent")
+      engine.assets.images.set(tag, { Id: legacy.digest, Size: legacy.sizeBytes, RepoTags: [tag] });
+    for (const operation of [
+      inspect(legacy).pipe(Effect.asVoid),
+      plane.restoreVolume({ snapshot: legacy, target: volume, expectedTargetGeneration: "gen-1" }),
+      plane.removeVolumeSnapshot(legacy),
+      plane.removeVolumeSnapshot(legacy, { expectedEngine: identity("a") }),
+    ]) {
+      const result = await Effect.runPromise(Effect.scoped(operation).pipe(Effect.result));
+      expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "VolumeOperationError" } });
+    }
+    expect(engine.requests.every(({ method }) => method === "GET")).toBe(true);
+  },
+);
 
 test.each(["unknown", "changed"])("managed listing rejects %s engine identity", async (scenario) => {
   const { engine, plane, change } = managed(scenario === "unknown" ? "" : "a");
@@ -244,11 +291,11 @@ test.each(["changed", "unknown", "unreachable"])(
   },
 );
 
-test.each(["unknown", "container.wait", "image.commit", "image.inspect"] as const)(
+test.each(["invalid", "container.wait", "image.commit", "image.inspect"] as const)(
   "managed capture refuses an unprovable recording engine at %s",
   async (when) => {
     const { engine, plane, change } = managed("a");
-    if (when === "unknown") change("");
+    if (when === "invalid") engine.assets.storageIdentity = storageMarker("invalid");
     else engine.observers.set(when, () => change("b"));
     const result = await Effect.runPromise(Effect.scoped(plane.snapshotVolume(capture)).pipe(Effect.result));
     expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "VolumeOperationError" } });

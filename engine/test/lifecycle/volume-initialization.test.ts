@@ -217,6 +217,82 @@ test("created-volume persistence reuses the active lifecycle volume lock", async
   }
 });
 
+const dependencyStore = landoDependencyEnvironmentStoreName("test", "npm", "a".repeat(40));
+const dependencyIdentity: VolumeIdentity = {
+  ...identity,
+  nativeName: dependencyStore,
+  coordinationKey: `daemon/${dependencyStore}`,
+};
+const location = { coordinationKey: dependencyIdentity.coordinationKey, nativeName: dependencyStore };
+const created = { ...location, identity: dependencyIdentity };
+const dependencyPlan = makeAppPlanFixture({
+  ...plan,
+  services: {},
+  stores: [{ name: dependencyStore, scope: "app", kind: "data" }],
+});
+
+const creationReceiptResult = <E>(effect: Effect.Effect<unknown, E>) =>
+  Effect.gen(function* () {
+    const outcome = yield* Effect.exit(effect);
+    const store = yield* StateStore;
+    const state = yield* volumeInitialization(store, dependencyIdentity);
+    const receipt = yield* state.read;
+    return { outcome: outcome._tag, receipt };
+  });
+
+test.each([
+  [1, "coordinationKey"],
+  [1, "nativeName"],
+  [2, "coordinationKey"],
+  [2, "nativeName"],
+] as const)("refuses a contradictory locator on lookup %d field %s", async (lookup, field) => {
+  const stateStore = makeTestStateStore();
+  let reads = 0;
+  const provider = {
+    id: "test",
+    locateVolume: () => Effect.sync(() => (++reads === lookup ? { ...created, [field]: "other" } : created)),
+  };
+  const result = await Effect.runPromise(
+    creationReceiptResult(recordCreatedVolume(provider, dependencyPlan, dependencyIdentity)).pipe(
+      Effect.provideService(StateStore, stateStore.service),
+    ),
+  );
+  expect(result).toEqual({ outcome: "Failure", receipt: null });
+});
+
+test.each([
+  ["key", { ...location, coordinationKey: `elsewhere/${dependencyStore}`, presence: "absent" }],
+  ["generation", { ...location, identity: { ...dependencyIdentity, generation: "previous" } }],
+  ["origin", { ...location, identity: { ...dependencyIdentity, origin: "adopted" } }],
+  ["absent", { ...location, presence: "absent" }],
+] as const)("checks the coordinated binding before recording creation (%s)", async (field, admitted) => {
+  const stateStore = makeTestStateStore();
+  let creating = false;
+  const provider = {
+    id: "test",
+    locateVolume: () => Effect.sync(() => (creating ? created : admitted)),
+  };
+  const result = await Effect.runPromise(
+    creationReceiptResult(
+      withPlanVolumeCoordination({
+        plan: dependencyPlan,
+        provider,
+        stateStore: stateStore.service,
+        body: () =>
+          Effect.gen(function* () {
+            creating = true;
+            yield* recordCreatedVolume(provider, dependencyPlan, dependencyIdentity);
+          }),
+      }),
+    ).pipe(Effect.provideService(StateStore, stateStore.service)),
+  );
+  expect(creating).toBe(true);
+  if (field === "absent") {
+    expect(result.outcome).toBe("Success");
+    expect(result.receipt?.identity).toEqual(dependencyIdentity);
+  } else expect(result).toEqual({ outcome: "Failure", receipt: null });
+});
+
 test("cooperative cancellation waits for the creation receipt persist step", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-creation-interrupt-test-"));
   try {

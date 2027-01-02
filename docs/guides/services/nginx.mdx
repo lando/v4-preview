@@ -251,6 +251,43 @@ or at a directory above it; Lando skips its mount there and the launcher reads
 yours. A `build.artifact` step can't change these files because they're
 read-only mounts.
 
+## Add a location or rewrite
+
+Save this location as `.lando-locations.conf` beside `.lando.yml`. The leading dot keeps nginx from serving the configuration as a public file under the default webroot.
+
+```nginx
+location = /ready {
+  default_type text/plain;
+  return 200 "ready";
+}
+```
+
+Set `configFiles.server` on the nginx service, including when it serves a PHP backend.
+
+```yaml
+services:
+  web:
+    type: nginx
+    configFiles:
+      server: .lando-locations.conf
+```
+
+Run `lando start`, then open `/ready` on the web URL from `lando info`. You should see `ready`. Run `lando start` again after an edit.
+
+Lando mounts the file read-only and includes it inside the generated `server` block. Leave out the surrounding `server { }`, the listener and the existing `location /`. You can add a `rewrite` here too. An exact location or a `^~` prefix can take precedence over the rules that protect hidden files and PHP source. If you set your own `command` or `entrypoint`, load the file from your own configuration instead.
+
+  <Scenario id="server-location" render={false} reason="Plan an app-relative snippet as a read-only mount in the generated nginx site">
+    <Step name="configure">
+      <UseFixture name="nginx-demo" />
+      <Run command="lando app:config:set services.web.configFiles.server .lando-locations.conf" />
+      <Run command="lando app:cache:refresh" />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "web") | .mounts[] | select(.target == "/etc/nginx/lando-server.conf") | .readOnly'`} expect={{ stdout: "true\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
 ## Pin a version
 
 Set `image:` when `nginx:1.30-alpine` isn't the version you want:
@@ -287,10 +324,18 @@ services:
       <Verify command="lando logs -s web --source error" expect={{ stdout: { regex: "start worker processes" } }} />
     </Step>
     <Step name="mount-dropin-and-override">
+      <Run command="lando app:config:set services.web.configFiles.server .lando-locations.conf" />
       <Run command={`lando app:config:set services.web.mounts '[{"source":"./config/extra.conf","target":"/etc/nginx/conf.d/zz-extra.conf","readOnly":true},{"source":"./config/default.conf","target":"/etc/nginx/conf.d/default.conf","readOnly":true}]' --type json`} />
       <Run command="lando start" />
+      <Fetch url="{{route:web}}/ready" expect={{ status: 200, body: { regex: "^ready$" } }} />
+      <Fetch url="{{route:web}}/.lando-locations.conf" expect={{ status: 403 }} />
       <Verify command="lando exec web -- wget -qO- http://127.0.0.1:8080/" expect={{ stdout: { regex: "nginx dropin ok" } }} />
       <Verify command="lando exec web -- wget -qO- http://127.0.0.1:8081/" expect={{ stdout: { regex: "nginx default override" } }} />
+    </Step>
+    <Step name="apply-an-edited-location">
+      <Run command={`lando bun -e 'const file = Bun.file(".lando-locations.conf"); await Bun.write(file, (await file.text()).replace("return 200", "return 201"))'`} />
+      <Run command="lando start" />
+      <Fetch url="{{route:web}}/ready" expect={{ status: 201, body: { regex: "^ready$" } }} />
     </Step>
     <Step name="reload-an-edited-dropin">
       <Run command={`lando bun -e 'const file = Bun.file("config/extra.conf"); await Bun.write(file, (await file.text()).replace("dropin ok", "dropin reloaded"))'`} />

@@ -1,6 +1,6 @@
 import { sha256Hex } from "@lando/sdk/digest";
 import { FileSyncStartError } from "@lando/sdk/errors";
-import { type AppRef, type PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
+import { type AppRef, EngineIdentity, type PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
 import { defineTransitions } from "@lando/sdk/transitions";
 import { Schema } from "effect";
 import { appRootIdentityKey } from "./app-root-identity.ts";
@@ -34,7 +34,7 @@ export const pendingStartTransitions = defineTransitions<
 
 export type PendingStartStep = Exclude<keyof typeof pendingStartTransitions.edges, "abandon">;
 
-const PendingStartFields = Schema.Struct({
+const UnboundPendingStart = Schema.Struct({
   attemptId: Schema.String,
   appId: Schema.String,
   appRoot: Schema.String,
@@ -61,25 +61,27 @@ const PendingStartFields = Schema.Struct({
  * selected. Every read and write goes through this, so a contradictory record fails like a corrupt
  * one instead of being resumed, settled, or abandoned.
  */
-export const PendingStart = PendingStartFields.check(
-  Schema.makeFilter(
-    ({ services, parkedServices }) =>
-      parkedServices === undefined ||
-      (parkedServices.length > 0 &&
-        services !== undefined &&
-        parkedServices.every((name) => services.includes(name))),
-    { expected: "parked services that are a non-empty subset of the selected services" },
-  ),
+const parkedSubset = Schema.makeFilter(
+  ({ services, parkedServices }: typeof UnboundPendingStart.Type) =>
+    parkedServices === undefined ||
+    (parkedServices.length > 0 &&
+      services !== undefined &&
+      parkedServices.every((name) => services.includes(name))),
+  { expected: "parked services that are a non-empty subset of the selected services" },
 );
+export const PendingStart = UnboundPendingStart.mapFields((fields) => ({
+  ...fields,
+  engineIdentity: Schema.optionalKey(EngineIdentity),
+})).check(parkedSubset);
 export type PendingStart = typeof PendingStart.Type;
-const { parkedServices: _, ...unparkedFields } = PendingStartFields.fields;
+const { parkedServices: _, ...unparkedFields } = UnboundPendingStart.fields;
 const LegacyPendingStart = Schema.Struct({
   ...unparkedFields,
   phase: Schema.Literals(["preparing", "sessions-ready", "apply-intent", "retained", "completed"]),
   recoveredFrom: Schema.optionalKey(Schema.String),
 });
-// Version 3 adds `parkedServices`; a Lando that cannot honor it must refuse the record.
-export const PENDING_START_VERSION = 3;
+// An older Lando cannot enforce storage placement and must refuse this record.
+export const PENDING_START_VERSION = 4;
 
 export const pendingStartBucketSpec = (key: string) =>
   ({
@@ -94,6 +96,8 @@ export const pendingStartBucketSpec = (key: string) =>
     onCorrupt: "fail",
     onVersionMismatch: (raw: unknown, fromVersion: number): PendingStart => {
       // Newer stamps are refused by the store before migration; this branch is older gaps only.
+      // No older version recorded storage proof, regardless of extra payload fields.
+      if (fromVersion === 3) return Schema.decodeUnknownSync(UnboundPendingStart.check(parkedSubset))(raw);
       if (fromVersion === 2) return Schema.decodeUnknownSync(Schema.Struct(unparkedFields))(raw);
       if (fromVersion === 1) {
         const { recoveredFrom: _, ...record } = Schema.decodeUnknownSync(LegacyPendingStart)(raw);
@@ -118,9 +122,9 @@ export const recordedStartCommand = (record: PendingStart): string =>
     ...(record.parkedServices === undefined ? [] : ["--park"]),
   ].join(" ");
 export const journalRecovery = (path?: string) =>
-  `Run \`lando start\` (or \`lando restart\` or \`lando rebuild\`) in the app root to finish the attempt. \`lando stop\` and \`lando destroy --keep-data\` also work from any phase.${path === undefined ? "" : ` Journal: \`${path}\`.`}`;
+  `Keep the journal and sync state. If Lando can verify the journal, storage, and ownership, run \`lando start\` (or \`lando restart\` or \`lando rebuild\`) in the app root to finish the attempt. \`lando stop\` and \`lando destroy --keep-data\` do not bypass those checks when acting on retained resources.${path === undefined ? "" : ` Journal: \`${path}\`.`}`;
 
-export const sameStartIdentity = (previous: PendingStart, planned: PendingStart) =>
+export const sameStartIntent = (previous: PendingStart, planned: PendingStart) =>
   previous.providerId === planned.providerId &&
   previous.engineId === planned.engineId &&
   previous.mountPlanDigest === planned.mountPlanDigest &&
@@ -130,6 +134,10 @@ export const sameStartIdentity = (previous: PendingStart, planned: PendingStart)
   digest(previous.parkedServices ?? null) === digest(planned.parkedServices ?? null) &&
   digest(previous.targets) === digest(planned.targets) &&
   digest(previous.sessions) === digest(planned.sessions);
+
+export const sameStartIdentity = (previous: PendingStart, planned: PendingStart) =>
+  previous.engineIdentity?.fingerprint === planned.engineIdentity?.fingerprint &&
+  sameStartIntent(previous, planned);
 
 export const matchesRecordedTargets = (record: PendingStart, targets: readonly PreparedFileSyncTarget[]) =>
   targets.length === record.targets.length &&

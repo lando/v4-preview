@@ -5,6 +5,7 @@ import type { AppId, AppPlanBase, AppliedAppPlan, EngineIdentity, ProviderId } f
 import { Effect } from "effect";
 
 import { mergeAppliedPlan } from "./plan.ts";
+import { storageIdentityRefusal } from "./provider-storage-placement.ts";
 
 export interface AppliedPlanCacheOptions {
   readonly providerId: ProviderId;
@@ -50,12 +51,21 @@ export const makeAppliedPlanCache = (options: AppliedPlanCacheOptions) => {
   };
   const rememberPlan = (
     plan: AppPlanBase,
-    mode: { readonly complete?: boolean } = {},
+    mode: { readonly complete?: boolean; readonly storageIdentity?: EngineIdentity } = {},
   ): Effect.Effect<void, AppliedPlanCacheError> => {
     const write = Effect.gen(function* () {
       const previous = yield* resolveMutationPlan(plan.id);
+      const storage = mode.storageIdentity;
+      if (
+        storage !== undefined &&
+        previous !== undefined &&
+        (previous.root !== plan.root ||
+          previous.provider !== plan.provider ||
+          previous.engineIdentity?.fingerprint !== storage.fingerprint)
+      )
+        return yield* storageIdentityRefusal(options.providerId, previous.engineIdentity, storage);
       const { engineIdentity: _incoming, ...merged } = sanitize(mergeAppliedPlan(previous, plan, mode));
-      const engineIdentity = options.engineIdentity ?? previous?.engineIdentity;
+      const engineIdentity = storage ?? options.engineIdentity ?? previous?.engineIdentity;
       const persisted = engineIdentity === undefined ? merged : { ...merged, engineIdentity };
       if (state !== undefined) yield* options.persist(state, persisted);
       plans.set(plan.id, persisted);

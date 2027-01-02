@@ -12,7 +12,10 @@ import {
   DRUPAL_JOURNEY_SAMPLE_TIMEOUT_MS,
   workflowPerformanceDeadlineRunner,
 } from "./workflow-performance-command.ts";
-import { setupFileSyncStatusFromStdout } from "./workflow-performance-diagnostic.ts";
+import {
+  commandFailureFromStdout,
+  setupFileSyncStatusFromStdout,
+} from "./workflow-performance-diagnostic.ts";
 import { withPodmanServiceEvidence } from "./workflow-performance-failure-evidence.ts";
 import { recordPerformanceIsolation } from "./workflow-performance-isolation.ts";
 import {
@@ -218,8 +221,16 @@ export const runWorkflowPerformanceSample = async (
     runtimeRoot: stores.runtimeRoot,
   };
   await recordPerformanceIsolation("before-prepare", isolationRoots);
+  // Capture a closed identity before preparation discards the raw streams.
+  const captureFailure = async (command: WorkflowPerformanceCommand) => {
+    const result = await input.runCommand(command);
+    if (result.exitCode === 0 || command.argv[0] !== input.binary) return result;
+    const commandFailure = commandFailureFromStdout(result.stdout);
+    return commandFailure === undefined ? result : { ...result, commandFailure };
+  };
   const runCommand = workflowPerformanceDeadlineRunner({
     ...input,
+    runCommand: captureFailure,
     ...(input.lane.id === "drupal-journey" && input.sampleTimeoutMs === undefined
       ? { sampleTimeoutMs: DRUPAL_JOURNEY_SAMPLE_TIMEOUT_MS }
       : {}),
@@ -257,7 +268,7 @@ export const runWorkflowPerformanceSample = async (
   if (prepared.skipReason !== undefined) {
     const failures = await cleanupWorkflowPerformanceSample(
       { binary: input.binary, ...prepared, setupOnly: true, stores },
-      input.runCommand,
+      captureFailure,
     );
     await recordPerformanceIsolation("after-cleanup", isolationRoots);
     return {
@@ -304,7 +315,7 @@ export const runWorkflowPerformanceSample = async (
   };
   const cleanupFailures = await cleanupWorkflowPerformanceSample(
     { binary: input.binary, ...prepared, setupOnly: false, stores },
-    input.runCommand,
+    captureFailure,
   );
   await recordPerformanceIsolation("after-cleanup", isolationRoots);
   return {

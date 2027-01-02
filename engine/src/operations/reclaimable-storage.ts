@@ -1,4 +1,5 @@
 import { sha256Hex } from "@lando/sdk/digest";
+import { readCurrentEngine } from "@lando/sdk/engine-placement";
 import type {
   EngineIdentity,
   ProviderId,
@@ -180,6 +181,18 @@ const observeReclaimableStorage = Effect.fnUntraced(function* (
     }
     const { inventory, protectionFailure } = result;
     const { engine } = inventory;
+    if (
+      runtime.readEngineIdentity !== undefined &&
+      (yield* readCurrentEngine(runtime))?.fingerprint !== engine.fingerprint
+    ) {
+      scans.push({
+        provider,
+        status: "skipped",
+        reason: "unverified",
+        message: "The Podman storage marker could not be verified against the inventory.",
+      });
+      continue;
+    }
     rows.push({
       provider,
       engine,
@@ -380,6 +393,13 @@ const reclaimPreparedPlan = Effect.fnUntraced(function* (plan: PreparedRuntimeSt
               });
               continue;
             }
+          }
+          if (
+            runtime.readEngineIdentity !== undefined &&
+            (yield* readCurrentEngine(runtime))?.fingerprint !== plan.engine.fingerprint
+          ) {
+            failureReason = "The current storage marker no longer matches the approved inventory.";
+            break;
           }
           const removal = yield* Effect.result(runtime.removeReclaimableStorage([item], plan.engine));
           if (Result.isFailure(removal)) {

@@ -11,7 +11,7 @@ import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { type AppPlan, PortablePath, ServiceName } from "@lando/sdk/schema";
-import { ScratchAppService, StateStore } from "@lando/sdk/services";
+import { ScratchAppService, ShellRunner, StateStore } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Cause, Effect, Exit, Layer } from "effect";
@@ -27,7 +27,7 @@ import {
 import { wasDeclined } from "../../src/project-approval/declined.ts";
 import { admitProjectExposures, recheckProjectExposure } from "../../src/project-approval/exposure.ts";
 import { projectGitApprovalLayer } from "../../src/project-approval/git.ts";
-import { type HostCode, eventGrant } from "../../src/project-approval/host-code.ts";
+import { type HostCode, admitProjectHostCode, eventGrant } from "../../src/project-approval/host-code.ts";
 import { itemsForDecision } from "../../src/project-approval/masking.ts";
 import { TrustScratch, scratchSubject } from "../../src/project-approval/scratch-approval.ts";
 import { readApprovedProjectScript } from "../../src/project-approval/scripts.ts";
@@ -43,6 +43,8 @@ import { HostExecutionDefaults } from "../../src/services/host-execution-context
 import { loadLandofileLayers } from "../../src/services/landofile-live.ts";
 import * as Planner from "../../src/services/planner.ts";
 import * as ProcessRunnerLive from "../../src/services/process-runner.ts";
+import * as Tooling from "../../src/services/tooling-engine.ts";
+import { testEnvironmentResolverLayer } from "../environment-values.ts";
 import { pathsServiceLayer } from "../paths-service.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import { withStartupFixture } from "./startup-fixture.ts";
@@ -58,6 +60,7 @@ const WEB = ServiceName.make("web");
 const RECIPE = "../my recipes/sharing";
 
 interface Fork {
+  readonly detached?: true;
   readonly isolate?: "full" | "baked" | "cwd";
   readonly noLocalOverrides?: boolean;
   readonly cwdMountTarget?: string;
@@ -148,6 +151,23 @@ ${rest}`;
   const questions: (Pick<HostApprovalRequiredError, "appRoot" | "items"> & {
     readonly name?: string | undefined;
   })[] = [];
+  const hostSteps: string[] = [];
+  const exec = (command: string) =>
+    Effect.sync(() => {
+      hostSteps.push(command);
+      return { exitCode: 0, stdout: "", stderr: "" };
+    });
+  const eventRuntime = Layer.mergeAll(
+    RedactionService.layer,
+    ProcessRunnerLive.layer,
+    Tooling.layer.pipe(Layer.provide(testEnvironmentResolverLayer)),
+    Layer.succeed(ShellRunner, {
+      exec,
+      run: exec,
+      runScript: (path) => Effect.promise(() => readFile(path, "utf8")).pipe(Effect.flatMap(exec)),
+      interactive: () => Effect.die("Unexpected terminal"),
+    }),
+  );
   return {
     root,
     outside,
@@ -158,6 +178,8 @@ ${rest}`;
     write,
     questions,
     applied: f.applied,
+    events: f.events,
+    hostSteps,
     /** Every approval saved for the source app or a scratch app. */
     saved: () =>
       inStore(
@@ -178,6 +200,21 @@ ${rest}`;
         Effect.flatMap(loadLandofileLayers(root, landofile), (landofile) =>
           admitProjectExposures({ landofile }),
         ).pipe(Effect.provideService(HostExecutionDefaults, { cwd: root, env, platform: "linux" })),
+      ),
+    trustHostCode: () =>
+      inStore(
+        Effect.flatMap(loadLandofileLayers(root, landofile), admitProjectHostCode).pipe(
+          Effect.provide(Plugins.layerWith({ user: false, app: false })),
+          Effect.provideService(HostExecutionDefaults, { cwd: root, env: {}, platform: "linux" }),
+        ),
+      ),
+    destroy: (id: string) =>
+      Effect.runPromise(
+        Effect.flatMap(ScratchAppService, (scratch) => scratch.destroy(id)).pipe(
+          Effect.provide(f.layer),
+          Effect.provide(eventRuntime),
+          Effect.provide(projectApprovalLayer().pipe(Layer.provide(f.dependencies))),
+        ),
       ),
     revoke: () =>
       inStore(
@@ -214,6 +251,7 @@ ${rest}`;
         }).pipe(
           Effect.scoped,
           Effect.provide(Scratch.layer.pipe(Layer.provide(mover), Layer.provideMerge(rendering(recipe)))),
+          Effect.provide(eventRuntime),
           Effect.provideService(HostMountPoints, {
             prepare: () =>
               Effect.andThen(
@@ -258,6 +296,85 @@ const refusal = (exit: Exit.Exit<unknown, unknown>) => {
   return error;
 };
 const needsApproval = { _tag: "HostApprovalRequiredError" };
+
+const HOST_STEPS = `tooling:
+  setup:
+    service: ":host"
+    cmd: echo from-task
+events:
+  pre-start:
+    - cmd: echo from-pre-start
+      service: ":host"
+  post-start:
+    - task: setup
+  post-destroy:
+    - cmd: echo from-post-destroy
+      service: ":host"
+`;
+
+test.each(["fork", "recipe"] as const)(
+  "%s asks once for mounts and host steps and trusts only that scratch",
+  async (kind) => {
+    await withApp(async (app) => {
+      const mounts = [`${app.shared}:/shared`];
+      await app.write(mounts, HOST_STEPS);
+      const source = kind === "fork" ? {} : { recipe: app.text(mounts, HOST_STEPS) };
+      expect(refusal(await app.fork(source))).toMatchObject({
+        ...needsApproval,
+        items: expect.arrayContaining([
+          expect.objectContaining({ kind: "bind-mount" }),
+          expect.objectContaining({ kind: "event-command", path: ["events", "pre-start", 0] }),
+        ]),
+      });
+      expect(app.questions).toHaveLength(1);
+      expect(app.hostSteps).toEqual([]);
+      expect(app.applied).toEqual([]);
+      started(await app.fork({ ...source, trust: true }));
+      expect(app.hostSteps).toEqual(["echo from-pre-start", "echo from-task", "echo from-post-destroy"]);
+      expect(app.questions).toHaveLength(1);
+      expect(await app.saved()).toEqual([]);
+    });
+  },
+);
+
+test("a full fork uses saved source host-step and script approvals without transferring them", async () => {
+  await withApp(async (app) => {
+    await mkdir(join(app.root, ".lando/scripts"), { recursive: true });
+    const script = "# ---\n# desc: Run demo\n# ---\necho from-script\n";
+    await writeFile(join(app.root, ".lando/scripts/demo.bun.sh"), script);
+    await app.write([], HOST_STEPS.replace("    - task: setup\n", "    - task: setup\n    - task: demo\n"));
+    await app.trustHostCode();
+    const before = await app.saved();
+    expect(before).not.toHaveLength(0);
+    started(await app.fork());
+    expect(app.hostSteps).toEqual([
+      "echo from-pre-start",
+      "echo from-task",
+      script,
+      "echo from-post-destroy",
+    ]);
+    expect(app.questions).toHaveLength(0);
+    expect(await app.saved()).toEqual(before);
+  });
+});
+
+test("a detached destroy reports the expired scratch-only host approval and still removes the app", async () => {
+  await withApp(async (app) => {
+    await app.write([], HOST_STEPS);
+    const plan = started(await app.fork({ trust: true, detached: true }));
+    await app.destroy(plan.id);
+    expect(app.hostSteps).toEqual(["echo from-pre-start", "echo from-task"]);
+    expect(app.events).toContainEqual(
+      expect.objectContaining({
+        _tag: "message.warn",
+        code: "LANDO_EVENT_STEP_FAILED",
+        context: expect.objectContaining({ event: "post-destroy", error: "HostApprovalRequiredError" }),
+      }),
+    );
+    expect(app.events.at(-1)).toMatchObject({ _tag: "post-scratch-destroy" });
+    expect(await app.saved()).toEqual([]);
+  });
+});
 
 const SECRET = (file: string) => `    secrets: [token]
 secrets:

@@ -15,7 +15,7 @@ import {
   yamlLine,
 } from "@lando/sdk/yaml";
 import { Result } from "effect";
-import { type UnsupportedEdit, unsupported } from "./unsupported-edit.ts";
+import { type UnsupportedEdit, documentTooLarge, unsupported } from "./unsupported-edit.ts";
 import { editConfigInstruction, replacementSuggestion } from "./write-advice.ts";
 import { aliasRefusal, mergeSource } from "./yaml-reference.ts";
 import { headerEnd } from "./yaml-value-header.ts";
@@ -25,6 +25,7 @@ export const readEditDocument = (source: string, policy: YamlReadPolicy) => {
     return Result.succeed(readYamlDocument(source, policy));
   } catch (error) {
     if (!(error instanceof YamlReadError)) throw error;
+    if (error.problem.code === "size") return Result.fail(documentTooLarge(error.problem.limit));
     return unsupported("uncertain-syntax", "The YAML source cannot be located safely.", []);
   }
 };

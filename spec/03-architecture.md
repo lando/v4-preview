@@ -70,9 +70,11 @@ scripts/            codegen and repository gates
 test/               cross-package tests
 ```
 
-The private `@lando/git` primitive owns shared Git inspection and transport, not consumer policy. `@lando/source-acquisition` uses those transports for immutable sources (§12.8); inspecting a checkout or acquiring a snapshot neither synchronizes application code (§10.12.1) nor manages worktrees (§24.8).
+The private `@lando/git` primitive owns shared Git inspection, transport, the creation of workspace repositories ([Workspaces](./workspaces.md) §8), and the creation, inspection, and removal of linked worktrees ([Parallel worktree environments](./22-agent-development.md) §24.8), not consumer policy. `@lando/source-acquisition` uses those transports for immutable sources (§12.8); inspecting a checkout or acquiring a snapshot neither synchronizes application code (§10.12.1) nor manages worktrees (§24.8).
 
-Host Git that Lando runs in or against a user's repository MUST be inert. Repository configuration, hooks, and attributes MUST NOT start a program (hook, fsmonitor, filter, diff, textconv or merge driver, credential helper, signing program, or transport command), because a container can write them through the app mount. The user's own global and system Git configuration, with its credential helpers and SSH setup, is ambient host authority and still applies to source acquisition (§12.8.1), whose ref discovery MUST NOT read the repository configuration of the invoking directory.
+Host Git that Lando runs in or against a user's repository MUST be inert. Repository configuration, hooks (hook files and hooks defined in configuration), and attributes MUST NOT start a program (hook, fsmonitor, filter, diff, textconv or merge driver, credential helper, signing program, or transport command), because a container can write them through the app mount. The user's own global and system Git configuration, with its credential helpers and SSH setup, is ambient host authority and still applies to source acquisition (§12.8.1), whose ref discovery MUST NOT read the repository configuration of the invoking directory.
+
+A query that neither compares file content nor enters a submodule uses the package's one shared request, or the pinned form of it that also fixes the verified Git directory, common directory, and worktree. An operation that reads or writes file content MUST run against a private Git directory with generated configuration and its own index, and MUST NOT let Git recurse into a submodule. Git's built-in line-ending, encoding, and `$Id$` conversions run no program and still apply; content behind an external filter, such as Git LFS, stays as Git stores it. An operation that changes a ref MUST NOT load the repository's configuration when the host's Git can define hooks there. Pinned worktree inspection, creation, and removal, patch export, bundle transfer, and inert checkout ([Workspaces](./workspaces.md) §8 and [Parallel worktree environments](./22-agent-development.md) §24.8) report facts and leave policy to their callers. A linked worktree is created and registered without `git worktree add`, so branch creation and worktree registration follow this rule and never run the repository's configured hooks.
 
 ### 3.4 Core Effect services
 
@@ -354,6 +356,8 @@ The global bracket MUST emit on every required-service check; `cached` distingui
 Tooling fast path emits `cli-<canonical-id>-init`, `pre-<tool>`, optional `tooling-step-*`, `post-<tool>`, then `cli-<canonical-id>-run` or `cli-<canonical-id>-error`. Plugins MUST tolerate omitted app/provider lifecycle events. Tooling dependency graphs MUST NOT promote to `app` solely to publish step events.
 
 ### 11.6 Subscriber failure handling
+
+If a plugin's state directory cannot be prepared at subscriber registration, the runtime MUST report `LANDO_PLUGIN_SUBSCRIBERS_UNAVAILABLE` once per affected plugin in that registration, with the path and remediation. Other plugins still register. An unavailable subscriber MUST fail a matching `pre-*` event or a matching `post-*` event with `abortOnError: true` and skip all other deliveries. Commands and providers that require the state still fail when they acquire it.
 
 - Subscriber errors at `pre-*` abort the lifecycle step with the tagged error.
 - Subscriber errors at `post-*` log at warn and do not abort unless the manifest sets `abortOnError: true`.

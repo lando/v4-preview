@@ -103,6 +103,9 @@ export const planVolumeDeletions = Effect.fnUntraced(function* (
       case "candidate":
         candidates.push(observed.candidate);
         break;
+      case "skipped":
+        skipped.push(observed.skip);
+        break;
       case "unverified":
         if (volume.shared) skipped.push(skippedSharedCache(volume, plan.provider, observed.labels));
         else if (
@@ -118,6 +121,7 @@ export const planVolumeDeletions = Effect.fnUntraced(function* (
         }
         break;
       case "absent":
+      case "reserved":
         break;
     }
   }

@@ -21,6 +21,7 @@ import {
   ownsSharedCrossAppNetwork,
 } from "./native-ownership.ts";
 import { stopGraceFromInspectBody } from "./podman/inspect-stop.ts";
+import { PODMAN_STORAGE_IDENTITY_VOLUME } from "./podman/storage-identity.ts";
 import { VOLUME_OWNER_LABEL, VOLUME_SELECTOR_LABEL, coherentVolumeOwnership } from "./volume-ownership.ts";
 import { isWindowsMachineNetworkName } from "./windows-machine-network-name.ts";
 
@@ -66,6 +67,7 @@ export const makePurgeCandidates = (
   engine: {
     readonly read: CandidateRead;
     readonly invalid: (message: string) => ReturnType<typeof missingRequest>;
+    readonly reserveMarker: boolean;
   },
 ) => {
   const { read, invalid } = engine;
@@ -74,7 +76,10 @@ export const makePurgeCandidates = (
   for (const receipt of receipts)
     receiptRefs[receipt.kind].add(receipt.kind === "volume" ? receipt.nativeName : receipt.nativeId);
   const owns = (resource: DataRootResource) => decideDataRootOwnership(resource, ownership) === "owned";
-  const list = Effect.fnUntraced(function* (kind: Kind, filter: Readonly<Record<string, readonly string[]>>) {
+  type Filters = Readonly<Record<string, readonly string[]>>;
+  const eligible = (kind: Kind, ref: string) =>
+    kind !== "volume" || !engine.reserveMarker || ref !== PODMAN_STORAGE_IDENTITY_VOLUME;
+  const readRefs = Effect.fnUntraced(function* (kind: Kind, filter: Filters) {
     const filters = encodeURIComponent(JSON.stringify(filter));
     const response = yield* read({ method: "GET", path: `${lists[kind]}filters=${filters}` });
     if (kind === "volume") {
@@ -88,9 +93,19 @@ export const makePurgeCandidates = (
     );
     return [...new Set(body.map(({ Id }) => Id))];
   });
+  const list = (kind: Kind, filter: Filters) =>
+    readRefs(kind, filter).pipe(Effect.map((refs) => refs.filter((ref) => eligible(kind, ref))));
+  const listScoped = (kind: Kind) => readRefs(kind, { label: [`${LANDO_DATA_ROOT_LABEL}=${dataRoot}`] });
+  // An unverified engine can report an in-scope name that is ineligible for deletion.
+  const hasScopeEvidence = (kind: Kind) =>
+    receiptRefs[kind].size > 0
+      ? Effect.succeed(true)
+      : listScoped(kind).pipe(Effect.map((refs) => refs.length > 0));
   const listCandidates = (kind: Kind) =>
-    list(kind, { label: [`${LANDO_DATA_ROOT_LABEL}=${dataRoot}`] }).pipe(
-      Effect.map((selected) => new Set([...selected, ...receiptRefs[kind]])),
+    listScoped(kind).pipe(
+      Effect.map(
+        (selected) => new Set([...selected, ...receiptRefs[kind]].filter((ref) => eligible(kind, ref))),
+      ),
     );
   const countOutsideScope = Effect.fnUntraced(function* (kind: Kind, candidates: ReadonlySet<string>) {
     const others = new Set<string>();
@@ -148,5 +163,5 @@ export const makePurgeCandidates = (
         return resource.kind satisfies never;
     }
   };
-  return { list, listCandidates, countOutsideScope, inspect, owns, shared, coherent };
+  return { list, listCandidates, hasScopeEvidence, countOutsideScope, inspect, owns, shared, coherent };
 };

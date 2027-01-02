@@ -223,6 +223,8 @@ A volume held only by Lando data helpers, the short-lived containers Lando runs 
 
 Prune needs a complete volume inventory. When the app has been started before, prune can start its stopped runtime to read the inventory, but only when it can ask you or you passed `--yes` or `--approve`. Otherwise it tells you to start the runtime first. `lando storage:list` and `lando doctor` never start it. If Lando can't read a complete inventory, prune fails instead of reporting nothing to remove.
 
+If an older volume has no label naming your Lando data directory, Lando checks the record it made when it adopted the volume. On Podman, that record applies only to the [original store](../setup/provider-selection.mdx#keep-the-podman-storage-marker). It can't authorize pruning or resetting a volume with the same name on another store.
+
 Without a terminal, prune refuses with `CommandConfirmationError` when it needs confirmation and has something to delete.
 
 ### Approve specific volumes from a script or agent
@@ -252,7 +254,7 @@ Read these lists under `result`:
 | --- | --- |
 | `held` | A container prune can't remove mounts it. `holders` names the known holders, excluding containers this prune removed for another volume. `heldBy` is `app` for this app's own containers (run `lando start`, then rerun prune) or `other` for a container Lando doesn't manage for this app (remove it with your container runtime). |
 | `helpers` | A Lando data helper that may still be working uses it. |
-| `unproven` | Lando couldn't prove it created this exact volume. `detail` says what was missing. |
+| `unproven` | Lando couldn't verify the volume or the store you approved. Check `detail`. If the store changed, reconnect to the original one and run `lando storage:list` again. |
 | `not-approved` | The volume or its containers changed after you confirmed, or you didn't approve it. |
 | `gone` | Something else removed it first. |
 
@@ -275,6 +277,8 @@ lando storage:reset -s db
 Before asking for confirmation, Lando lists the volumes it will delete, the services whose containers it may remove, and the services it will start. Removing a container also removes its anonymous volumes. Start includes the selected services' prerequisites and companions. It can replace a container whose configuration has changed, just as `lando start` can. Start hooks run; rebuild hooks do not.
 
 The prompt warns that there is no snapshot and shows the export command for each database volume. If Lando can't ask, which includes every run with `--format=json`, it refuses with `CommandConfirmationError` and deletes nothing. Use `-y` only when you intend to skip confirmation.
+
+You can reset a service before the app's first start. If the app has no records or containers and the selected volumes don't exist, Lando starts the services on fresh volumes. The result shows `previous: absent` and `fresh: created`. On Podman, only the start can create a missing [storage marker](../setup/provider-selection.mdx#keep-the-podman-storage-marker). Reviewing the reset doesn't create one, and `-y` can't bypass the checks on existing data.
 
 With `--format=json`, read `envelope.result.storage` from the final `result` frame. A replaced volume has `previous: removed` and `fresh: created` under `reset`. `kept` lists protected or untargeted volumes of the named services; unrelated services' volumes aren't listed.
 
@@ -432,6 +436,13 @@ expect(storage.stores.find((store) => store.databaseFamily === "mysql")?.mounts)
       <Run command="lando app:config:set services.php.type php:8.4" />
       <Run command="lando app:config:set services.php.ini.memory_limit 1G" />
       <Verify command="lando storage:reset -s php --path /usr/local/etc/php/conf.d/zzz-landofile.ini -y --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"ServiceStorageResetError\"[\\s\\S]*is a read-only file Lando writes from the plan[\\s\\S]*\"reason\":\\s*\"target-not-resettable\"" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="reset-before-first-start" timeout={120000} render={false} reason="A confirmed reset of a never-started app starts its services on fresh volumes">
+    <Step name="reset-without-starting">
+      <UseFixture name="storage-reset" />
+      <Verify command="lando storage:reset -s db -y --format=json" expect={{ stdout: { regex: "\"storage\":\\s*\\{\\s*\"reset\":\\s*\\[\\s*\\{\\s*\"store\":\\s*\"[^\"]*db--mysql-data\"(?:(?!\"store\")[\\s\\S])*?\"service\":\\s*\"db\",\\s*\"target\":\\s*\"/var/lib/mysql\"(?:(?!\"store\")[\\s\\S])*?\"previous\":\\s*\"absent\",\\s*\"fresh\":\\s*\"created\"" } }} />
     </Step>
   </Scenario>
 
@@ -764,7 +775,7 @@ If the reset reports a confirmed or possible deletion or a new volume, fix the r
 **Don't repeat the restore.** It may already have replaced the data. If `lando storage:prune` or `lando storage:reset` stops with a recovery error, check what Lando could verify:
 
 - **The runtime couldn't report its identity.** Follow the error's repair instructions or run `lando doctor`. Once the runtime responds, check that you're connected to the engine that began the restore.
-- **The engine's identity changed.** Reconnect to the original Podman engine with its original hostname and storage path (`graphRoot`). The same socket can now reach a different engine.
+- **The engine's identity changed.** Reconnect to the engine that began the restore. Lando recognizes a Podman engine by [a marker in its storage](../setup/provider-selection.mdx#keep-the-podman-storage-marker), so a renamed host or a different socket path for the same store passes, and you don't need to put an old host name or path back. The same socket can now reach a different store, which Lando won't accept as the original. Don't delete or recreate the marker to get past the check. If the original engine is gone, keep the recovery records and restore the data from another backup.
 - **The volume is gone, but local cleanup failed.** If the error details give `volume-cleanup-pending` as the reason, check the `outcome`. `removed` means this command deleted the volume. `absent` means it was already gone. Keep the recovery records. Make sure you're in the original app directory and check free space and write access to your Lando data directory. Lando retries cleanup before it reuses the volume name.
 
 The command may have stopped services or deleted other volumes before it failed. From the app directory, run `lando storage:list` to see which volumes remain and `lando info` to check which services are stopped. Don't treat `unknown` as `absent`.

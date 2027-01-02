@@ -9,17 +9,18 @@ import type { AppPlan, ToolingInputRevision, ToolingInvocationInput } from "@lan
 import { createRedactor, isSecretInputName } from "@lando/sdk/secrets";
 import { numberText } from "@lando/sdk/yaml";
 import { Effect, Option } from "effect";
+import { preflightToolingHost } from "../execution/tooling-preflight.ts";
 import { toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
 import { shownSitesForPlan } from "../planner/invocation-authority.ts";
-import { requireApprovals } from "../project-approval/authorize.ts";
 import { holdsUserValues } from "../project-approval/container-use.ts";
 import { isHostOnlyTask } from "../project-approval/environment-exposure.ts";
 import { planEnvironmentGrants } from "../project-approval/exposure.ts";
-import { projectRequest, toolingGrant } from "../project-approval/host-code.ts";
+import { toolingGrant } from "../project-approval/host-code.ts";
 import {
   firedEventNeeds,
   requireFiredEvents,
   requirePlanEnvironment,
+  requirePlanGrants,
 } from "../project-approval/plan-exposure.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import { preserveInvocationRefusal } from "../tooling/event-errors.ts";
@@ -47,6 +48,12 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
   /** Set when the steps before and after the task run too, so one question covers them all. */
   readonly bracketed?: true;
 }) {
+  yield* preflightToolingHost(
+    input.plan,
+    input.options.lookupKey,
+    input.options.task,
+    input.bracketed === true,
+  );
   const planValues = yield* registerPlanRedaction(input.plan);
   const normalizationSource = {
     ...(input.options.source.locate === undefined
@@ -93,6 +100,7 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
     (site) => site.path[0] !== "vars" || !Object.hasOwn(callerVars, String(site.path[1])),
   );
   const admitted = yield* admitToolingTask({
+    plan: input.plan,
     ...input.options,
     name: input.options.lookupKey,
     sites: input.sites,
@@ -132,8 +140,7 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
       ? Effect.void
       : Effect.gen(function* () {
           const environment = !asks && usesContainer ? yield* planEnvironmentGrants(input.plan) : [];
-          const request = yield* projectRequest(String(input.plan.root), [forced, ...environment]);
-          yield* requireApprovals(request, asks ? "check" : "ask");
+          yield* requirePlanGrants(input.plan, [forced, ...environment], asks ? "check" : "ask");
         });
   const authorizeContainer = usesContainer
     ? yield* Effect.cached(requirePlanEnvironment(input.plan, asks ? "check" : "ask"))
