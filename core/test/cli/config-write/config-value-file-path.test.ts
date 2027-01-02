@@ -15,7 +15,7 @@ afterEach(async () => {
 
 const posix = process.platform !== "win32";
 const fakeStat = { dev: 0n, ino: 999_999_999n, isFIFO: () => false, isDirectory: () => false };
-const command = "app:config:set";
+const input = { command: "app:config:set", flag: "value-file" } as const;
 
 test.skipIf(!posix).each(["value.txt", "hardlink.txt"])(
   "reads %s from the start despite an inherited stdin offset on the same inode",
@@ -33,7 +33,7 @@ test.skipIf(!posix).each(["value.txt", "hardlink.txt"])(
           `
             import { readFileValue } from "./core/src/cli/commands/config-value-file-path.ts";
             const result = await readFileValue(
-              { file: process.argv.at(-1), command: "app:config:set" },
+              { file: process.argv.at(-1), command: "app:config:set", flag: "value-file" },
               new AbortController().signal,
             );
             console.log(JSON.stringify({ result, remaining: await Bun.stdin.text() }));
@@ -74,7 +74,7 @@ test("aborting a device read after EAGAIN discards partial bytes and closes the 
     }),
   };
   const controller = new AbortController();
-  const pending = readFileValue({ file: join(dir, "device"), command }, controller.signal, source);
+  const pending = readFileValue({ file: join(dir, "device"), ...input }, controller.signal, source);
   await retrying.promise;
   controller.abort(new Error("interrupted"));
   await expect(pending).rejects.toThrow("interrupted");
@@ -107,7 +107,7 @@ const fifoOpening = (file: string) => {
 test.skipIf(!posix)("a FIFO waits for a later writer and reads to EOF", async () => {
   const file = join(dir, "value.fifo");
   const { source, opening, closed } = fifoOpening(file);
-  const pending = readFileValue({ file, command }, new AbortController().signal, source);
+  const pending = readFileValue({ file, ...input }, new AbortController().signal, source);
   await opening;
   await writeFile(file, "fifo-value\n");
   expect(await pending).toEqual({ value: "fifo-value" });
@@ -118,7 +118,7 @@ test.skipIf(!posix)("aborting a writerless FIFO settles, then closes the late ha
   const file = join(dir, "value.fifo");
   const { source, opening, closed } = fifoOpening(file);
   const controller = new AbortController();
-  const pending = readFileValue({ file, command }, controller.signal, source);
+  const pending = readFileValue({ file, ...input }, controller.signal, source);
   await opening;
   controller.abort(new Error("interrupted"));
   try {

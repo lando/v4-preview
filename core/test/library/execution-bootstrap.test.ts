@@ -20,8 +20,9 @@ import {
   ScratchAppService,
   ShellRunner,
 } from "@lando/core/services";
+import { makeBootstrapProbe } from "@lando/engine/testing/execution-bootstrap";
 import { makeTestPrivilegeService } from "@lando/sdk/test";
-import { Context, Effect, Layer, Option, type Scope, Stream } from "effect";
+import { Context, Effect, Layer, Option, References, type Scope, Stream, Tracer } from "effect";
 
 class CallerDependency extends Context.Service<CallerDependency, string>()("@test/CallerDependency") {}
 
@@ -52,6 +53,36 @@ test("the none runtime does not install process or shell services by default", a
   );
 });
 
+const guardHost = () => {
+  const rejectSpawn = () => {
+    throw new Error("Unexpected native spawn in a fake-runner test");
+  };
+  const nativeSpawn = spyOn(Bun, "spawn").mockImplementation(rejectSpawn);
+  const syncSpawn = spyOn(Bun, "spawnSync").mockImplementation(rejectSpawn);
+  const rejectNetwork = () => {
+    throw new Error("Unexpected network call in a fake-runner test");
+  };
+  const network = spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(rejectNetwork, { preconnect: rejectNetwork }),
+  );
+  const sockets = spyOn(Bun, "connect").mockImplementation(() => {
+    throw new Error("Unexpected native socket in a fake-runner test");
+  });
+  onTestFinished(() => {
+    sockets.mockRestore();
+    network.mockRestore();
+    syncSpawn.mockRestore();
+    nativeSpawn.mockRestore();
+  });
+
+  return () => {
+    expect(syncSpawn).not.toHaveBeenCalled();
+    expect(nativeSpawn).not.toHaveBeenCalled();
+    expect(network).not.toHaveBeenCalled();
+    expect(sockets).not.toHaveBeenCalled();
+  };
+};
+
 test.each(hostBootstrapLevels)(
   "the public %s runtime dispatches argv and shell through its one injected process runner",
   async (level) => {
@@ -64,18 +95,7 @@ test.each(hostBootstrapLevels)(
         throw new Error("Unexpected privilege request during host dispatch");
       });
     const privilege = makeTestPrivilegeService({ open: rejectPrivilege, elevate: rejectPrivilege });
-    const nativeSpawn = spyOn(Bun, "spawn").mockImplementation(() => {
-      throw new Error("Unexpected native spawn in a fake-runner test");
-    });
-    const rejectNetwork = () => {
-      throw new Error("Unexpected network call in a fake-runner test");
-    };
-    const network = spyOn(globalThis, "fetch").mockImplementation(
-      Object.assign(rejectNetwork, { preconnect: rejectNetwork }),
-    );
-    const sockets = spyOn(Bun, "connect").mockImplementation(() => {
-      throw new Error("Unexpected native socket in a fake-runner test");
-    });
+    const assertIdle = guardHost();
     const calls: ProcessSpawnOptions[] = [];
     let runnerAcquisitions = 0;
     let runnerReleases = 0;
@@ -99,12 +119,6 @@ test.each(hostBootstrapLevels)(
         () => Effect.sync(() => void runnerReleases++),
       ),
     );
-    onTestFinished(() => {
-      sockets.mockRestore();
-      network.mockRestore();
-      nativeSpawn.mockRestore();
-    });
-
     const values = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -166,9 +180,7 @@ test.each(hostBootstrapLevels)(
     ]);
     expect(calls[1]?.args.slice(-2)).toEqual(["exec", "fake-shell-probe | fake-shell-filter"]);
     expect(privilegeCalls).toBe(0);
-    expect(nativeSpawn).not.toHaveBeenCalled();
-    expect(network).not.toHaveBeenCalled();
-    expect(sockets).not.toHaveBeenCalled();
+    assertIdle();
   },
 );
 
@@ -317,4 +329,93 @@ function* checkRequirements(
 
 test("both public factories discharge only the services guaranteed by the selected tier", () => {
   expectTypeOf(checkRequirements).toBeFunction();
+});
+
+test("minimal runs a fixed private probe through one retained bootstrap", async () => {
+  const options = await isolatedOptions();
+  const assertIdle = guardHost();
+  const fixture = makeBootstrapProbe();
+  const spans: string[] = [];
+  const tracer = Tracer.make({
+    span(options) {
+      spans.push(options.name);
+      return new Tracer.NativeSpan(options);
+    },
+  });
+  let elevations = 0;
+  const reject = () => {
+    elevations++;
+    return Effect.die("Unexpected elevation");
+  };
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* openLandoRuntime({
+          ...options,
+          bootstrap: "minimal",
+          plugins: {
+            layers: [
+              fixture.layer,
+              Layer.succeed(PrivilegeService, makeTestPrivilegeService({ open: reject, elevate: reject })),
+            ],
+          },
+        });
+        const unrelated = yield* runtime.run(
+          Effect.all([
+            Effect.serviceOption(ScratchAppService),
+            Effect.serviceOption(LandofileService),
+            Effect.serviceOption(AppPlanner),
+            Effect.serviceOption(RuntimeProviderRegistry),
+            Effect.serviceOption(RouterService),
+            Effect.serviceOption(GlobalAppService),
+          ]),
+        );
+        expect(unrelated.every((service) => service._tag === "None")).toBe(true);
+        expect(yield* runtime.run(fixture.probe).pipe(Effect.provideService(Tracer.Tracer, tracer))).toBe(
+          true,
+        );
+        expect(fixture.counts()).toEqual({ acquisitions: 1, releases: 0, argv: 1, shell: 1 });
+        const { history } = yield* runtime.run(EventService.use((events) => events.subscribeWithHistory()));
+        expect(history.filter((e) => e._tag === "pre-bootstrap-minimal")).toHaveLength(1);
+      }),
+    ).pipe(Effect.provideService(References.TracerEnabled, true)),
+  );
+  expect(spans).toContain("fixture.invoke");
+  expect(fixture.counts()).toEqual({ acquisitions: 1, releases: 1, argv: 1, shell: 1 });
+  expect(elevations).toBe(0);
+  assertIdle();
+});
+
+test("private bootstrap probe refuses missing and foreign runners before dispatch", async () => {
+  const options = await isolatedOptions();
+  const fixture = makeBootstrapProbe();
+
+  const assertIdle = guardHost();
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const none = yield* openLandoRuntime({ ...options, bootstrap: "none" });
+        expect(yield* Effect.flip(none.run(fixture.probe))).toMatchObject({
+          _tag: "ExecutionCapabilityUnavailableError",
+          capability: "minimal",
+        });
+        const runtime = yield* openLandoRuntime({
+          ...options,
+          bootstrap: "minimal",
+          plugins: { layers: [fixture.layer] },
+        });
+        const runner = yield* runtime.run(ProcessRunner);
+        const shell = yield* runtime.run(ShellRunner);
+        // Each lookalike has all the same methods, but was not issued by the fixture.
+        for (const altered of [
+          fixture.probe.pipe(Effect.provideService(ProcessRunner, { ...runner })),
+          fixture.probe.pipe(Effect.provideService(ShellRunner, { ...shell })),
+        ]) {
+          expect((yield* Effect.flip(runtime.run(altered)))._tag).toBe("ExecutionPolicyError");
+        }
+      }),
+    ),
+  );
+  expect(fixture.counts()).toEqual({ acquisitions: 1, releases: 1, argv: 0, shell: 0 });
+  assertIdle();
 });

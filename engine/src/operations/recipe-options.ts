@@ -188,3 +188,34 @@ export const publishRecipeOptionWarnings = Effect.fnUntraced(function* (landofil
     })),
   );
 });
+
+/** Check authored literals against the producer selected by the combined candidate. */
+export const checkBatchRecipeOptions = Effect.fnUntraced(function* (
+  replacement: LandofileReplacement,
+  decoded: LoadScopedLandofile | undefined,
+  authored: Record<string, unknown>,
+  paths: readonly ValidationIssuePath[],
+) {
+  const port = yield* Effect.serviceOption(RecipeOptionCheck);
+  if (Option.isNone(port)) return;
+  const recipe =
+    decoded === undefined
+      ? yield* inspectReplacementRecipe(replacement, yield* scopedLandofileRuntimeInputs)
+      : decoded.document.recipe;
+  const producer = bundledProducer(recipe);
+  // An override in a higher layer must not hide a rejected value in the target.
+  const options = getAtPath(authored, ["recipe", "options"]);
+  if (!producer || !isPlainRecord(options)) return;
+  for (const [name, value] of Object.entries(options)) {
+    if (
+      !paths.some(
+        ([root, field, key]) =>
+          root === "recipe" &&
+          (field === undefined || (field === "options" && (key === undefined || key === name))),
+      )
+    )
+      continue;
+    const result = yield* port.value.check(producer, name, value, "authored", true);
+    if (result && !result.accepted) return ["recipe", "options", name];
+  }
+});

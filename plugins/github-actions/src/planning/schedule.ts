@@ -1,4 +1,3 @@
-import { isMapping } from "@actions/workflow-parser";
 import type { MappingToken } from "@actions/workflow-parser/templates/tokens/index";
 import { mapFailures } from "@lando/sdk/command-result";
 import { Effect } from "effect";
@@ -14,11 +13,9 @@ import type { ParsedWorkflowLanguage } from "../language/parse.ts";
 import { tokenSource } from "../language/template.ts";
 import { type FeatureId, type PlannedAction, actionRegistry } from "./compatibility.ts";
 import { type PlanningError, planningError } from "./errors.ts";
-import { validateJobGraph } from "./graph.ts";
-import { classifyCondition, expandJob } from "./job-evaluation.ts";
 import { jobMapping } from "./job-fields.ts";
 import type { MatrixLeg } from "./matrix.ts";
-import { detectFeatures } from "./registry.ts";
+import { detectFeatures, jobRegistry } from "./registry.ts";
 
 export interface ScheduleOptions {
   readonly facts?: ContextFacts;
@@ -187,15 +184,16 @@ const dependencyFacts = (
     },
   };
 };
+const { localSlots, legs: maxLegs } = jobRegistry.expansion.limits;
 const admitLimits = (options: ScheduleOptions): Effect.Effect<void, PlanningError> => {
-  const jobs = options.maxJobs ?? 256;
-  const parallel = options.maxParallel ?? 4;
+  const jobs = options.maxJobs ?? maxLegs;
+  const parallel = options.maxParallel ?? localSlots;
   return Number.isInteger(jobs) &&
     jobs > 0 &&
-    jobs <= 256 &&
+    jobs <= maxLegs &&
     Number.isInteger(parallel) &&
     parallel > 0 &&
-    parallel <= 4
+    parallel <= localSlots
     ? Effect.void
     : Effect.fail(planningError("plan-limit"));
 };
@@ -216,7 +214,7 @@ const expandPending = Effect.fn("ActionsPlanning.expandPending")(function* (
       return yield* Effect.fail(planningError("job-invalid", state.parsed.source));
     const file = state.parsed.source.file;
     const dependency = dependencyFacts(job, jobs, legs, state.cancelled, state.options.facts ?? {});
-    const condition = yield* classifyCondition({
+    const condition = yield* jobRegistry.condition.evaluate({
       text: state.conditions[job.id] ?? "success()",
       hasNeeds: job.needs.length > 0,
       facts: dependency.facts,
@@ -228,8 +226,8 @@ const expandPending = Effect.fn("ActionsPlanning.expandPending")(function* (
       continue;
     }
     if (condition.status !== "always") continue;
-    const maxJobs = state.options.maxJobs ?? 256;
-    const expansion = yield* expandJob({
+    const maxJobs = state.options.maxJobs ?? maxLegs;
+    const expansion = yield* jobRegistry.expansion.evaluate({
       job: parsedJob,
       raw,
       facts: dependency.facts,
@@ -242,7 +240,7 @@ const expandPending = Effect.fn("ActionsPlanning.expandPending")(function* (
       jobs[index] = { ...job, state: "skipped", expansionBudget: expansion.budgetUsed };
       continue;
     }
-    const cap = state.options.maxParallel ?? 4;
+    const cap = state.options.maxParallel ?? localSlots;
     const next: ScheduledLeg[] = [];
     for (const [matrixIndex, leg] of strategy.legs.entries()) {
       const { continueOnError, timeoutMinutes, runner } = leg;
@@ -268,7 +266,7 @@ const expandPending = Effect.fn("ActionsPlanning.expandPending")(function* (
     jobs[index] = { ...job, state: "expanded", expansionBudget: expansion.budgetUsed };
     legs.push(...next);
   }
-  const globalLimit = state.options.maxParallel ?? 4;
+  const globalLimit = state.options.maxParallel ?? localSlots;
   let occupied = legs.filter((leg) => leg.active).length;
   const perJob = new Map<string, number>();
   for (const leg of legs) if (leg.active) perJob.set(leg.jobId, (perJob.get(leg.jobId) ?? 0) + 1);
@@ -290,7 +288,7 @@ const expandPending = Effect.fn("ActionsPlanning.expandPending")(function* (
       // or stays scheduled; every leg of any other job is cancelled.
       const raw = rawJob(state.parsed, owner.id);
       const source = tokenSource(raw?.find("if") ?? raw ?? state.parsed.token, state.parsed.source.file);
-      const condition = yield* classifyCondition({
+      const condition = yield* jobRegistry.condition.evaluate({
         text: state.conditions[owner.id] ?? "success()",
         hasNeeds: owner.needs.length > 0,
         facts: dependency.facts,
@@ -442,22 +440,13 @@ export const scheduleWorkflow = Effect.fn("ActionsPlanning.scheduleWorkflow")(fu
   yield* admitLimits(options).pipe(mapFailures((error) => planningError(error.code, parsed.source)));
   const jobs = parsed.workflow.jobs.map((job) => ({
     expansionBudget: 0,
-    outputNames: (() => {
-      const outputs = rawJob(parsed, job.id.value)?.find("outputs");
-      return outputs !== undefined && isMapping(outputs)
-        ? [...outputs].map((pair) => pair.key.toString())
-        : [];
-    })(),
+    ...jobRegistry.outputs.evaluate(rawJob(parsed, job.id.value)?.find("outputs")),
     id: job.id.value,
     needs: (job.needs ?? []).map((need) => need.value),
     state: "deferred" as const,
     reason: "context-unavailable" as const,
-    outputResolution:
-      rawJob(parsed, job.id.value)?.find("outputs") === undefined
-        ? ("absent" as const)
-        : ("external-job-facts-required" as const),
   }));
-  const order = yield* validateJobGraph(
+  const order = yield* jobRegistry.graph.evaluate(
     jobs.map((job) => ({
       ...job,
       source: tokenSource(
@@ -514,13 +503,7 @@ export const advanceSchedule = Effect.fn("ActionsPlanning.advanceSchedule")(func
       return yield* Effect.fail(planningError("plan-invalid", previous.parsed.source));
     if (Object.keys(outputs).some((key) => !declared.includes(key)))
       return yield* Effect.fail(planningError("outputs-invalid", previous.parsed.source));
-    if (
-      Object.keys(outputs).length > 256 ||
-      Object.entries(outputs).some(
-        ([key, value]) => key.length > 256 || typeof value !== "string" || value.length > 16384,
-      ) ||
-      Object.values(outputs).reduce((total, value) => total + value.length, 0) > 262144
-    )
+    if (!jobRegistry.outputs.withinLimits(outputs))
       return yield* Effect.fail(planningError("completion-limit", previous.parsed.source));
     legs[index] = {
       ...leg,
@@ -539,10 +522,7 @@ export const advanceSchedule = Effect.fn("ActionsPlanning.advanceSchedule")(func
       leg === undefined ||
       leg.state !== "completed" ||
       leg.outputs !== undefined ||
-      Object.keys(fact.outputs).length > 256 ||
-      Object.entries(fact.outputs).some(
-        ([key, value]) => key.length > 256 || typeof value !== "string" || value.length > 16384,
-      )
+      !jobRegistry.outputs.withinLimits(fact.outputs)
     )
       return yield* Effect.fail(planningError("outputs-invalid", previous.parsed.source));
     if (
@@ -560,7 +540,7 @@ export const advanceSchedule = Effect.fn("ActionsPlanning.advanceSchedule")(func
       return yield* Effect.fail(planningError("start-invalid", previous.parsed.source));
     legs[index] = { ...leg, state: "running", active: true };
   }
-  if (legs.filter((leg) => leg.active).length > (previous.options.maxParallel ?? 4))
+  if (legs.filter((leg) => leg.active).length > (previous.options.maxParallel ?? localSlots))
     return yield* Effect.fail(planningError("parallel-limit", previous.parsed.source));
   for (const [id, elapsed] of Object.entries(facts.elapsedMs ?? {})) {
     const index = legs.findIndex((leg) => leg.id === id);

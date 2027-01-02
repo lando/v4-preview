@@ -1,4 +1,8 @@
-import { AppConfigSetEffective, AppConfigUnsetEffective } from "@lando/engine/operations/app-config-result";
+import {
+  type AppConfigResult,
+  AppConfigSetEffective,
+  AppConfigUnsetEffective,
+} from "@lando/engine/operations/app-config-result";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { type UiDiffEntry, uiCallout, uiVerdict } from "@lando/sdk/ui";
@@ -99,6 +103,25 @@ const composeKeyResult = (input: ConfigWriteRenderInput, result: unknown): UiDoc
     },
   );
 };
+
+export const presentConfigBatch = (input: Extract<AppConfigResult, { subcommand: "set" }>) =>
+  resultPanel((_result, redact) => {
+    const file = redact(input.filePath);
+    const entries = input.affectedPaths.map(redact);
+    const { changed, dryRun } = input;
+    return uiDocumentResult(
+      uiVerdict({
+        title: !changed ? "Config unchanged" : dryRun ? "Config preview (dry run)" : "Config updated",
+        tone: changed ? "ok" : "info",
+        kv: [{ label: "File", value: file }],
+        diff: entries.map((path) => ({ kind: "change" as const, path })),
+      }),
+      () =>
+        !changed
+          ? `${file}: no changes.`
+          : `${file}: ${dryRun ? "would change" : "changed"} ${entries.join(", ")}${dryRun ? " (dry run)" : ""}.`,
+    );
+  });
 
 /** Any effective source comes from the same masked result as JSON. */
 export const presentConfigWriteResult = (

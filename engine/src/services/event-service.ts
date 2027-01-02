@@ -148,13 +148,15 @@ const redactForHistory = Effect.fnUntraced(function* (
   return projectRetainedEvent(redactor, event);
 });
 
-const makeEventService = (
-  config: EventServiceConfig,
-  getDispatch: () => EventDispatchRegistration,
-): Context.Service.Shape<typeof EventService> => {
+const makeEventService = (config: EventServiceConfig, getDispatch: () => EventDispatchRegistration) => {
   const { history, historyCap, redaction } = config;
-  const { trackedSubscribe, trackedSubscribeQueue, subscribeWithHistory, commitPublicationSync } =
-    makeEventDelivery(config);
+  const {
+    trackedSubscribe,
+    trackedSubscribeQueue,
+    subscribeWithHistory,
+    commitPublicationSync,
+    bindExecution,
+  } = makeEventDelivery(config);
 
   const waitForMatch = <A>(
     label: string,
@@ -272,7 +274,7 @@ const makeEventService = (
     },
   });
 
-  return service;
+  return { service, unbind: bindExecution(service) };
 };
 
 export const layerWith = (
@@ -299,23 +301,22 @@ export const layerWith = (
       const history = yield* Ref.make<ReadonlyArray<LandoEvent>>(EMPTY_HISTORY);
       const droppedEvents = yield* Ref.make(0);
       const redaction = yield* Effect.serviceOption(RedactionService);
-      const events = Layer.succeed(
-        EventService,
-        makeEventService(
-          {
-            subscribers,
-            queueSubscribers,
-            historySubscribers,
-            queueCapacity,
-            history,
-            historyCap,
-            droppedEvents,
-            redaction,
-            instrumentation,
-          },
-          () => registration,
-        ),
+      const { service, unbind } = makeEventService(
+        {
+          subscribers,
+          queueSubscribers,
+          historySubscribers,
+          queueCapacity,
+          history,
+          historyCap,
+          droppedEvents,
+          redaction,
+          instrumentation,
+        },
+        () => registration,
       );
+      yield* Effect.addFinalizer(() => unbind);
+      const events = Layer.succeed(EventService, service);
       const control = EventDispatchControl.layer({
         install: (next) =>
           Effect.sync(() => {

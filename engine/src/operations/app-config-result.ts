@@ -101,7 +101,10 @@ export const AppConfigResultSchema = Schema.Union([
   Schema.Struct({
     ...write,
     subcommand: Schema.Literal("set"),
-    affectedPaths: ConfigAffectedPaths,
+    affectedPaths: ConfigAffectedPaths.annotate({
+      description:
+        "Changed selectors, or zero-based entry[n] positions for --from-file. Empty for an unchanged edit.",
+    }),
     key: Schema.String,
     changed: Schema.Boolean,
     effective: Schema.optionalKey(AppConfigSetEffective),

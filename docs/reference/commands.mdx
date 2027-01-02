@@ -208,6 +208,7 @@ Flags:
 | --- | --- |
 | `--dry-run` | Report the change without writing. |
 | `--editor` | Editor binary for edit. |
+| `--from-file` | Apply a YAML or JSON mapping of selectors to values in one write. Use - for stdin. Omit the key, value, --type and --value-file. |
 | `--local` | Target .lando.local.yml instead of the main Landofile (set and unset only). |
 | `--path` | Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys. |
 | `--source` | Inspect raw layers, authored composition, or resolved config. (one of `raw`, `merged`, `resolved`) |
@@ -263,14 +264,14 @@ Flags:
 
 ## `lando app:config:set`
 
-Set a value in the app's Landofile.
+Set a value or apply a mapping in the app's Landofile.
 
 
 Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `key` | Dot-path key. |
+| `key` | Dot-path key. Omit both arguments with --from-file. |
 | `value` | Value to set; omit when using --value-file. |
 
 Flags:
@@ -278,6 +279,7 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--dry-run` | Report the change without writing. |
+| `--from-file` | Apply a YAML or JSON mapping of selectors to values in one write. Use - for stdin. Omit the key, value, --type and --value-file. |
 | `--local` | Target .lando.local.yml instead of the main Landofile (set and unset only). |
 | `--type` | Value type for set; inferred from the config schema when omitted. (one of `string`, `number`, `boolean`, `json`, `yaml`) |
 | `--value-file` | Read a nonempty set value from this file instead of the value argument; - reads stdin. Relative paths start in the invocation directory. |

@@ -235,7 +235,24 @@ const localAppConfigFlag = Flags.boolean({
 });
 const appConfigVerbs = {
   ...configVerbs,
-  set: { ...configVerbs.set, flags: { ...configVerbs.set.flags, local: localAppConfigFlag } },
+  set: {
+    args: {
+      ...configVerbs.set.args,
+      key: Args.string({
+        description: "Dot-path key. Omit both arguments with --from-file.",
+        required: false,
+      }),
+    },
+    flags: {
+      ...configVerbs.set.flags,
+      "from-file": Flags.string({
+        description:
+          "Apply a YAML or JSON mapping of selectors to values in one write. Use - for stdin. Omit the key, value, --type and --value-file.",
+        allowEmpty: true,
+      }),
+      local: localAppConfigFlag,
+    },
+  },
   unset: { ...configVerbs.unset, flags: { ...configVerbs.unset.flags, local: localAppConfigFlag } },
 };
 
@@ -470,7 +487,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "app:config:set",
     namespace: "app",
-    summary: "Set a value in the app's Landofile.",
+    summary: "Set a value or apply a mapping in the app's Landofile.",
     bootstrap: "plugins",
     topLevelAlias: false,
     ...appConfigVerbs.set,

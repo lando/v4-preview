@@ -71,7 +71,15 @@ const fixture = async (
     listed: true,
   };
   const extraListings: VolumeSnapshotRef[] = [];
-  const faults = { before: false, write: "", changeSidecar: false };
+  const faults = {
+    before: false,
+    write: "",
+    changeSidecar: false,
+    setAttempts: 0,
+    reason: "io" as StateStoreError["reason"],
+    afterRename: false,
+    onWriteFailure: Effect.void,
+  };
   const removed: VolumeSnapshotRef[] = [];
   const provider = f.provider({
     id: native.provider,
@@ -118,19 +126,19 @@ const fixture = async (
           ...bucket,
           mutate: (update) =>
             bucket.mutate((current) =>
-              update(current).pipe(
-                Effect.flatMap((write) =>
-                  spec.key === `${info.id}.json` && write._tag === faults.write
-                    ? Effect.fail(
-                        new StateStoreError({
-                          reason: "io",
-                          operation: write._tag,
-                          remediation: "Retry.",
-                        }),
-                      )
-                    : Effect.succeed(write),
-                ),
-              ),
+              Effect.gen(function* () {
+                const write = yield* update(current);
+                if (spec.key !== `${info.id}.json`) return write;
+                if (write._tag === "Set") faults.setAttempts++;
+                if (write._tag !== faults.write) return write;
+                if (faults.afterRename && write._tag === "Set") yield* bucket.set(write.value);
+                yield* faults.onWriteFailure;
+                return yield* new StateStoreError({
+                  reason: faults.reason,
+                  operation: write._tag.toLowerCase(),
+                  remediation: "Retry.",
+                });
+              }),
             ),
         })),
       ),
@@ -429,6 +437,50 @@ test.each(["failed write", "replaced sidecar"] as const)(
     }),
 );
 
+test.each(["unchanged", "already published", "replaced"] as const)(
+  "retrying an acknowledged deletion receipt rechecks the %s sidecar without deleting twice",
+  (sidecar) =>
+    withCatalog(async (f) => {
+      const { run, handle, checkpoint, removed, journal, faults } = await fixture(f, "listing");
+      await run(publishCheckpoint(checkpoint));
+      const original = await run(readSnapshot(f, handle));
+      if (!original) throw new Error("Expected a pinned sidecar.");
+      const replacement = { ...original, label: "replacement" };
+      faults.write = "Set";
+      faults.afterRename = sidecar === "already published";
+      faults.onWriteFailure = Effect.promise(async () => {
+        faults.write = "";
+        if (sidecar === "replaced") await f.put(replacement);
+      });
+      const result = await run(deleteCheckpoint(checkpoint).pipe(Effect.result));
+      expect(faults.setAttempts).toBe(sidecar === "replaced" ? 1 : 2);
+      expect(removed).toHaveLength(1);
+      if (sidecar === "replaced")
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { operation: "confirm-removal", cause: { operation: "verify-sidecar" } },
+        });
+      else expect(result._tag).toBe("Success");
+      expect(await Bun.file(journal).exists()).toBe(sidecar === "replaced");
+      expect(await run(readSnapshot(f, handle))).toEqual(sidecar === "replaced" ? replacement : undefined);
+    }),
+);
+
+test("receipt encoding errors leave retirement pending without a second write", () =>
+  withCatalog(async (f) => {
+    const { run, checkpoint, removed, journal, faults } = await fixture(f, "listing");
+    await run(publishCheckpoint(checkpoint));
+    faults.write = "Set";
+    faults.reason = "decode";
+    expect(await run(deleteCheckpoint(checkpoint).pipe(Effect.flip))).toMatchObject({
+      operation: "confirm-removal",
+      cause: { reason: "decode" },
+    });
+    expect(faults.setAttempts).toBe(1);
+    expect(removed).toHaveLength(1);
+    expect(await Bun.file(journal).exists()).toBe(true);
+  }));
+
 test.each(["before", "after", "receipt", "unlink"] as const)(
   "listing-only retirement requires an acknowledged deletion after interruption at %s",
   (point) =>
@@ -444,6 +496,15 @@ test.each(["before", "after", "receipt", "unlink"] as const)(
       expect(await Bun.file(journal).exists()).toBe(true);
       expect(removed).toHaveLength(point === "before" ? 0 : 1);
 
+      if (point === "receipt") {
+        expect(faults.setAttempts).toBe(2);
+        expect(Exit.findError(result)).toMatchObject({
+          success: {
+            operation: "confirm-removal",
+            message: expect.stringContaining("provider confirmed deletion"),
+          },
+        });
+      }
       faults.before = false;
       runtime.interrupt = false;
       faults.write = "";

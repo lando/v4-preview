@@ -42,6 +42,7 @@ import {
 import { renderTranslateDiagnostics } from "../commands/app-config-translate-output";
 import { presentConfigKeyDescription } from "../commands/config-key-render";
 import { withMaskedSelection } from "../commands/config-redaction";
+import { presentConfigBatch } from "../commands/config-write-render";
 import { runAppConfig } from "../config-command-runtime";
 import { maskedResultText } from "../diagnostic-report";
 import { extractSpecFlags } from "../spec/command-boundary";
@@ -119,6 +120,13 @@ const runAppConfigInput = (input: unknown, subcommand?: AppConfigSubcommand) =>
     label: "app:config",
   }).pipe(Effect.flatMap(runAppConfig));
 
+const renderAppConfigInput = (result: AppConfigResult, input: unknown) => {
+  const flags = specFlagsOf(input);
+  if (result.subcommand === "set" && flags["from-file"] !== undefined) return presentConfigBatch(result);
+  const format = appConfigOptionsFromInput(input).format ?? "table";
+  return presentAppConfigResult(result, format, booleanFlag(flags, "summary"));
+};
+
 export const appConfigSpec: LandoCommandSpec<AppConfigResult> = withMaskedSelection<AppConfigResult>({
   ...builtInMeta("app:config"),
   resultSchema: AppConfigResultSchema,
@@ -138,10 +146,7 @@ export const appConfigSpec: LandoCommandSpec<AppConfigResult> = withMaskedSelect
     },
   },
   redactionTokens: appConfigRedactionTokens,
-  render: (result, input) => {
-    const format = appConfigOptionsFromInput(input).format ?? "table";
-    return presentAppConfigResult(result, format, booleanFlag(specFlagsOf(input), "summary"));
-  },
+  render: renderAppConfigInput,
 });
 
 const appConfigMcpMeta = (id: "app:config:get" | "app:config:view") => {
@@ -294,8 +299,7 @@ const makeAppConfigVerbSpec = (
   ...builtInMeta(`app:config:${subcommand}`),
   resultSchema: AppConfigResultSchema,
   run: (input) => runAppConfigInput(input, subcommand),
-  render: (result, input) =>
-    presentAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table", false),
+  render: renderAppConfigInput,
 });
 
 export const appConfigSetSpec = makeAppConfigVerbSpec("set");

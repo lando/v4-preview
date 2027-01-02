@@ -5,8 +5,9 @@ import { type ParsedWorkflowLanguage, parseWorkflowLanguage } from "../src/langu
 import { projectFinding } from "../src/plan-report.ts";
 import { FeatureFinding } from "../src/plan-schema.ts";
 import { type FeatureId, actionRegistry } from "../src/planning/compatibility.ts";
-import { type FeatureScope, detectFeatures, featureRegistry } from "../src/planning/registry.ts";
-import { scheduleWorkflow } from "../src/planning/schedule.ts";
+import { analyzeWorkflow } from "../src/planning/intent.ts";
+import { type FeatureScope, detectFeatures, featureRegistry, jobRegistry } from "../src/planning/registry.ts";
+import { advanceSchedule, scheduleWorkflow } from "../src/planning/schedule.ts";
 import { verifiedFixture } from "./action-fixture.ts";
 
 const job = (extra: string, step = "      - run: echo build") =>
@@ -156,4 +157,140 @@ it("refuses an unknown action runtime before creating a schedule", async () => {
     Effect.flip(scheduleWorkflow(parsed, { actionSources: [fixture.verified] })),
   );
   expect(failure).toMatchObject({ reason: "metadata-invalid" });
+});
+
+it("checks every registered job field against static intent and private readiness", async () => {
+  const parsed = await Effect.runPromise(
+    parseWorkflowLanguage(
+      "ci.yml",
+      `on: push
+jobs:
+  publish:
+    needs: build
+    if: needs.build.outputs.ready == 'yes'
+    runs-on: ubuntu-latest
+    steps:
+      - run: publish
+  build:
+    name: Compile
+    runs-on: ubuntu-latest
+    outputs:
+      ready: external
+    timeout-minutes: 10
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        node: [1, 2, 3, 4, 5]
+    steps:
+      - run: build
+`,
+    ),
+  );
+  const intent = await Effect.runPromise(analyzeWorkflow(parsed, {}));
+  const schedule = await Effect.runPromise(scheduleWorkflow(parsed));
+  const strategy = intent[0]?.strategy;
+  if (strategy?.status !== "known") throw new Error("expected a static matrix");
+  const leg = strategy.legs[0];
+  const first = schedule.legs[0];
+  const evidence = {
+    "jobs.needs": () => {
+      expect(intent.map(({ job }) => job.id.value)).toEqual(["build", "publish"]);
+      expect(schedule.jobs[1]?.needs).toEqual(["build"]);
+    },
+    "jobs.if": () => {
+      expect(intent[1]?.condition.status).toBe("runtime");
+      expect(schedule.jobs[1]?.state).toBe("deferred");
+    },
+    "jobs.outputs": () => {
+      expect(schedule.jobs[0]?.outputNames).toEqual(["ready"]);
+      expect(schedule.jobs[0]?.outputResolution).toBe("external-job-facts-required");
+    },
+    "jobs.name": () => expect(leg?.name).toEqual({ kind: "known", value: "Compile (1)" }),
+    "jobs.runs-on": () =>
+      expect(leg?.runner).toEqual({ kind: "known", value: { labels: ["ubuntu-latest"] } }),
+    "strategy.matrix": () => {
+      expect(strategy.legs.map((l) => l.matrix.node)).toEqual([1, 2, 3, 4, 5]);
+      expect(schedule.legs.map((l) => l.matrix.node)).toEqual([1, 2, 3, 4, 5]);
+    },
+    "strategy.max-parallel": () => {
+      expect(strategy.maxParallel).toBe(5);
+      expect(schedule.legs.filter((l) => l.state === "ready")).toHaveLength(4);
+    },
+    "strategy.fail-fast": () => {
+      expect(strategy.failFast).toBe(false);
+      expect(first?.failFast).toBe(false);
+    },
+    "jobs.continue-on-error": () => {
+      expect(leg?.continueOnError).toEqual({ kind: "known", value: true });
+      expect(first?.continueOnError).toBe(true);
+    },
+    "jobs.timeout-minutes": () => {
+      expect(leg?.timeoutMinutes).toEqual({ kind: "known", value: 10 });
+      expect(first?.timeoutMs).toBe(600000);
+    },
+  };
+  const fields = Object.values(jobRegistry).flatMap((row) => [...row.fields]);
+  expect(Object.keys(evidence).sort()).toEqual(fields.sort());
+  for (const field of fields) evidence[field]();
+});
+
+it("refuses a matrix over the shared budget before exclusions in both consumers", async () => {
+  const values = Array.from({ length: 17 }, (_, i) => i).join(", ");
+  const parsed = await Effect.runPromise(
+    parseWorkflowLanguage(
+      "ci.yml",
+      job(`    strategy:
+      matrix:
+        a: [${values}]
+        b: [${values}]
+        exclude:
+          - {}
+`),
+    ),
+  );
+  const intent = await Effect.runPromise(Effect.flip(analyzeWorkflow(parsed, {})));
+  const schedule = await Effect.runPromise(Effect.flip(scheduleWorkflow(parsed)));
+  expect(intent).toMatchObject({ code: "matrix-limit", source: { file: "ci.yml", line: 6 } });
+  expect(schedule).toMatchObject({ code: "matrix-limit", source: intent.source });
+});
+
+it("honors an authored parallel cap below the local slot limit", async () => {
+  const parsed = await Effect.runPromise(
+    parseWorkflowLanguage(
+      "ci.yml",
+      job(`    strategy:
+      max-parallel: 2
+      matrix:
+        x: [1, 2, 3]
+`),
+    ),
+  );
+  const schedule = await Effect.runPromise(scheduleWorkflow(parsed));
+  expect(schedule.legs.map((leg) => leg.state)).toEqual(["ready", "ready", "queued"]);
+});
+
+it("bounds output values both at completion and when supplied later", async () => {
+  const parsed = await Effect.runPromise(
+    parseWorkflowLanguage("ci.yml", job("    outputs:\n      name: external\n")),
+  );
+  const initial = await Effect.runPromise(scheduleWorkflow(parsed));
+  const legId = initial.legs[0]?.id;
+  if (!legId) throw new Error("expected a ready leg");
+  const completion = { legId, outcome: "success" as const };
+  const missing = await Effect.runPromise(advanceSchedule(initial, { completions: [completion] }));
+  const complete = (name: string) =>
+    advanceSchedule(initial, { completions: [{ ...completion, outputs: { name } }] });
+  const resolve = (name: string) =>
+    advanceSchedule(missing, { resolvedOutputs: [{ legId, outputs: { name } }] });
+  const value = "x".repeat(16384);
+  expect((await Effect.runPromise(complete(value))).legs[0]?.outputs?.name).toBe(value);
+  expect((await Effect.runPromise(resolve(value))).legs[0]?.outputs?.name).toBe(value);
+  expect(await Effect.runPromise(Effect.flip(complete(`${value}x`)))).toMatchObject({
+    code: "completion-limit",
+  });
+  expect(await Effect.runPromise(Effect.flip(resolve(`${value}x`)))).toMatchObject({
+    code: "outputs-invalid",
+  });
 });

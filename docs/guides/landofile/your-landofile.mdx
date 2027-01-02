@@ -588,6 +588,32 @@ If `-` or a path to stdin would read from a terminal, Lando returns `CommandStdi
 
 `--value-file` is only available on the CLI. If you allow an installation or global config `set` through [MCP](../agent-native/mcp.mdx), pass the value in `args.value`. App config is read-only over MCP.
 
+### Set several values together
+
+To change several settings in one write, put their selectors and values in a YAML or JSON mapping. For an app with a `web` service, save this as `settings.yml` in the app directory.
+
+```yaml
+services.web.environment.MODE: test
+services.web.environment.DEBUG: "true"
+services.web.init: true
+```
+
+Preview the combined change, apply it, then check a setting.
+
+```sh
+lando app:config set --from-file settings.yml --dry-run
+lando app:config set --from-file settings.yml
+lando app:config get services.web.environment.MODE
+```
+
+Lando checks the result as a whole. If any entry fails, none of the changes are saved. Each key uses the same selector syntax as `get`. Quote text like `"true"` to keep it distinct from the boolean `true`. The value `null` stores a null where the setting allows it. Use `unset` separately to remove a setting.
+
+Every selector refers to the file as it was before the batch. To change a list item, select an existing item. Appends, duplicate keys and overlapping edits are refused, including edits that overlap through a YAML alias. If two entries conflict, combine them into one replacement or edit separate fields.
+
+Use `--local` to target `.lando.local.yml` or `--from-file -` to read the mapping from stdin. The same options work with `lando app:config:set`. Omit the positional key and value, `--path`, `--type` and `--value-file`. Use one mapping with 1 to 128 entries and no tags, anchors or aliases. The same UTF-8 framing and 1 MiB limit as `--value-file` apply. An empty batch is an invalid mapping, not an empty value.
+
+To keep the input private, the confirmation identifies changed entries by position. In `--format=json`, `result.affectedPaths` lists `entry[0]` for the first entry if it changed, `entry[1]` for the second, and so on. An empty list means nothing changed. The `key` shows `[redacted]` and there is no `value` field, including in previews.
+
 ### Check and edit remotes
 
 Run `lando app:remote:list --format=json` to see your effective remotes with credentials masked. The list reflects your includes, matching variants, local layers, and expression values. All remote commands that use these settings see the same remotes. Pull and push also use the effective `sync` settings. If the project reads variables from your environment, Lando [asks for your approval](../config/project-approval.mdx#approve-environment-access) before a command contacts a remote.
