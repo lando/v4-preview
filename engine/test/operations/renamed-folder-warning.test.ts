@@ -108,6 +108,13 @@ test("the first start of a folder-named app names a missing folder beside it", a
   expect(await launch(after)).toEqual([]);
 });
 
+test("a missing workspace of the project beside it was not renamed", async () => {
+  const { folder, gone, launch } = workspace();
+  await gone(folder("apps", "shop.fix-cart-3f2a9c1e"), "shop-fix-cart-3f2a9c1e");
+
+  expect(await launch(folder("apps", "store"))).toEqual([]);
+});
+
 test.each(["restart", "rebuild"] as const)("a %s that starts the app first warns too", async (operation) => {
   const { folder, gone, launch } = workspace();
   await gone(folder("apps", "shop"));

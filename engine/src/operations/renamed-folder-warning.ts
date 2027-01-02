@@ -2,6 +2,7 @@ import { basename, dirname } from "node:path";
 import { type LandoCommandWarning, normalizeAppSlug, planAppIdentity } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import type { DesiredAppTarget } from "../landofile/app-resolution.ts";
+import { hasWorkspaceFolderName } from "../workspaces/folder.ts";
 import { appIsUnnamed, folderNow } from "./app-id-collision.ts";
 import { recordedDataName } from "./data-identity-reconcile.ts";
 import { enumerateDataIdentities } from "./missing-root-records.ts";
@@ -28,6 +29,8 @@ export const renamedFolderWarnings = Effect.fn("RenamedFolder.warnings")(functio
         ({ root, appId }) =>
           dirname(root) === dirname(appRoot) &&
           root !== appRoot &&
+          // A workspace's app is named like its folder too, and `lando workspace:remove` cleans up after it.
+          !hasWorkspaceFolderName(root) &&
           appId === normalizeAppSlug(basename(root), root),
       )
       .map(({ root }) => root),
