@@ -76,10 +76,7 @@ const lint = async (services: Readonly<Record<string, unknown>>) => {
         ),
       ).pipe(
         Effect.provide(
-          Layer.merge(
-            PluginRegistryLayer.layerWith({ app: false, user: false }, [plugin]),
-            BunFileSystem.layer,
-          ),
+          Layer.merge(PluginRegistryLayer.layerWith({ user: false }, [plugin]), BunFileSystem.layer),
         ),
       ),
     );

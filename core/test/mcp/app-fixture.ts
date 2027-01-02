@@ -1,6 +1,8 @@
 import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { approveProjectPlugins } from "@lando/engine/testing/project-plugins";
+import { makeLandoPaths } from "@lando/paths";
 
 /** Global the fixture subscribers append `<app>/<event tag>` deliveries to. */
 export const DELIVERIES_KEY = "__landoMcpAppFixtureDeliveries";
@@ -19,6 +21,8 @@ export interface FixtureApp {
   /** Where the lazily imported command module goes; absent until a test writes it. */
   readonly lazyModule: string;
   readonly registry: string;
+  /** Approve the app's plugins as they are now. `writeFixtureApp` already does, so this follows an edit. */
+  readonly approve: () => Promise<void>;
 }
 
 interface FixtureAppOptions {
@@ -28,6 +32,8 @@ interface FixtureAppOptions {
   readonly serviceType: string;
   /** A command whose spec the entry imports lazily from `./lazy.ts`. */
   readonly lazyCommand?: string;
+  /** Names the Lando roots that get the approval. Left out, those of this process. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
 const entrySource = (letter: string, options: FixtureAppOptions) => `import { Effect, Schema } from "effect";
@@ -105,7 +111,9 @@ export const writeFixtureApp = async (
     join(root, ".lando.yml"),
     `name: app-${letter}\nservices:\n  web:\n    type: ${options.serviceType}\n    image: alpine\n`,
   );
-  return { root, entry: join(plugin, "index.ts"), lazyModule: join(plugin, "lazy.ts"), registry };
+  const approve = () => approveProjectPlugins(root, makeLandoPaths({ env: options.env ?? process.env }));
+  await approve();
+  return { root, entry: join(plugin, "index.ts"), lazyModule: join(plugin, "lazy.ts"), registry, approve };
 };
 
 export const fixtureRoot = async (label: string): Promise<string> =>

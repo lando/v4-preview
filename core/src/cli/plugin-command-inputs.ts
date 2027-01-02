@@ -125,12 +125,12 @@ const bundledInputs = ({ id, pluginName }: PluginCommandEntry): PluginCommandInp
 
 /**
  * Every plugin command dispatch would select, bundled ones included, from manifests alone. A broken
- * registry or package loses only its own commands.
+ * registry or package loses only its own commands. A project's own plugins are left out, because
+ * whether they may be used takes an approval of all their files.
  */
 export const readColdPluginCommands = async (input: {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly paths: PathInputs;
-  readonly appRoot?: string;
   readonly disable: readonly string[];
 }): Promise<readonly ColdPluginCommand[]> => {
   const paths = resolvableLandoPaths({ ...input.paths, env: input.env }, [
@@ -148,9 +148,6 @@ export const readColdPluginCommands = async (input: {
       : await Promise.all([
           readDirectory("system", paths.systemPluginsDir, disabled),
           readDirectory("user", paths.pluginsDir, disabled),
-          ...(input.appRoot === undefined
-            ? []
-            : [readDirectory("app", join(input.appRoot, ".lando", "plugins"), disabled)]),
         ]);
 
   const stored = new Map<string, Promise<StoredPluginCommandInputs["commands"] | undefined>>();

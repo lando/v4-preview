@@ -257,7 +257,7 @@ const withApp = async <A>(step: object, use: (root: string, landofile: object) =
   }
 };
 
-const registry = Registry.layerWith({ user: false, app: false });
+const registry = Registry.layerWith({ user: false });
 
 const lint = (root: string) =>
   Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(registry))).then(({ violations }) =>

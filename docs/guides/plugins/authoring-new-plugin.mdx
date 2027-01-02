@@ -1164,6 +1164,7 @@ yield* write(join(plugin, "watch.ts"), [
   '  return { watched: true };',
   '}) };',
 ].join("\n"));
+expect((yield* context.runCli("lando app:trust --format=json")).exitCode).toBe(0);
 const child = yield* context.startCli("lando mcp --allow fixture:watch", { stdin: "pipe" });
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
 yield* child.write([
@@ -1206,6 +1207,7 @@ yield* write(join(plugin, "warn.ts"), [
   '  return "checked";',
   '}) };',
 ].join("\n"));
+expect((yield* context.runCli("lando app:trust --format=json")).exitCode).toBe(0);
 const run = yield* context.runCli("lando fixture:warn --format=json");
 expect(run.exitCode, run.stderr).toBe(0);
 expect(JSON.parse(run.stdout)).toMatchObject({ ok: true, result: "checked" });
@@ -1254,6 +1256,7 @@ yield* write(join(plugin, "commands.ts"), [
   'export const clear = { ...base, id: "cache:clear", run: () => Effect.succeed("cleared") };',
   'export const drop = { ...base, id: "cache:drop", destructive: true, run: () => Effect.succeed("dropped") };',
 ].join("\n"));
+expect((yield* context.runCli("lando app:trust --format=json")).exitCode).toBe(0);
 const lando = (args: string) => context.runCli("lando " + args + " --format=json").pipe(Effect.map((run) => ({ exitCode: run.exitCode, body: JSON.parse(run.stdout) })));
 
 const refusedWipe = yield* lando("cache:wipe");
@@ -1323,6 +1326,7 @@ const left = "cross842";
 const right = "channelCanary5936";
 const secret = left + right;
 const command = "lando fixture:output --sample=" + secret;
+expect((yield* context.runCli("lando app:trust --format=json")).exitCode).toBe(0);
 const plain = yield* context.runCli(command + " --renderer=plain");
 expect(plain.exitCode, plain.stderr).toBe(0);
 expect(plain.stdout).toContain("sample [redacted]\ncross [redacted]password=example-unregistered\n");

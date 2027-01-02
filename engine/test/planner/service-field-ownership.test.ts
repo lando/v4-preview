@@ -22,10 +22,7 @@ const lint = async (service: string) => {
   const result = await Effect.runPromise(
     appConfigLint({ cwd: root }).pipe(
       Effect.provide(
-        Layer.merge(
-          Plugins.layerWith({ app: false, user: false }, bundledPluginModules()),
-          BunFileSystem.layer,
-        ),
+        Layer.merge(Plugins.layerWith({ user: false }, bundledPluginModules()), BunFileSystem.layer),
       ),
     ),
   );

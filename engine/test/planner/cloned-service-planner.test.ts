@@ -190,7 +190,7 @@ const planWithClone = (
     const landofile = yield* compileTestLandofile(document, "/srv/clones");
     return yield* planApp(
       { purpose: "create", landofile, providerCapabilities },
-      Registry.layerWith({ app: false, user: false }, [pluginFor(feature)]),
+      Registry.layerWith({ user: false }, [pluginFor(feature)]),
     );
   });
 

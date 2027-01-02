@@ -1,5 +1,3 @@
-import { join } from "node:path";
-import { findAppRoot } from "@lando/landofile/discovery";
 import { makeLandoPaths } from "@lando/paths";
 import type { ConfigError } from "@lando/sdk/errors";
 import { PluginLoadError } from "@lando/sdk/errors";
@@ -23,7 +21,6 @@ import {
 interface PluginRegistryDiscoveryOptions {
   readonly bundled?: boolean;
   readonly user?: boolean;
-  readonly app?: boolean;
   readonly disable?: ReadonlyArray<string>;
 }
 
@@ -69,14 +66,8 @@ const makePluginRegistry = (
   });
   const discoverPlugins = Effect.gen(function* () {
     if (staticPlugins !== undefined) return staticPlugins;
-    const globalPlugins = yield* discoverGlobalPlugins;
-    const appRoot = discovery.app === false ? undefined : yield* findAppRoot();
-    const appPlugins =
-      appRoot === undefined
-        ? []
-        : yield* discoverInstalledPlugins("app", join(appRoot, ".lando", "plugins"), logger);
-    const manifests = yield* mergeDiscoveredPlugins([globalPlugins, appPlugins], logger);
-    return manifests.filter((plugin) => !disabled.has(plugin.manifest.name));
+    // Only a contribution graph can tell which of an app's own plugins the user approved.
+    return (yield* discoverGlobalPlugins).filter((plugin) => !disabled.has(plugin.manifest.name));
   });
   const discover = discoverPlugins.pipe(Effect.map((plugins) => plugins.map((plugin) => plugin.manifest)));
   const discoverGlobal = discoverGlobalPlugins.pipe(

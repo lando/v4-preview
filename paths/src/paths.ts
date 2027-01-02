@@ -259,6 +259,7 @@ export const makeLandoPathsFromRoots = (roots: LandoRoots, platform: HostPlatfor
     platform,
     // userData-scoped
     pluginsDir: j(userDataRoot, "plugins"),
+    projectPluginsDir: j(userDataRoot, "project-plugins"),
     pluginStateDir: (pluginId: string) => j(userDataRoot, PLUGIN_STATE_DIR_NAME, pluginId),
     appPluginsDir: (appId: string) => j(userDataRoot, "apps", appId, "plugins"),
     binDir: j(userDataRoot, "bin"),

@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { approveProjectPlugins } from "@lando/engine/testing/project-plugins";
+import { makeLandoPaths } from "@lando/paths";
 
 const cli = resolve(import.meta.dirname, "../../bin/lando.ts");
 
@@ -51,16 +53,18 @@ export const commands = new Map([["fixture:dump", async () => ({
 })]]);`,
     );
 
+    const env = {
+      ...process.env,
+      LANDO_USER_DATA_ROOT: join(root, "data"),
+      LANDO_USER_CACHE_ROOT: join(root, "cache"),
+      LANDO_USER_CONF_ROOT: join(root, "conf"),
+    };
+    await approveProjectPlugins(root, makeLandoPaths({ env }));
     const child = Bun.spawn([process.execPath, cli, "help", "fixture:dump", "--format=json"], {
       cwd: root,
       stdout: "pipe",
       stderr: "pipe",
-      env: {
-        ...process.env,
-        LANDO_USER_DATA_ROOT: join(root, "data"),
-        LANDO_USER_CACHE_ROOT: join(root, "cache"),
-        LANDO_USER_CONF_ROOT: join(root, "conf"),
-      },
+      env,
     });
     const [exit, stdout, stderr] = await Promise.all([
       child.exited,

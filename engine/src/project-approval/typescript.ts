@@ -9,11 +9,13 @@ import {
 import { mapFailures } from "@lando/sdk/command-result";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { ProcessRunner, StateStore } from "@lando/sdk/services";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Result } from "effect";
+import type { ProjectPluginSelection } from "../plugins/project-plugins.ts";
 import {
   type ApprovalGrant,
   type DecideProjectApproval,
   type RootPin,
+  isMissingGrant,
   missingProjectApproval,
   requireProjectApprovals,
   verifyNativeProjectRootPin,
@@ -79,12 +81,8 @@ export const projectTypeScriptApprovalLayer = (decide?: DecideProjectApproval) =
     }),
   );
 
-/** Review the selected project layers before routing can load any of them. */
-export const admitProjectTypeScript = Effect.fnUntraced(function* (
-  appRoot: string,
-  files: readonly string[],
-  decide?: DecideProjectApproval,
-) {
+/** What each layer needs an approval for. `prepare` makes the verified snapshots, once all are approved. */
+const reviewProjectTypeScript = Effect.fnUntraced(function* (appRoot: string, files: readonly string[]) {
   const runner = yield* ProcessRunner;
   const snapshotFailure =
     (filePath: string) =>
@@ -102,17 +100,62 @@ export const admitProjectTypeScript = Effect.fnUntraced(function* (
       return { ...review, filePath };
     }).pipe(mapFailures(snapshotFailure(filePath))),
   );
-  const [first] = reviews;
-  if (first === undefined) return;
+  return {
+    canonicalRoot: reviews[0]?.canonicalRoot ?? appRoot,
+    grants: reviews.map((review) => typeScriptGrant(appRoot, review.filePath, review)),
+    prepare: Effect.forEach(
+      reviews,
+      ({ filePath, snapshot }) => snapshot.pipe(mapFailures(snapshotFailure(filePath))),
+      { discard: true },
+    ),
+  };
+});
+
+/** Review the selected project layers before routing can load any of them. */
+export const admitProjectTypeScript = (
+  appRoot: string,
+  files: readonly string[],
+  decide?: DecideProjectApproval,
+) => admitProjectCode({ appRoot, files }, decide);
+
+/**
+ * Ask once for all of the project's own code that Lando itself runs: its TypeScript layers and its
+ * plugins. Returns true when that approved plugins, so a selection made before is out of date.
+ */
+export const admitProjectCode = Effect.fnUntraced(function* <R = never>(
+  input: {
+    readonly appRoot: string;
+    readonly files: readonly string[];
+    readonly plugins?: Effect.Effect<ProjectPluginSelection | undefined, never, R>;
+    /** Go on without the plugins while only they wait. A question still names everything. */
+    readonly pluginsMayWait?: boolean;
+  },
+  decide?: DecideProjectApproval,
+) {
+  const stateStore = yield* StateStore;
+  const layers = yield* reviewProjectTypeScript(input.appRoot, input.files);
+  const { canonicalRoot } = layers;
+  if (input.pluginsMayWait === true) {
+    const alone = yield* Effect.result(
+      requireProjectApprovals(stateStore, { canonicalRoot, grants: layers.grants }, "check"),
+    );
+    if (Result.isSuccess(alone)) {
+      yield* layers.prepare;
+      return false;
+    }
+    if (!isMissingGrant(alone.failure)) return yield* alone.failure;
+  }
+  const plugins = input.plugins === undefined ? undefined : yield* input.plugins;
+  const [refusal] = plugins?.refused ?? [];
+  if (refusal !== undefined) return yield* refusal;
+  const waiting = plugins?.waiting ?? [];
   yield* requireProjectApprovals(
-    yield* StateStore,
-    {
-      canonicalRoot: first.canonicalRoot,
-      grants: reviews.map((review) => typeScriptGrant(appRoot, review.filePath, review)),
-    },
+    stateStore,
+    { canonicalRoot, grants: [...layers.grants, ...waiting.map(({ grant }) => grant)] },
     decide,
   );
-  for (const { filePath, snapshot } of reviews) yield* snapshot.pipe(mapFailures(snapshotFailure(filePath)));
+  yield* layers.prepare;
+  return waiting.length > 0;
 });
 
 /** Revoke every project scope without loading any source layer. */

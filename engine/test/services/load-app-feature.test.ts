@@ -68,18 +68,13 @@ test("accepts optional selector clauses a plugin leaves undefined", async () => 
 const runWithPluginRegistry = <A, E>(
   effect: Effect.Effect<A, E, PluginRegistry>,
   modules: ReadonlyArray<LandoPluginModule> = [],
-) =>
-  Effect.runPromise(
-    effect.pipe(Effect.provide(PluginRegistryLayer.layerWith({ app: false, user: false }, modules))),
-  );
+) => Effect.runPromise(effect.pipe(Effect.provide(PluginRegistryLayer.layerWith({ user: false }, modules))));
 
 const runExitWithPluginRegistry = <A, E>(
   effect: Effect.Effect<A, E, PluginRegistry>,
   modules: ReadonlyArray<LandoPluginModule> = [],
 ) =>
-  Effect.runPromiseExit(
-    effect.pipe(Effect.provide(PluginRegistryLayer.layerWith({ app: false, user: false }, modules))),
-  );
+  Effect.runPromiseExit(effect.pipe(Effect.provide(PluginRegistryLayer.layerWith({ user: false }, modules))));
 
 const configServiceFor = (userDataRoot: string) =>
   Layer.succeed(
@@ -215,7 +210,7 @@ describe("PluginRegistry.loadAppFeature", () => {
       );
       await Bun.$`ln -s ${pluginRoot} ${registryEntry}`;
 
-      const registryLayer = PluginRegistryLayer.layerWith({ app: false, bundled: false }).pipe(
+      const registryLayer = PluginRegistryLayer.layerWith({ bundled: false }).pipe(
         Layer.provide(configServiceFor(userDataRoot)),
       );
 

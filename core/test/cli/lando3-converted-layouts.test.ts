@@ -34,7 +34,7 @@ const translators = await Promise.all(
     return load();
   }),
 );
-const runtime = ManagedRuntime.make(pluginRegistryLayer({ user: false, app: false }));
+const runtime = ManagedRuntime.make(pluginRegistryLayer({ user: false }));
 
 let root = "";
 beforeAll(async () => {

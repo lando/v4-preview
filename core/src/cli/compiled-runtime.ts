@@ -1,11 +1,11 @@
 import type { BootstrapLevel } from "@lando/engine/runtime/bootstrap";
 import { cliRuntimeOptions, resolveEffectiveCliBootstrap } from "@lando/engine/runtime/cli-options";
 import { defaultInterruptSignals } from "@lando/engine/runtime/process-signals";
+import type { RuntimeLayerFailure } from "@lando/engine/runtime/runtime-layer-factory";
 import type { RendererIO } from "@lando/renderer/io";
 import * as RendererOutput from "@lando/renderer/output";
 import { writeDiagnosticLine, writeResultLine } from "@lando/renderer/output";
 import type { CompletedCommandResult, ProjectedFailure } from "@lando/sdk/command-result";
-import type { ConfigError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import type { CommandCompletion } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import { collectSensitiveInputTokens } from "@lando/sdk/secrets";
@@ -31,7 +31,7 @@ type CompiledRuntimeFactory = (
   bootstrap: BootstrapLevel,
   context?: CliInvocationContext,
   selections?: CliOutputSelection,
-) => Layer.Layer<never, ConfigError | LandoRuntimeBootstrapError>;
+) => Layer.Layer<never, RuntimeLayerFailure>;
 
 const makeCompiledRuntime = (
   bootstrap: BootstrapLevel,
@@ -221,10 +221,7 @@ export const runCompiledCommand = <A, E, R, RE>(
   const customFormatError = options.formatError ?? spec?.formatError;
   return runWithRendererHandling(operation, {
     ...(options.context === undefined ? {} : { context: options.context }),
-    runtime: effectiveRuntime as Layer.Layer<
-      Exclude<R, EventService | Renderer>,
-      RE | ConfigError | LandoRuntimeBootstrapError
-    >,
+    runtime: effectiveRuntime as Layer.Layer<Exclude<R, EventService | Renderer>, RE | RuntimeLayerFailure>,
     rendererMode,
     resultFormat,
     command: commandId,

@@ -62,7 +62,7 @@ const planClient = (options: {
           id === declaration.id ? Effect.succeed(composed) : registry.loadServiceType(id),
       });
     }),
-  ).pipe(Layer.provide(Registry.layerWith({ user: false, app: false })));
+  ).pipe(Layer.provide(Registry.layerWith({ user: false })));
   return Effect.gen(function* () {
     const landofile = yield* compileTestLandofile({
       name: "client-authority",

@@ -1,6 +1,6 @@
 import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
+import type { RuntimeLayerFailure } from "@lando/engine/runtime/runtime-layer-factory";
 import type { RedactionService } from "@lando/redaction/service";
-import type { ConfigError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import type { ConfigService } from "@lando/sdk/services";
 import { Effect, type Layer } from "effect";
 import { BuiltInCommandCatalog } from "../built-in-command-catalog-service";
@@ -55,7 +55,7 @@ export const metaMcpSpec: LandoCommandSpec<McpListResult, unknown, BuiltInComman
       selections,
     ) as unknown as Layer.Layer<
       ConfigService | RedactionService | BuiltInCommandCatalog,
-      ConfigError | LandoRuntimeBootstrapError
+      RuntimeLayerFailure
     >;
     const sessionRuntime = makeGenerationRuntime(
       cliRuntimeOptions(

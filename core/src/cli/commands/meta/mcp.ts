@@ -1,3 +1,4 @@
+import type { RuntimeLayerFailure } from "@lando/engine/runtime/runtime-layer-factory";
 /**
  * `meta:mcp` (`lando mcp`) command logic.
  *
@@ -20,12 +21,7 @@ import { McpRuntimeConfig, type McpRuntimeConfigShape, McpService } from "@lando
 import { mcpServeStartupError } from "@lando/mcp/stdio-limits";
 import type { RedactionService } from "@lando/redaction/service";
 import * as RendererStdio from "@lando/renderer/stdio";
-import type {
-  ConfigError,
-  LandoRuntimeBootstrapError,
-  McpToolInputError,
-  McpTransportError,
-} from "@lando/sdk/errors";
+import type { LandoRuntimeBootstrapError, McpToolInputError, McpTransportError } from "@lando/sdk/errors";
 import type { McpConfig } from "@lando/sdk/schema";
 import { ConfigService } from "@lando/sdk/services";
 import { Effect, Exit, type Layer, type Result } from "effect";
@@ -195,7 +191,7 @@ export const dispatchMcpCommand = async (params: {
   readonly signal?: AbortSignal;
   readonly commandRuntime: Layer.Layer<
     ConfigService | RedactionService | BuiltInCommandCatalog,
-    ConfigError | LandoRuntimeBootstrapError
+    RuntimeLayerFailure
   >;
   /** The retained host runtime and the per-app generation factory every tool call builds from. */
   readonly sessionRuntime: Result.Result<LandoGenerationRuntime, LandoRuntimeBootstrapError>;

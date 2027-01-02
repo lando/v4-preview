@@ -45,7 +45,7 @@ const planned = (rest: Readonly<Record<string, unknown>>) =>
     return Schema.decodeUnknownSync(AppPlan)(JSON.parse(JSON.stringify(Schema.encodeSync(AppPlan)(plan))));
   }).pipe(
     Effect.provide(Planner.layer.pipe(Layer.provide(pathsServiceLayer()))),
-    Effect.provide(Registry.layerWith({ user: false, app: false })),
+    Effect.provide(Registry.layerWith({ user: false })),
   );
 
 const resolveTask = Effect.fnUntraced(function* (plan: AppPlan, name: string) {
@@ -65,7 +65,7 @@ const lint = async (rest: Readonly<Record<string, unknown>>) => {
     return await Effect.runPromise(
       appConfigLint({ cwd: root }).pipe(
         Effect.map(besidesSecretApprovals),
-        Effect.provide(Registry.layerWith({ user: false, app: false })),
+        Effect.provide(Registry.layerWith({ user: false })),
       ),
     );
   } finally {

@@ -31,9 +31,7 @@ const discoverBundledAppFeatures = (): Promise<ReadonlyArray<DiscoveredAppFeatur
         }
       }
       return features;
-    }).pipe(
-      Effect.provide(PluginRegistryLayer.layerWith({ app: false, user: false }, BUNDLED_PLUGIN_MODULES)),
-    ),
+    }).pipe(Effect.provide(PluginRegistryLayer.layerWith({ user: false }, BUNDLED_PLUGIN_MODULES))),
   );
 
 describe("bundled app-feature mutates guard (#4027)", () => {

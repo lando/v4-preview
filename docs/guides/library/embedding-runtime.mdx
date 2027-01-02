@@ -207,6 +207,16 @@ enabling filesystem discovery or external imports. Each resolved entry pairs one
 validated manifest with its matching plugin module, and bootstrap rejects identity or
 capability mismatches instead of silently loading a partial plugin.
 
+If you turn on `plugins.discovery.app`, which `policy: "discovery"` does unless you set it to `false`, Lando asks your `projectHostApproval` callback before it runs a [plugin from the project's own `.lando/plugins`](../plugins/discovery-scopes.mdx#app). The callback gets the app root and the items that wait, and returns `true` to approve them. Lando saves a yes, as the command line does. Without the callback, or with any other answer, building the runtime fails with `HostApprovalRequiredError` and the plugin doesn't run. A project with TypeScript layers gets a separate call for those.
+
+```ts
+const runtime = yield* openLandoRuntime({
+  cwd: "/work/my-app",
+  plugins: { policy: "discovery" },
+  projectHostApproval: ({ appRoot, items }) => askTheUser(appRoot, items),
+});
+```
+
 Hosts that only need Lando's root and derived-path catalog before constructing a
 runtime can import `resolveLandoRoots()`, `makeLandoPaths()`, and
 `normalizeHostPlatform()` from `@lando/core/paths`. That subpath is the stable,
@@ -1007,6 +1017,7 @@ const options = {
   },
   configSources: { user: false, env: false },
   plugins: { policy: "discovery", discovery: { system: false, user: false }, layers: providerLayers },
+  projectHostApproval: () => true,
 } as const;
 // The applied root is canonical; only the native realpath also expands Windows 8.3 short names.
 const { realpathSync } = yield* Effect.promise(() => import("node:fs"));

@@ -345,6 +345,7 @@
       "pluginStateDir:(pluginId:string) => string",
       "pluginTrustFile:string",
       "pluginsDir:string",
+      "projectPluginsDir:string",
       "providerPidPath:string",
       "providerSocketPath:string",
       "roots:LandoRoots",

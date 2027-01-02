@@ -80,6 +80,14 @@ export const runHostProxyOpenProcess = async (
     hostProxyOpenResponse(call).pipe(
       Effect.provide(layer),
       Effect.provideService(CliInvocation, context),
+      Effect.catchTag("HostApprovalRequiredError", ({ message, remediation }) =>
+        Effect.succeed({
+          _tag: "error" as const,
+          code: "command-not-allowed" as const,
+          message,
+          remediation,
+        }),
+      ),
       Effect.catchCause(() =>
         Effect.succeed({
           _tag: "error" as const,

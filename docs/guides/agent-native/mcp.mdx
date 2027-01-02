@@ -535,6 +535,13 @@ both apps define runs the selected app's implementation, so its flags, its
 confirmation, and its result follow that app's plugin. Calls without `appPath`
 keep using the session app.
 
+An MCP call can't ask you to approve an app's plugins. While one of them waits
+for your approval, every call that uses that app fails with
+`HostApprovalRequiredError`, and `lando mcp --list` fails the same way in that
+app. The server itself still starts. Review the plugins and run
+[`lando app:trust`](../plugins/discovery-scopes.mdx#approve-an-apps-plugins) in
+the app, then retry the call. The server doesn't need a restart.
+
 The first call that targets an app adds that app's allowed plugin commands to
 the catalog. When that adds or changes a tool, the server sends
 `notifications/tools/list_changed`. The call's result also includes a second
@@ -567,15 +574,19 @@ you.
 
 Lando reads each app's plugin selection on every call. Plugins you install,
 link, remove, or edit take effect on the next call, including edits to files
-imported by the plugin entry and contributions loaded later. A call already
-using the previous code finishes first; calls that need the edited plugin wait
-for it before loading the new code. This also applies when several apps share
-the plugin. A syntax error makes that plugin's tools return a `PluginLoadError`
-that names the plugin and the import error, and planning an app that uses one
-of its service types reports the same error. Built-in tools and other plugins'
-tools keep working. After fixing the file, call `app:config:view` with the
-affected `appPath` if the session dropped the tool. Refresh `tools/list` before
-retrying it. If files change during loading, finish editing and retry the call.
+imported by the plugin entry and contributions loaded later. An edit to a
+plugin in the app's own `.lando/plugins`, even one that adds a syntax error,
+waits for your approval, and until then calls that use the app fail with
+`HostApprovalRequiredError`. A call already using the previous code finishes
+first; calls that need the edited plugin wait for it before loading the new
+code. This also applies when several apps share the plugin. A syntax error in
+an installed or linked plugin, or approved code that fails to load, makes that
+plugin's tools return a `PluginLoadError` that names the plugin and the import
+error, and planning an app that uses one of its service types reports the same
+error. Built-in tools and other plugins' tools keep working. After fixing the
+file, call `app:config:view` with the affected `appPath` if the session dropped
+the tool. Refresh `tools/list` before retrying it. If files change during
+loading, finish editing and retry the call.
 
 ## Find out why a tool is missing
 
@@ -782,6 +793,7 @@ yield* write(join(plugin, "warn.ts"), [
   '  return "checked";',
   '}) };',
 ].join("\n"));
+expect((yield* context.runCli("lando app:trust --format=json")).exitCode).toBe(0);
 const child = yield* context.startCli("lando mcp --allow fixture:warn", { stdin: "pipe" });
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
 let id = 0;
@@ -850,6 +862,7 @@ yield* write(join(plugin, "redact.ts"), [
   '    Effect.succeed({ echoed: "flag=" + String(input.flags.note ?? "") + " arg=" + String(input.args.label ?? "") + " tag=" + String(input.flags.tag ?? "") }),',
   '};',
 ].join("\n"));
+expect((yield* context.runCli("lando app:trust --format=json")).exitCode).toBe(0);
 const child = yield* context.startCli("lando mcp --allow fixture:redact", { stdin: "pipe" });
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
 let id = 0;
@@ -1109,6 +1122,7 @@ yield* write(join(plugin, "package.json"), JSON.stringify({ landoPlugin: {
   contributes: { commands: [{ id: "fixture:broken", summary: "An initially unavailable command" }] },
 } }));
 yield* write(join(plugin, "index.ts"), 'export const commands = new Map([["fixture:broken", async () => (await import("./lazy.ts")).spec]]);');
+expect((yield* context.runCli("lando app:trust --format=json")).exitCode).toBe(0);
 const child = yield* context.startCli("lando mcp --tooling --allow fixture:broken --deny app:denied", { stdin: "pipe" });
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
 let id = 0;
@@ -1189,6 +1203,7 @@ const refreshed = yield* read;
 expect(refreshed.diagnostics.map(({ commandId }) => commandId)).toEqual(["fixture:broken"]);
 expect(refreshed.revision).toBeGreaterThan(initial.revision);
 yield* write(join(plugin, "lazy.ts"), 'import { Effect, Schema } from "effect"; export const spec = { id: "fixture:broken", namespace: "fixture", bootstrap: "app", resultSchema: Schema.String, run: () => Effect.succeed("fixed") };');
+expect((yield* context.runCli("lando app:trust --format=json")).exitCode).toBe(0);
 expect((yield* read).diagnostics).toEqual([]);
 for (const name of ["app:broken", "fixture:broken"])
   expect(yield* request("tools/call", { name, arguments: {} })).toMatchObject({ result: { structuredContent: { ok: true } } });
@@ -1250,6 +1265,8 @@ for (const [directory, commands] of [
     'import { Effect, Schema } from "effect"; import { app } from "./value.ts"; export const commands = new Map(' +
     JSON.stringify(commands) + '.map((id) => [id, async () => ({ id, namespace: "fixture", bootstrap: "app", resultSchema: Schema.Struct({ app: Schema.String, id: Schema.String }), run: () => Effect.succeed({ app, id }) })]));');
 }
+for (const directory of ["session-app", "shop"])
+  expect((yield* context.runCli("lando app:trust --format=json", { cwd: join(context.testDir, directory) })).exitCode).toBe(0);
 const child = yield* context.startCli("lando mcp --allow fixture:shared --allow fixture:b-only", { stdin: "pipe" });
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
 const send = (frame: Schema.JsonObject) => child.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\n");
@@ -1279,11 +1296,16 @@ const ok = (app: string, id: string) => ({ result: { structuredContent: { ok: tr
 expect(yield* call("fixture:b-only", "../shop")).toMatchObject(ok("shop", "fixture:b-only"));
 expect(yield* call("fixture:shared")).toMatchObject(ok("session-app", "fixture:shared"));
 const value = join(context.testDir, "shop", ".lando", "plugins", "guide", "value.ts");
-yield* write(value, 'export const app = "after";');
+const edit = Effect.fnUntraced(function* (text: string) {
+  yield* write(value, text);
+  const trusted = yield* context.runCli("lando app:trust --format=json", { cwd: join(context.testDir, "shop") });
+  expect(trusted.exitCode, trusted.stdout).toBe(0);
+});
+yield* edit('export const app = "after";');
 expect(yield* call("fixture:b-only", "../shop")).toMatchObject(ok("after", "fixture:b-only"));
-yield* write(value, "export const app = ;");
+yield* edit('if (process.argv.includes("mcp")) throw new Error("cannot load"); export const app = "broken";');
 expect(yield* call("fixture:b-only", "../shop")).toMatchObject({ result: { structuredContent: { ok: false, error: { _tag: "PluginLoadError" } } } });
-yield* write(value, 'export const app = "fixed";');
+yield* edit('export const app = "fixed";');
 expect(yield* call("app:config:view", "../shop")).toMatchObject({ result: { structuredContent: { ok: true } } });
 expect(yield* tools).toEqual(["fixture:b-only", "fixture:shared"]);
 expect(yield* call("fixture:b-only", "../shop")).toMatchObject(ok("fixed", "fixture:b-only"));

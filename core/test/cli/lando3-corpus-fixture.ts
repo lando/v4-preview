@@ -96,11 +96,7 @@ const namedDockerfiles = (landofile: string) =>
 /** `lando app:config:lint` for the apps of one test run. */
 export const makeLinter = () => {
   const runtime = ManagedRuntime.make(
-    Layer.mergeAll(
-      pluginRegistryLayer({ user: false, app: false }),
-      makeTestStateStore().layer,
-      BunFileSystem.layer,
-    ),
+    Layer.mergeAll(pluginRegistryLayer({ user: false }), makeTestStateStore().layer, BunFileSystem.layer),
   );
   return {
     /** What `lando` runs with here, for a command that lints. */

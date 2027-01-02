@@ -89,7 +89,7 @@ const plan = (
             projectUserMapping: "userns-keep-id",
           },
         },
-        Registry.layerWith({ app: false, user: false }, [
+        Registry.layerWith({ user: false }, [
           ...bundledPluginModules(),
           ...(feature === undefined ? [] : [plugin]),
         ]),

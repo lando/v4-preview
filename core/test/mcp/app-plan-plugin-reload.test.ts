@@ -45,6 +45,7 @@ test("#2105 a transitive plugin edit changes the plan cache key, but a warm plan
     const child = join(dirname(app.entry), "implementation.ts");
     await writeFile(child, "export const version = 1;");
     await writeFile(app.entry, `import "./implementation.ts";\n${original}`);
+    await app.approve();
     const { cache, beforeWarm, writes } = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -86,6 +87,7 @@ test("#2105 a transitive plugin edit changes the plan cache key, but a warm plan
           yield* awaitWrite;
           const before = yield* Effect.promise(() => Bun.file(cache).bytes());
           yield* Effect.promise(() => writeFile(child, "export const version = 2;"));
+          yield* Effect.promise(app.approve);
           const edited = yield* plan;
           yield* awaitWrite;
           const beforeWarm = yield* Effect.promise(() => Bun.file(cache).bytes());
@@ -118,6 +120,7 @@ test("one-shot app planning skips persistent writes when plugin code changes dur
       app.entry,
       `${await Bun.file(app.entry).text()}\nawait Bun.write(new URL("./generated.ts", import.meta.url), "export const generated = 1;");\n`,
     );
+    await app.approve();
     const cache = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -154,6 +157,7 @@ test("planning a service whose plugin failed to import reports that import error
   try {
     const app = await writeFixtureApp(parent, "a", { commands: [], serviceType: "implementation-type" });
     await writeFile(app.entry, "export const broken = ;");
+    await app.approve();
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {

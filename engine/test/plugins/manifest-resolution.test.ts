@@ -139,7 +139,7 @@ test("disabled names match the pre-filter catalog without reading disabled manif
         resolvePluginManifests({
           bundled: [{ manifest: manifest("@example/bundled", "x:run"), source: "bundled" }],
           explicit: [{ manifest: manifest("@example/explicit", "y:run"), source: "explicit" }],
-          directories: [{ source: "app", path: root }],
+          directories: [{ source: "user", path: root }],
           disable: ["@example/bundled", "@example/explicit", "@example/link", "registry", "missing"],
         }),
       );

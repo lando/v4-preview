@@ -88,7 +88,7 @@ describe.each(["type", "feature"] as const)("service %s remediation", (kind) => 
             ],
           ]),
         });
-        const registry = Plugins.layerWith({ app: false, user: false }, [plugin]);
+        const registry = Plugins.layerWith({ user: false }, [plugin]);
         const expectedPath = ["services", "web", ...path];
         const expectedIssue = {
           path: expectedPath,

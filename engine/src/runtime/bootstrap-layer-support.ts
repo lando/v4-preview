@@ -4,6 +4,7 @@ import { Renderer, RuntimeProvider, type RuntimeProviderRegistry } from "@lando/
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { type Context, Effect, type Layer, Schema, Stream } from "effect";
 import type { LoggerMode } from "../logging/service.ts";
+import type { ProjectPluginMode } from "../plugins/project-plugins.ts";
 import type { ProjectApprovalPrompt, ProjectApprovalRootPin } from "../project-approval/authorize.ts";
 import { CORE_VERSION } from "../version.ts";
 import type { BootstrapLifecycleTracker } from "./bootstrap-lifecycle.ts";
@@ -41,6 +42,8 @@ export interface BootstrapLayerInputs<R = unknown> {
   readonly projectApprovalPrompt?: NonNullable<typeof ProjectApprovalPrompt.Service>;
   readonly explicitlyTrustedProjectRoot?: string;
   readonly trustScratch?: true;
+  /** Left out, nobody is asked, and a plugin of the project that waits for an approval is refused. */
+  readonly projectPlugins?: ProjectPluginMode;
   readonly projectApprovalRootPin?: NonNullable<typeof ProjectApprovalRootPin.Service>;
   readonly privateFileAccess?: PrivateFileAccess;
   readonly configInputs: import("../services/config.ts").GlobalConfigSources["Service"];

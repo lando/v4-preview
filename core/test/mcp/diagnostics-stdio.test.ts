@@ -25,9 +25,20 @@ test("stdio diagnostics bound authorized records using captured invocation secre
   const secret = "captured-private-value-7319";
   const ids = Array.from({ length: 12 }, (_, index) => `fixture:${secret}-${"x".repeat(800)}-${index}`);
   const denied = "fixture:denied-source-metadata";
+  const env = {
+    ...process.env,
+    LANDO_USER_DATA_ROOT: join(root, "data"),
+    LANDO_USER_CACHE_ROOT: join(root, "cache"),
+    LANDO_USER_CONF_ROOT: join(root, "conf"),
+    SESSION_API_TOKEN: undefined,
+    PATH: "/no-such-path",
+    LANDO_PROVIDER: "podman",
+    LANDO_TEST_PODMAN_SOCKET: join(root, "no-podman.sock"),
+  };
   const app = await writeFixtureApp(root, "bounds", {
     commands: [...ids, denied],
     serviceType: "bounds-type",
+    env,
   });
   await writeFile(
     join(dirname(app.entry), "package.json"),
@@ -45,16 +56,7 @@ test("stdio diagnostics bound authorized records using captured invocation secre
     app.entry,
     `export const commands = new Map(${JSON.stringify([...ids, denied])}.map(id => [id, async () => { throw new Error("Lazy command failed"); }]));`,
   );
-  const env = {
-    ...process.env,
-    LANDO_USER_DATA_ROOT: join(root, "data"),
-    LANDO_USER_CACHE_ROOT: join(root, "cache"),
-    LANDO_USER_CONF_ROOT: join(root, "conf"),
-    SESSION_API_TOKEN: undefined,
-    PATH: "/no-such-path",
-    LANDO_PROVIDER: "podman",
-    LANDO_TEST_PODMAN_SOCKET: join(root, "no-podman.sock"),
-  };
+  await app.approve();
   const invocationEnv = JSON.stringify({ ...env, SESSION_API_TOKEN: secret });
   const command = [process.execPath, resolve(import.meta.dir, "captured-environment-cli.ts"), invocationEnv];
   const flags = [...ids, denied].flatMap((id) => ["--allow", id]).concat(["--deny", denied]);

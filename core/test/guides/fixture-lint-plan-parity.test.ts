@@ -21,7 +21,7 @@ const root = resolve(import.meta.dir, "../../..");
 const fixtures = [
   ...new Bun.Glob("docs/guides/**/fixtures/**/.lando*.{yml,yaml}").scanSync({ cwd: root, dot: true }),
 ].sort();
-const catalog = Plugins.layerWith({ user: false, app: false });
+const catalog = Plugins.layerWith({ user: false });
 const defaultPaths = makeLandoPaths();
 const parityFixtures = new Set<string>();
 

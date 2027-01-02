@@ -43,7 +43,7 @@ const planFile = async (file: string, env: Readonly<Record<string, string>> = {}
       Effect.provide(
         AppPlannerLayer.layer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths()))),
       ),
-      Effect.provide(PluginRegistryLayer.layerWith({ app: false, user: false }, BUNDLED_PLUGIN_MODULES)),
+      Effect.provide(PluginRegistryLayer.layerWith({ user: false }, BUNDLED_PLUGIN_MODULES)),
     ),
   );
 };

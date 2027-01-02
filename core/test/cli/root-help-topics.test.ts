@@ -53,6 +53,7 @@ test.each(["app", "user"] as const)(
         join(pluginRoot, "registry.json"),
         JSON.stringify({ [manifest.name]: { name: manifest.name, version: manifest.version, path } }),
       );
+      if (source === "app") await fixture.approve();
       const text = await fixture.invoke(["--help"]);
       const machine = await fixture.invoke(["help", "--format", "json"]);
       expect(text.exit, text.stderr).toBe(0);

@@ -1016,6 +1016,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "project-plugin-approval",
+    guide: "docs/guides/plugins/discovery-scopes.mdx",
+    sources: ["core/src/cli/project-code-approval.ts", "engine/src/plugins/project-plugins.ts"],
+  },
+  {
     feature: "rails-database-env",
     guide: "docs/guides/recipes/rails-testing.mdx",
     sources: ["engine/src/operations/rails-database-env.ts"],

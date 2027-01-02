@@ -144,6 +144,8 @@ A new app works the same way: its tasks and services show up after your first `l
 
 Plugins need nothing from you. When you add or [link a plugin](../plugins/link-local-plugin.mdx), Lando records which flags and arguments its commands take, so they complete right away. A plugin you installed before Lando had completion gets its flags once you've run its command or its `--help`. Until then Tab completes the command's name and file names.
 
+Tab leaves out the commands of a plugin in an [app's own `.lando/plugins`](../plugins/discovery-scopes.mdx#app). They still run when you type them.
+
 ## Fix completion that doesn't work
 
 **Tab offers only file names, or nothing.** Open a new terminal first: a terminal that was open before `lando setup` hasn't read the block. Then check that the shell has a completion registered for `lando`:

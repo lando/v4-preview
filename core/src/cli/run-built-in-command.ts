@@ -1,6 +1,6 @@
 import { RoutedProjectApprovals } from "@lando/engine/project-approval/store";
 import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
-import type { ConfigError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
+import type { RuntimeLayerFailure } from "@lando/engine/runtime/runtime-layer-factory";
 import { Effect, Layer, Result } from "effect";
 import { type CliInvocationContext, processInvocationContext } from "../runtime/invocation-context";
 import { makeLandoGenerationRuntime, makeLandoRuntime } from "../runtime/layer";
@@ -89,7 +89,7 @@ export const runBuiltInCommand = (
       }
 
       const makeRuntime = (runtimeOptions: Parameters<typeof makeLandoRuntime>[0]) =>
-        makeLandoRuntime(runtimeOptions) as Layer.Layer<never, ConfigError | LandoRuntimeBootstrapError>;
+        makeLandoRuntime(runtimeOptions) as Layer.Layer<never, RuntimeLayerFailure>;
 
       const executionContext = {
         input,
@@ -115,7 +115,7 @@ export const runBuiltInCommand = (
               undefined,
               ctx,
               sel,
-            ) as Layer.Layer<never, ConfigError | LandoRuntimeBootstrapError>,
+            ) as Layer.Layer<never, RuntimeLayerFailure>,
           formatCommandError: commandErrorMessage,
         });
       }
@@ -144,20 +144,23 @@ export const runBuiltInCommand = (
               plugins: {
                 policy: "discovery",
                 // An app-independent command never discovers the app in its directory.
-                ...(spec.appIndependent === true ? { discovery: { app: false } } : {}),
+                ...(spec.appIndependent === true || prepared?.withoutAppPlugins === true
+                  ? { discovery: { app: false } }
+                  : {}),
                 ...(prepared?.layers === undefined ? {} : { layers: prepared.layers }),
               },
             },
             context.env,
             context.coldConfig,
           ),
-        )) as Layer.Layer<unknown, ConfigError | LandoRuntimeBootstrapError>;
+        )) as Layer.Layer<unknown, RuntimeLayerFailure>;
+      const routedApprovals = Layer.succeed(
+        RoutedProjectApprovals,
+        context.heldProjectApprovals?.entries ?? [],
+      );
 
       const command = prepared?.operation ?? spec.run(input);
-      const baseOperation =
-        context.heldProjectApprovals === undefined
-          ? command
-          : command.pipe(Effect.provideService(RoutedProjectApprovals, context.heldProjectApprovals.entries));
+      const baseOperation = command.pipe(Effect.provide(routedApprovals));
       const operation =
         hostProxy === undefined ? baseOperation : withHostProxyCall(baseOperation, hostProxy, spec.id);
       const render = prepared?.render ?? ((result: unknown, ctx) => spec.render?.(result, input, ctx));
@@ -165,7 +168,7 @@ export const runBuiltInCommand = (
       let exitCode: number | undefined;
 
       try {
-        await runCompiledCommand(operation, runtime, render, {
+        await runCompiledCommand(operation, Layer.provide(runtime, routedApprovals), render, {
           ...compiledCommandOptionsFromSpec(spec, input),
           commandId: spec.id,
           spec,

@@ -57,7 +57,7 @@ const plugin = definePlugin({
   serviceTypes: new Map([[type.id, type]]),
 });
 
-const registry = Registry.layerWith({ app: false, user: false }, [plugin]);
+const registry = Registry.layerWith({ user: false }, [plugin]);
 
 const resolve = (
   services: Readonly<Record<string, ServiceConfig>>,

@@ -19,7 +19,7 @@ const lint = async (service: string) => {
   await writeFile(join(root, ".lando.yml"), `name: settings\nservices:\n  appserver:\n${service}`);
   const result = await Effect.runPromise(
     appConfigLint({ cwd: root }).pipe(
-      Effect.provide(Plugins.layerWith({ app: false, user: false }, bundledPluginModules())),
+      Effect.provide(Plugins.layerWith({ user: false }, bundledPluginModules())),
     ),
   );
   return result.violations.map(({ path, rule, reason, message }) => ({ path, rule, reason, message }));

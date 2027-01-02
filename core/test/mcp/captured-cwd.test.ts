@@ -13,11 +13,19 @@ test.each(["list", "stdio"])(
   async (mode) => {
     const root = await fixtureRoot("captured-cwd");
     try {
+      const env = {
+        ...process.env,
+        LANDO_USER_DATA_ROOT: join(root, "data"),
+        LANDO_USER_CACHE_ROOT: join(root, "cache"),
+        LANDO_USER_CONF_ROOT: join(root, "conf"),
+        PATH: "/no-such-path",
+      };
       const apps = await Promise.all(
         ["a", "b"].map(async (letter) => {
           const app = await writeFixtureApp(root, letter, {
             commands: [`fixture:${letter}`, "fixture:shared"],
             serviceType: `${letter}-type`,
+            env,
           });
           await writeFile(
             join(app.root, ".lando.yml"),
@@ -38,13 +46,6 @@ test.each(["list", "stdio"])(
         "--allow=fixture:b",
         "--allow=fixture:shared",
       ];
-      const env = {
-        ...process.env,
-        LANDO_USER_DATA_ROOT: join(root, "data"),
-        LANDO_USER_CACHE_ROOT: join(root, "cache"),
-        LANDO_USER_CONF_ROOT: join(root, "conf"),
-        PATH: "/no-such-path",
-      };
       if (mode === "stdio") {
         const session = openStdioSession({ command, cwd: b.root, env });
         try {

@@ -9,7 +9,7 @@ import * as Plugins from "../../src/plugins/registry.ts";
 import { captureCommandWarnings } from "../../src/services/command-warnings.ts";
 import * as Events from "../../src/services/event-service.ts";
 
-export const bundledConfigPlugins = Plugins.layerWith({ app: false, user: false }, bundledPluginModules());
+export const bundledConfigPlugins = Plugins.layerWith({ user: false }, bundledPluginModules());
 export const php = "  app:\n    type: php:8.3\n    xdebug: debug\n";
 
 export const appConfigWarningFixture = (root: () => string) => {

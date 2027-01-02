@@ -20,7 +20,7 @@ const lint = async (service: string) => {
   await writeFile(join(root, ".lando.yml"), `name: settings\nservices:\n  db:\n${service}`);
   const result = await Effect.runPromise(
     appConfigLint({ cwd: root }).pipe(
-      Effect.provide(Plugins.layerWith({ app: false, user: false }, bundledPluginModules())),
+      Effect.provide(Plugins.layerWith({ user: false }, bundledPluginModules())),
       Effect.provide(BunFileSystem.layer),
     ),
   );

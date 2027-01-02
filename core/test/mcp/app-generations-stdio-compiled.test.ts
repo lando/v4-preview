@@ -28,10 +28,24 @@ test("#1750 compiled MCP plans another app with its service type and advertises 
   const helpers = await stubContainerHelperDir();
   try {
     const binary = await withEnvVar("LANDO_CONTAINER_HELPER_DIR", helpers, ensureCompiledCli);
-    const a = await writeFixtureApp(parent, "a", { commands: ["fixture:shared"], serviceType: "a-thing" });
+    const env = {
+      ...process.env,
+      LANDO_USER_DATA_ROOT: join(parent, "data"),
+      LANDO_USER_CACHE_ROOT: join(parent, "cache"),
+      LANDO_USER_CONF_ROOT: join(parent, "conf"),
+      LANDO_PROVIDER: "podman",
+      LANDO_TEST_PODMAN_SOCKET: join(parent, "no-podman.sock"),
+      PATH: "/no-such-path",
+    };
+    const a = await writeFixtureApp(parent, "a", {
+      commands: ["fixture:shared"],
+      serviceType: "a-thing",
+      env,
+    });
     const b = await writeFixtureApp(parent, "b", {
       commands: ["fixture:shared", "fixture:b-only"],
       serviceType: "b-thing",
+      env,
     });
     const session = openStdioSession({
       command: [
@@ -45,15 +59,7 @@ test("#1750 compiled MCP plans another app with its service type and advertises 
         "fixture:b-only",
       ],
       cwd: a.root,
-      env: {
-        ...process.env,
-        LANDO_USER_DATA_ROOT: join(parent, "data"),
-        LANDO_USER_CACHE_ROOT: join(parent, "cache"),
-        LANDO_USER_CONF_ROOT: join(parent, "conf"),
-        LANDO_PROVIDER: "podman",
-        LANDO_TEST_PODMAN_SOCKET: join(parent, "no-podman.sock"),
-        PATH: "/no-such-path",
-      },
+      env,
     });
     try {
       await session.initialize();

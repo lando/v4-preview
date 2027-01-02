@@ -12,7 +12,11 @@ import { Context, Effect, Exit, Layer, Result, Scope } from "effect";
 import { type CliInvocationContext, processInvocationContext } from "../runtime/invocation-context";
 import { builtInCommandNamespace } from "./built-in-command-facts";
 import { HOST_PROXY_RUNLANDO_ALLOWLIST } from "./built-in-command-meta";
-import { notImplementedErrorForCommand, resolveBuiltInCommand } from "./built-in-command-registry";
+import {
+  type BuiltInCommandEntry,
+  notImplementedErrorForCommand,
+  resolveBuiltInCommand,
+} from "./built-in-command-registry";
 import { isHelpTopic } from "./cold-help";
 import {
   argDefinitionsForCommand,
@@ -88,10 +92,12 @@ import { hasLifecyclePreview, isLifecyclePreview } from "./lifecycle-preview";
 import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
 import { projectApprovalPromptEligible } from "./project-approval-interaction";
+import type { reviewProjectCode } from "./project-code-approval";
 import { routingLogLevel } from "./renderer-selection";
 import { runBuiltInCommand } from "./run-built-in-command";
 import { dispatchPluginUnavailable, tryPluginOwnedCommand } from "./run-plugin-owned-command";
 import { renderPreCommandFailure } from "./spec/command-boundary";
+import type { CompiledCommandInput } from "./spec/command-spec";
 import { refuseToolingInvocation } from "./tooling-refusal";
 import { type BuiltInReach, toolingCanBeWrapper } from "./tooling-route";
 import { fixedBuiltInRoute, toolingRouteFailure, toolingVersionRequested } from "./tooling-router";
@@ -180,6 +186,27 @@ interface CompiledInvocation {
   readonly state: InvocationState;
 }
 
+/** Commands that read the app's config with its plugins' service types and translators, and do not run the app. */
+const PLUGIN_CONFIG_COMMANDS: ReadonlySet<string> = new Set([
+  "app:config:edit",
+  "app:config:set",
+  "app:config:translate",
+  "app:config:unset",
+  "app:config:validate",
+]);
+
+/** The project's own code that a command of Lando needs approved before it starts. */
+const codeToReview = ({ id, meta }: BuiltInCommandEntry): "typescript" | "plugins" | "all" | undefined => {
+  if (meta.appIndependent === true) return undefined;
+  if (meta.bootstrap === "app" || id === "app:config" || id === "app:config:lint") return "all";
+  if (PLUGIN_CONFIG_COMMANDS.has(id)) return "plugins";
+  return id === "app:includes:update" || id === "app:includes:verify" ? "typescript" : undefined;
+};
+
+/** Whether `app:trust` is to approve the project, and not to list or revoke approvals. */
+const approvesProject = ({ args, flags }: CompiledCommandInput): boolean =>
+  args.action === undefined && flags.revoke !== true;
+
 /** `--trust-project` on such a command is about the global app, not about the app in cwd. */
 const targetsGlobalApp = ({ id }: { readonly id: string }): boolean => id.startsWith("meta:global:");
 
@@ -189,7 +216,12 @@ const runCompiledCli = async (
 ): Promise<void> => {
   const { signal, hostProxy, state } = invocation;
   let prompt = invocation.context.projectApprovalPrompt ?? { allowed: true };
-  let context: CliInvocationContext = { ...invocation.context, projectApprovalPrompt: prompt };
+  // Until the command is known, and for one that does not need them, plugins that wait are left out.
+  let context: CliInvocationContext = {
+    ...invocation.context,
+    projectApprovalPrompt: prompt,
+    projectPlugins: "skip",
+  };
   if (signal?.aborted) return;
   installCurrentCompiledDecoders({
     generated: generatedCompiledDecoders,
@@ -207,7 +239,7 @@ const runCompiledCli = async (
         case "openUrl":
         case "openPath": {
           const { runHostProxyOpenProcess } = await import("./host-proxy/call-open");
-          await runHostProxyOpenProcess(call, callSignal, context);
+          await runHostProxyOpenProcess(call, callSignal, { ...context, projectPlugins: "check" });
           return;
         }
         default: {
@@ -222,31 +254,45 @@ const runCompiledCli = async (
     await withCliOutputSelections(
       async () => {
         const { runAgentRelayWorkerProcess } = await import("./agent-relay/worker-runtime");
-        await runAgentRelayWorkerProcess({ context });
+        await runAgentRelayWorkerProcess({ context: { ...context, projectPlugins: "check" } });
       },
       { logLevel: "none" },
     );
     return;
   }
   if (rawArgv[0] === HOST_PROXY_WORKER_COMMAND) {
-    await withCliOutputSelections(() => runHostProxyWorkerProcess(context), { logLevel: "none" });
+    await withCliOutputSelections(() => runHostProxyWorkerProcess({ ...context, projectPlugins: "check" }), {
+      logLevel: "none",
+    });
     return;
   }
 
   const configGlobals =
     invocation.configGlobals ?? (await readConfigCliGlobals(context.env, context.coldConfig));
   const head = resolveInvocationHead(rawArgv);
-  const reviewProject = async (dispatcherGlobals?: readonly string[], targetGlobalLandofile?: true) => {
-    if (hostProxy !== undefined) return;
-    const { requireNativeProjectTypeScriptApproval } = await import("./project-typescript-approval.ts");
+  /** Returns true when that approved plugins. */
+  const reviewProject = async (
+    request: Pick<
+      Parameters<typeof reviewProjectCode>[0],
+      | "dispatcherGlobals"
+      | "targetGlobalLandofile"
+      | "code"
+      | "commandArgv"
+      | "declaring"
+      | "approves"
+      | "root"
+    > = {},
+  ): Promise<boolean> => {
+    if (hostProxy !== undefined) return false;
+    const { targetGlobalLandofile } = request;
+    const { reviewProjectCode } = await import("./project-code-approval.ts");
     const reviewed = await Effect.runPromiseExit(
-      requireNativeProjectTypeScriptApproval({
+      reviewProjectCode({
         argv: rawArgv,
         head,
         context,
         configRenderer: configGlobals.renderer,
-        ...(dispatcherGlobals === undefined ? {} : { dispatcherGlobals }),
-        ...(targetGlobalLandofile === undefined ? {} : { targetGlobalLandofile }),
+        ...request,
       }),
       signal === undefined ? undefined : { signal },
     );
@@ -261,7 +307,7 @@ const runCompiledCli = async (
       }
       throw reviewed.cause;
     }
-    if (reviewed.value !== undefined) {
+    if (reviewed.value !== undefined && request.root === undefined) {
       const { pin, root, explicit, trustedScripts } = reviewed.value;
       if (trustedScripts !== undefined) prompt.trustedScripts = trustedScripts;
       const { explicitlyTrustedProjectRoot: previousRoot, ...previousContext } = context;
@@ -273,6 +319,7 @@ const runCompiledCli = async (
           : {}),
       };
     }
+    return reviewed.value?.pluginsApproved === true;
   };
 
   // One global alias policy per invocation: routing, help, and plugin rows all read it from here.
@@ -313,7 +360,7 @@ const runCompiledCli = async (
         heldProjectApprovals,
         ...(previews ? { projectApprovalPrompt: { allowed: false, dryRun: "routing" } } : {}),
       };
-      return reviewProject();
+      return reviewProject().then(() => undefined);
     },
     precheckLeadingFlags: async (globals) =>
       (await resolveInvocationSelections(globals, context, configGlobals, {
@@ -356,7 +403,7 @@ const runCompiledCli = async (
   state.failureOutput = failureOutput;
   const saveHeldApprovals = async () => {
     if (heldProjectApprovals.entries.length === 0) return;
-    const { saveRoutedProjectApprovals } = await import("./project-typescript-approval.ts");
+    const { saveRoutedProjectApprovals } = await import("./project-code-approval.ts");
     const { withUserDataInUse } = await import("./command-in-use");
     const saved = await Effect.runPromiseExit(
       withUserDataInUse(saveRoutedProjectApprovals(heldProjectApprovals, context), context),
@@ -367,7 +414,11 @@ const runCompiledCli = async (
   if (
     owner.kind === "tooling" ||
     owner.kind === "plugin" ||
-    (owner.kind === "built-in" && !startsScratch && !forGlobalApp && !hasLifecyclePreview(owner.entry.id))
+    (owner.kind === "built-in" &&
+      !startsScratch &&
+      !forGlobalApp &&
+      owner.entry.id !== "app:trust" &&
+      !hasLifecyclePreview(owner.entry.id))
   )
     await saveHeldApprovals();
 
@@ -464,7 +515,7 @@ const runCompiledCli = async (
             !(held.kind === "reserved" && held.reason === "reserved-name") &&
             fixedBuiltInRoute(target, held) === undefined
           )
-            await reviewProject(split.globals);
+            await reviewProject({ dispatcherGlobals: split.globals, code: "typescript" });
           await dispatchHelpTarget(target, catalog, signal, undefined, selections);
           return;
         }
@@ -492,7 +543,34 @@ const runCompiledCli = async (
         return;
       }
 
+      /** Ask about the plugins that the command typed here can come from or run with. */
+      const pluginsSettled = async (declaring?: string): Promise<boolean> => {
+        // What routing reviewed under --trust-project is saved for these, and not reviewed a second time.
+        const settled =
+          context.explicitlyTrustedProjectRoot !== undefined &&
+          (owner.kind === "tooling" || owner.kind === "plugin");
+        const approved =
+          !settled &&
+          (await reviewProject({
+            dispatcherGlobals: split.globals,
+            code: "plugins",
+            commandArgv: tokens.argv,
+            ...(declaring === undefined ? {} : { declaring }),
+          }));
+        if (!approved) {
+          context = { ...context, projectPlugins: "check" };
+          return true;
+        }
+        // The approved plugins can bring this command, or change what it does.
+        await runDiscoveryOperation(
+          { cwd: context.cwd, resolver: makeAppDiscoveryResolver(undefined, undefined, invocation.context) },
+          () => runCompiledCli(rawArgv, { ...invocation, configGlobals }),
+        );
+        return false;
+      };
+
       if (owner.kind === "route-failure") {
+        if (!split.help && !(await pluginsSettled())) return;
         await renderAliasResolutionFailure(owner.failure, context, "cli:alias-resolution", selections);
         return;
       }
@@ -519,6 +597,21 @@ const runCompiledCli = async (
           rendererMode: selections.rendererMode,
           resultFormat: selections.resultFormat,
         });
+      };
+
+      /** The fork runs its source's plugins. What is approved for it is remembered only for this command. */
+      const reviewForkPlugins = async (input: CompiledCommandInput): Promise<void> => {
+        context = { ...context, heldProjectApprovals, projectPlugins: "check" };
+        const { scratchStartOptionsFromInput, classifyScratchStart } = await import("./commands/scratch");
+        const options = scratchStartOptionsFromInput(input);
+        const source = classifyScratchStart(options);
+        if (Result.isFailure(source) || source.success.kind !== "fork") return;
+        const { reviewedForkRoot } = await import("./project-code-approval.ts");
+        const root = await Effect.runPromise(
+          reviewedForkRoot(source.success.path ?? ".", options.noLocalOverrides === true, context),
+        );
+        if (root !== undefined)
+          await reviewProject({ dispatcherGlobals: split.globals, code: "plugins", root });
       };
 
       const runBuiltInOwner = async (
@@ -669,34 +762,28 @@ const runCompiledCli = async (
 
         // It finds the project and the workspace folder itself, wherever in the checkout it runs.
         if (canApproveWorkspace && trustsProject) prompt.trustedRoots = new Set();
-        if (
-          entry.meta.appIndependent !== true &&
-          (entry.meta.bootstrap === "app" ||
-            entry.id === "app:config" ||
-            entry.id === "app:config:lint" ||
-            entry.id === "app:includes:update" ||
-            entry.id === "app:includes:verify")
-        ) {
-          // What routing reviewed under --trust-project is not reviewed, and so approved, a second time.
-          if (
-            context.explicitlyTrustedProjectRoot === undefined &&
-            entry.id !== "app:trust" &&
-            entry.id !== "app:config:explain"
-          )
-            await reviewProject(split.globals);
-        }
+        const code = codeToReview(entry);
+        // What routing reviewed under --trust-project is not reviewed, and so approved, a second time.
+        if (code !== undefined && context.explicitlyTrustedProjectRoot === undefined)
+          await reviewProject({ dispatcherGlobals: split.globals, code });
+        if (code === "all" || code === "plugins") context = { ...context, projectPlugins: "check" };
         if (
           trustsProject &&
           (entry.id === "meta:global:config" ||
             (entry.id.startsWith("meta:global:config:") && entry.id !== "meta:global:config:describe"))
         )
-          await reviewProject(split.globals, true);
+          await reviewProject({ dispatcherGlobals: split.globals, targetGlobalLandofile: true });
         if (startsScratch) {
           const { explicitlyTrustedProjectRoot: _sourceTrust, ...scratchContext } = context;
           context = trustsProject ? { ...scratchContext, trustScratch: true } : scratchContext;
         }
         if (entry.id === "apps:scratch:start" && parsed.success.input.flags.fork === true)
-          context = { ...context, heldProjectApprovals };
+          await reviewForkPlugins(parsed.success.input);
+        if (entry.id === "app:trust" && approvesProject(parsed.success.input)) {
+          // Running it approves the project. It saves that itself, once it has read all of it with the plugins.
+          context = { ...context, heldProjectApprovals, projectPlugins: "check" };
+          await reviewProject({ dispatcherGlobals: split.globals, code: "plugins", approves: true });
+        }
         await registerBundledPlugins();
         await runBuiltInCommand(entry, tokens, {
           selections,
@@ -743,6 +830,7 @@ const runCompiledCli = async (
           return;
         case "tooling": {
           const route = owner.route;
+          if (!split.help && !(await pluginsSettled())) return;
           if (split.help) {
             const unavailable = await Effect.runPromise(unavailableToolingError(route));
             if (unavailable !== undefined)
@@ -807,6 +895,7 @@ const runCompiledCli = async (
             await answerLandoVersion();
             return;
           }
+          if (!(await pluginsSettled())) return;
           await tryPluginOwnedCommand(owner.token, owner.row, tokens, signal, catalog, selections);
           return;
         }
@@ -850,6 +939,7 @@ const runCompiledCli = async (
         }
         case "cache-miss": {
           const route = owner.route;
+          if (!split.help && !(await pluginsSettled())) return;
           if (!owner.token.startsWith("app:")) {
             if (split.help) {
               await dispatchHelpTarget(owner.token, catalog, signal, undefined, selections);
@@ -882,6 +972,7 @@ const runCompiledCli = async (
             await dispatchHelpTarget(owner.token, catalog, signal, undefined, selections);
             return;
           }
+          if (!(await pluginsSettled(owner.token))) return;
           if (catalog.aliasPolicyFailure !== undefined) {
             await failAliasPolicy(catalog.aliasPolicyFailure);
             return;

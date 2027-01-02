@@ -67,7 +67,7 @@ const registryWith = (mounts: ReadonlyArray<ServiceMountIntent>) => {
     serviceTypes: new Map([[type.id, type]]),
     serviceFeatures: new Map([[feature.id, feature]]),
   });
-  return Plugins.layerWith({ app: false, user: false }, [...bundledPluginModules(), plugin]);
+  return Plugins.layerWith({ user: false }, [...bundledPluginModules(), plugin]);
 };
 
 let root = "";

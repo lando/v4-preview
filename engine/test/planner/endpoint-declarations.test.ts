@@ -98,7 +98,7 @@ test.each(["service", "app"] as const)(
   "lint attributes invalid %s declarations to the plugin",
   async (kind) => {
     const root = await mkdtemp(join(tmpdir(), "lando-bad-plugin-endpoint-"));
-    const registry = PluginRegistryLayer.layerWith({ app: false, user: false }, [
+    const registry = PluginRegistryLayer.layerWith({ user: false }, [
       ...bundledPluginModules(),
       buildPlugin([], 8080, kind),
     ]);
@@ -130,7 +130,7 @@ test("lint plans declared listeners without certificates, provider or cache", as
   // Given
   const calls: string[] = [];
   const root = await mkdtemp(join(tmpdir(), "lando-declarations-"));
-  const registry = PluginRegistryLayer.layerWith({ app: false, user: false }, [
+  const registry = PluginRegistryLayer.layerWith({ user: false }, [
     ...bundledPluginModules(),
     buildPlugin(calls, 8080),
   ]);
@@ -183,7 +183,7 @@ test("lint plans declared listeners without certificates, provider or cache", as
 test("planning consumes the projected declarations once before applying features", async () => {
   // Given
   const calls: string[] = [];
-  const registry = PluginRegistryLayer.layerWith({ app: false, user: false }, [
+  const registry = PluginRegistryLayer.layerWith({ user: false }, [
     ...bundledPluginModules(),
     buildPlugin(calls, 8080),
   ]);
@@ -230,7 +230,7 @@ test.each([false, true])(
     // Given
     const calls: string[] = [];
     const root = await mkdtemp(join(tmpdir(), "lando-declaration-unavailable-"));
-    const registry = PluginRegistryLayer.layerWith({ app: false, user: false }, [
+    const registry = PluginRegistryLayer.layerWith({ user: false }, [
       ...bundledPluginModules(),
       buildPlugin(calls, 8080),
     ]);
@@ -334,7 +334,7 @@ test("an invalid declaration config is unavailable rather than a missing-HTTP ca
   // Given
   const calls: string[] = [];
   const root = await mkdtemp(join(tmpdir(), "lando-declaration-invalid-"));
-  const registry = PluginRegistryLayer.layerWith({ app: false, user: false }, [
+  const registry = PluginRegistryLayer.layerWith({ user: false }, [
     ...bundledPluginModules(),
     buildPlugin(calls, -1),
   ]);

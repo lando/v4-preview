@@ -115,7 +115,7 @@ test.each(["mongodb", "mssql", "postgres", "mysql", "mariadb"])(
     const root = await realpath(await mkdtemp(join(tmpdir(), "lando-worktree-db-name-")));
     const service = ServiceName.make("db");
     const sourcePassword = "OnlySource1!";
-    const catalog = layerWith({ app: false, user: false }, bundledPluginModules());
+    const catalog = layerWith({ user: false }, bundledPluginModules());
     try {
       const { local, seeded } = await Effect.runPromise(
         Effect.gen(function* () {

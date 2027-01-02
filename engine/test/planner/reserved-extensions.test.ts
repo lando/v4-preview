@@ -21,10 +21,7 @@ const planProgram = (service: Readonly<Record<string, unknown>>, appRoot: string
     );
     const result = yield* planApp(
       { purpose: "create", landofile, appRoot, providerCapabilities: TestRuntimeProvider.capabilities },
-      Layer.mergeAll(
-        Registry.layerWith({ app: false, user: false }, bundledPluginModules()),
-        BunFileSystem.layer,
-      ),
+      Layer.mergeAll(Registry.layerWith({ user: false }, bundledPluginModules()), BunFileSystem.layer),
     );
     return result.services;
   });

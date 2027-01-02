@@ -29,7 +29,6 @@ export const readCompletionSources = async ({
       env,
       paths,
       disable: disablePluginsFromSources(paths),
-      ...(index.status === "outside" ? {} : { appRoot: index.appRoot }),
     }),
     [],
   );

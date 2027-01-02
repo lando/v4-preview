@@ -5,10 +5,11 @@ import { join } from "node:path";
 import * as DeprecationServiceLayer from "@lando/engine/deprecation/service";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import * as LandoEventService from "@lando/engine/services/event-service";
+import { approveProjectPlugins } from "@lando/engine/testing/project-plugins";
 import { makeMcpAllowPolicy } from "@lando/mcp/catalog";
 import { McpRuntimeConfig, McpService } from "@lando/mcp/service";
 import { startStdioClient, testAppGenerations } from "@lando/mcp/testing";
-import { makeLandoPathsFromRoots } from "@lando/paths";
+import { makeLandoPaths, makeLandoPathsFromRoots } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
@@ -844,6 +845,7 @@ export const commands = new Map([[spec.id, async () => spec]]);
 `,
         ),
       ]);
+      await approveProjectPlugins(appDir, makeLandoPaths({ env: envForRoot(join(root, "data")) }));
       const calls: Array<{ readonly op: "enforce" | "verify"; readonly path: string }> = [];
       const io = createBufferedRendererIO({ isTTY: false, stdoutIsTTY: false });
       const exitCodes: number[] = [];

@@ -23,9 +23,7 @@ import { withStartupFixture } from "./startup-fixture.ts";
 setDefaultTimeout(30_000);
 
 const planner = Planner.layer.pipe(
-  Layer.provide(
-    Layer.mergeAll(Plugins.layerWith({ user: false, app: false }), FileSystem.layer, pathsServiceLayer()),
-  ),
+  Layer.provide(Layer.mergeAll(Plugins.layerWith({ user: false }), FileSystem.layer, pathsServiceLayer())),
   Layer.orDie,
 );
 

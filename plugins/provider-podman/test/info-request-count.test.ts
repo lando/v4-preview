@@ -105,6 +105,7 @@ test("reads info and the identity marker once per Podman selection scope", async
         systemPluginRoot: dir,
       },
       pluginsDir: join(dir, "plugins"),
+      projectPluginsDir: join(dir, "project-plugins"),
       pluginStateDir: (name) => join(dir, "plugin-state", name.replace(/[^a-z0-9.-]/gi, "_")),
       appPluginsDir: (appId) => join(dir, "apps", appId, "plugins"),
       binDir: join(dir, "bin"),

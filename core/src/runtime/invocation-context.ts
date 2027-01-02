@@ -1,3 +1,4 @@
+import type { ProjectPluginMode } from "@lando/engine/plugins/project-plugins";
 import type { ProjectApprovalPrompt, ProjectApprovalRootPin } from "@lando/engine/project-approval/authorize";
 import type { PendingApprovals } from "@lando/engine/project-approval/store";
 import type { ColdConfigSnapshot } from "@lando/paths";
@@ -26,6 +27,8 @@ export interface CliInvocationContext {
   readonly explicitlyTrustedProjectRoot?: string;
   /** `--trust-project` approves the scratch app this command starts, and saves nothing. */
   readonly trustScratch?: true;
+  /** What this command does about project plugins that are not approved. Left out, it asks. */
+  readonly projectPlugins?: ProjectPluginMode;
   readonly projectApprovalRootPin?: NonNullable<typeof ProjectApprovalRootPin.Service>;
   /** Holds approvals in memory until routing knows which command they are for. */
   readonly heldProjectApprovals?: PendingApprovals;

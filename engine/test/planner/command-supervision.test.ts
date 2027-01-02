@@ -72,7 +72,7 @@ const planProgram = (services: Services, options: PlanOptions, appRoot: string) 
         providerCapabilities: options.providerCapabilities ?? TestRuntimeProvider.capabilities,
       },
       Layer.mergeAll(
-        Registry.layerWith({ app: false, user: false }, [
+        Registry.layerWith({ user: false }, [
           ...bundledPluginModules(),
           ...(options.plugin === undefined ? [] : [options.plugin]),
         ]),

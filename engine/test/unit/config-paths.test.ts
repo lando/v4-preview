@@ -204,7 +204,7 @@ describe("config.yml userDataRoot layer", () => {
 
     const result = await Effect.runPromise(
       Effect.flatMap(PluginRegistry, (registry) => registry.list).pipe(
-        Effect.provide(layerWith({ app: false }, [])),
+        Effect.provide(layerWith({}, [])),
         Effect.result,
       ),
     );

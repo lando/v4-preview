@@ -1,6 +1,8 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { approveProjectPlugins } from "@lando/engine/testing/project-plugins";
+import { makeLandoPaths } from "@lando/paths";
 import type { CommandContribution } from "@lando/sdk/schema";
 import { SOURCE_CLI_DEADLINE_MS, runSource } from "../subprocess-support.ts";
 
@@ -12,6 +14,8 @@ export const createCatalogFixture = async () => {
     LANDO_USER_CACHE_ROOT: join(root, "cache"),
     LANDO_USER_CONF_ROOT: join(root, "config"),
   };
+  /** Approve the plugins in `.lando/plugins` as they are now. `install` already does. */
+  const approve = () => approveProjectPlugins(root, makeLandoPaths({ env }));
   const registry: Record<string, { name: string; version: string; path: string }> = {};
   const install = async (name: string, commands: readonly CommandContribution[], owner = name) => {
     const path = join(root, ".lando/plugins", name.replaceAll("/", "-"));
@@ -24,6 +28,7 @@ export const createCatalogFixture = async () => {
     );
     registry[name] = { name, version: "1.0.0", path };
     await writeFile(join(root, ".lando/plugins/registry.json"), JSON.stringify(registry));
+    await approve();
   };
   const landofile = (body = "") => writeFile(join(root, ".lando.yml"), `name: catalog-fixture\n${body}`);
   const invoke = async (args: readonly string[]) => {
@@ -31,5 +36,13 @@ export const createCatalogFixture = async () => {
     return { exit: result.exitCode, stdout: result.stdout, stderr: result.stderr };
   };
   await landofile();
-  return { root, env, install, landofile, invoke, cleanup: () => rm(root, { recursive: true, force: true }) };
+  return {
+    root,
+    env,
+    install,
+    approve,
+    landofile,
+    invoke,
+    cleanup: () => rm(root, { recursive: true, force: true }),
+  };
 };

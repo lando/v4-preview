@@ -3,12 +3,12 @@ import { mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
-import { PathsService } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import { PluginContributionGraph } from "../../src/plugins/contribution-graph.ts";
 import { scratchForkSourceLayer } from "../../src/scratch-app/fork-source.ts";
 import { selectScratchForkSource } from "../../src/scratch-app/landofile.ts";
 import { layer as fileSystemLayer } from "../../src/services/file-system.ts";
+import { approveProjectPlugins, projectPluginServices } from "../../src/testing/project-plugins.ts";
 
 const writeApp = async (root: string, marker: string) => {
   const registry = join(root, ".lando", "plugins");
@@ -32,11 +32,15 @@ test.each(["excluded", "replaced"] as const)(
   async (condition) => {
     const cwd = await realpath(await mkdtemp(join(tmpdir(), "lando-fork-source-")));
     try {
-      const paths = makeLandoPaths({ userDataRoot: join(cwd, "relocated-data") });
+      const paths = makeLandoPaths({
+        userDataRoot: join(cwd, "relocated-data"),
+        userConfRoot: join(cwd, "conf"),
+      });
       const root = join(condition === "excluded" ? paths.scratchDir : cwd, "target");
       const marker = join(cwd, "plugin-imported");
       const source = { kind: "fork", path: root } as const;
       await writeApp(root, marker);
+      await approveProjectPlugins(root, paths);
 
       const replaceRoot = Layer.effectDiscard(
         Effect.promise(async () => {
@@ -72,7 +76,7 @@ test.each(["excluded", "replaced"] as const)(
           );
         }).pipe(
           Effect.provide(graphLayer),
-          Effect.provide(Layer.merge(fileSystemLayer, Layer.succeed(PathsService, paths))),
+          Effect.provide(Layer.merge(fileSystemLayer, projectPluginServices(paths))),
         ),
       );
 

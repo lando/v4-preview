@@ -7,6 +7,27 @@ import type { GuideCase } from "../../../scripts/guides/guide-case";
 const lando = resolve(import.meta.dirname, "../../../core/bin/lando.ts");
 const secret = "terminal-canary-4738";
 
+const terminalEnv = (testDir: string) => ({
+  PATH: process.env.PATH,
+  TERM: "xterm",
+  LANDO_USER_CONF_ROOT: join(testDir, "config"),
+  LANDO_USER_DATA_ROOT: join(testDir, "data"),
+  LANDO_USER_CACHE_ROOT: join(testDir, "cache"),
+  LANDO_SYSTEM_PLUGIN_ROOT: join(testDir, "plugins"),
+});
+
+const trustApp = async (cwd: string, env: ReturnType<typeof terminalEnv>) => {
+  const child = Bun.spawn({
+    cmd: [process.execPath, "--no-env-file", lando, "app:trust", "--format=json"],
+    cwd,
+    env,
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  const output = await new Response(child.stdout).text();
+  expect(await child.exited, output).toBe(0);
+};
+
 export const cases: readonly GuideCase[] = [
   {
     id: "app-local-service-feature",
@@ -60,6 +81,7 @@ export const serviceTypes = new Map([["acme-example", {
             ),
           ]);
         });
+        expect((yield* context.runCli("lando app:trust --format=json")).exitCode).toBe(0);
         const result = yield* context.runCli([
           "info",
           "--create-config",
@@ -121,19 +143,14 @@ export const commands = new Map([[spec.id, async () => spec]]);
           ),
         ]);
 
+        const env = terminalEnv(testDir);
+        await trustApp(testDir, env);
         let output = Buffer.alloc(0);
         const received = Promise.withResolvers<void>();
         const child = Bun.spawn({
           cmd: [process.execPath, "--no-env-file", lando, id, `--sample=${secret}`],
           cwd: testDir,
-          env: {
-            PATH: process.env.PATH,
-            TERM: "xterm",
-            LANDO_USER_CONF_ROOT: join(testDir, "config"),
-            LANDO_USER_DATA_ROOT: join(testDir, "data"),
-            LANDO_USER_CACHE_ROOT: join(testDir, "cache"),
-            LANDO_SYSTEM_PLUGIN_ROOT: join(testDir, "plugins"),
-          },
+          env,
           terminal: {
             cols: 160,
             rows: 30,
@@ -218,6 +235,8 @@ export const commands = new Map([[spec.id, async () => spec]]);
 `,
           ),
         ]);
+        const env = terminalEnv(testDir);
+        await trustApp(testDir, env);
         let output = "";
         const promptShown = Promise.withResolvers<void>();
         const submitted = Promise.withResolvers<void>();
@@ -225,14 +244,7 @@ export const commands = new Map([[spec.id, async () => spec]]);
         const child = Bun.spawn({
           cmd: [process.execPath, "--no-env-file", lando, "--renderer=plain", id],
           cwd: testDir,
-          env: {
-            PATH: process.env.PATH,
-            TERM: "xterm",
-            LANDO_USER_CONF_ROOT: join(testDir, "config"),
-            LANDO_USER_DATA_ROOT: join(testDir, "data"),
-            LANDO_USER_CACHE_ROOT: join(testDir, "cache"),
-            LANDO_SYSTEM_PLUGIN_ROOT: join(testDir, "plugins"),
-          },
+          env,
           ipc: (message) => {
             if (message === "submitted") submitted.resolve();
           },
@@ -521,6 +533,8 @@ export const commands = new Map([
                 };
               }),
             );
+
+          expect((yield* runJson("app:trust")).exitCode).toBe(0);
 
           // 1. Shared reader holds "demo": another shared reader, another key, bucket metadata, and another plugin proceed; default exclusive writer fails.
           const sharedHolder = yield* context.startCli(

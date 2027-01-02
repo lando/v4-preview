@@ -1,9 +1,8 @@
-import { join } from "node:path";
 import { findAppRoot } from "@lando/landofile/discovery";
 import { canonicalJson } from "@lando/sdk/digest";
 import { Context, Effect } from "effect";
 import { loadInstalledPluginManifest } from "./installed-plugin-loader.ts";
-import { inspectInstalledPluginRegistry } from "./installed-registry.ts";
+import { type InstalledPluginRegistryFailure, inspectInstalledPluginRegistry } from "./installed-registry.ts";
 import {
   CatalogDiagnostics,
   type PluginManifestEntry,
@@ -11,27 +10,34 @@ import {
   selectPluginManifests,
 } from "./manifest-selection.ts";
 import { pinPluginPackageRoot } from "./plugin-module-path.ts";
+import { projectPluginDiagnostics, readProjectPlugins } from "./project-plugins.ts";
 
 export interface ManifestResolutionInput {
   readonly bundled: readonly PluginManifestEntry[];
   readonly explicit?: readonly PluginManifestEntry[];
-  readonly directories: readonly { readonly source: PluginManifestSource; readonly path: string }[];
+  readonly directories: readonly {
+    readonly source: Exclude<PluginManifestSource, "app">;
+    readonly path: string;
+  }[];
+  /** Selects the plugins of the app that this directory is in, as far as the user approved them. */
   readonly cwd?: string;
+  /** Selects the plugins of the app with exactly this root. */
+  readonly appRoot?: string | undefined;
   readonly disable?: readonly string[];
 }
 
 const inspectPluginManifests = Effect.fnUntraced(function* (input: ManifestResolutionInput) {
-  const directories = [...input.directories];
-  const appRoot = input.cwd === undefined ? undefined : yield* findAppRoot(input.cwd);
-  if (appRoot !== undefined) directories.push({ source: "app", path: join(appRoot, ".lando", "plugins") });
+  const appRoot = input.appRoot ?? (input.cwd === undefined ? undefined : yield* findAppRoot(input.cwd));
   const disabled = new Set(input.disable ?? []);
   const sources: PluginManifestEntry[][] = [[...input.bundled]];
   const diagnostics = new CatalogDiagnostics();
   const matchedDisables = new Set<string>();
   let manifestFailed = false;
-  for (const directory of directories) {
-    const inspection = yield* Effect.promise(() => inspectInstalledPluginRegistry(directory.path));
-    for (const failure of inspection.failures) {
+  const reportFailures = (
+    source: PluginManifestSource,
+    failures: readonly InstalledPluginRegistryFailure[],
+  ) => {
+    for (const failure of failures) {
       if (!failure.wholeRegistry && disabled.has(failure.pluginId)) {
         matchedDisables.add(failure.pluginId);
         continue;
@@ -40,9 +46,22 @@ const inspectPluginManifests = Effect.fnUntraced(function* (input: ManifestResol
         _tag: "PluginManifestError",
         message: `Invalid plugin registry metadata for ${failure.pluginId}: ${String(failure.cause)}`,
         remediation: "Repair the installed plugin registry metadata.",
-        loser: { pluginName: failure.pluginId, source: directory.source },
+        loser: { pluginName: failure.pluginId, source },
       });
     }
+  };
+  const reportUnusable = (source: PluginManifestSource, name: string, cause: unknown) => {
+    manifestFailed = true;
+    diagnostics.push({
+      _tag: "PluginManifestError",
+      message: `Cannot read plugin ${name}: ${String(cause)}`,
+      remediation: "Repair the plugin manifest or reinstall the plugin.",
+      loser: { pluginName: name, source },
+    });
+  };
+  for (const directory of input.directories) {
+    const inspection = yield* Effect.promise(() => inspectInstalledPluginRegistry(directory.path));
+    reportFailures(directory.source, inspection.failures);
     const plugins: PluginManifestEntry[] = [];
     const load = (path: string) =>
       Effect.result(
@@ -63,17 +82,27 @@ const inspectPluginManifests = Effect.fnUntraced(function* (input: ManifestResol
       }
       const result = yield* load(entry.path);
       if (result._tag === "Success") plugins.push(result.success);
-      else {
-        manifestFailed = true;
-        diagnostics.push({
-          _tag: "PluginManifestError",
-          message: `Cannot read plugin ${entry.name}: ${String(result.failure)}`,
-          remediation: "Repair the plugin manifest or reinstall the plugin.",
-          loser: { pluginName: entry.name, source: directory.source },
-        });
-      }
+      else reportUnusable(directory.source, entry.name, result.failure);
     }
     sources.push(plugins);
+  }
+  const names = (plugins: readonly PluginManifestEntry[] = []) =>
+    new Set<string>(plugins.map(({ manifest }) => manifest.name));
+  const project =
+    appRoot === undefined
+      ? undefined
+      : yield* readProjectPlugins({
+          appRoot,
+          bundled: names(input.bundled),
+          disabled,
+          supplied: names(input.explicit),
+        });
+  const projectPlugins = project?.selection;
+  if (project !== undefined) {
+    reportFailures("app", project.failures);
+    for (const name of project.matchedDisables) matchedDisables.add(name);
+    for (const { name, cause } of projectPlugins?.unusable ?? []) reportUnusable("app", name, cause);
+    sources.push([...(projectPlugins?.approved ?? [])]);
   }
   sources.push([...(input.explicit ?? [])]);
   // Installed entries can be filtered by registry name before reading the manifest.
@@ -89,8 +118,10 @@ const inspectPluginManifests = Effect.fnUntraced(function* (input: ManifestResol
     input.disable,
   ).plugins;
   diagnostics.append(selected);
+  for (const diagnostic of projectPluginDiagnostics(projectPlugins)) diagnostics.push(diagnostic);
   return {
     ...selected,
+    projectPlugins,
     globalPlugins,
     matchedDisables,
     manifestFailed,

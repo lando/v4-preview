@@ -113,7 +113,7 @@ test.each(["success", "failure"] as const)(
         Layer.provide(
           Layer.mergeAll(
             cache,
-            PluginRegistryLayer.layerWith({ user: false, app: false }, []),
+            PluginRegistryLayer.layerWith({ user: false }, []),
             pathsServiceLayer({ userCacheRoot: cacheRoot }),
           ),
         ),
@@ -240,7 +240,7 @@ test("planning without the runtime writer still writes the cache inline", async 
             Layer.provide(
               Layer.mergeAll(
                 Layer.effect(CacheService, CacheService).pipe(Layer.provide(cacheRuntime)),
-                PluginRegistryLayer.layerWith({ user: false, app: false }, []),
+                PluginRegistryLayer.layerWith({ user: false }, []),
                 pathsServiceLayer({ userCacheRoot: cacheRoot }),
               ),
             ),

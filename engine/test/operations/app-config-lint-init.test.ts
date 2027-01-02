@@ -76,7 +76,7 @@ const featureRegistry = (source: "service" | "app", init: boolean, calls: string
     serviceFeatures: new Map(source === "service" ? [[serviceFeature.id, serviceFeature]] : []),
     appFeatures: new Map(source === "app" ? [[appFeature.id, appFeature]] : []),
   });
-  return Plugins.layerWith({ app: false, user: false }, [...bundledPluginModules(), plugin]);
+  return Plugins.layerWith({ user: false }, [...bundledPluginModules(), plugin]);
 };
 
 test.each(cases)("lint validates %s feature init=%s in final planning", async (source, init) => {

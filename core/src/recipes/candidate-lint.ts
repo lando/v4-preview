@@ -148,7 +148,7 @@ const candidatePluginView = (host: HostPluginView) => {
   );
   return Layer.merge(
     graph,
-    PluginRegistryLayer.layerWith({ app: false }, bundledPluginModules()).pipe(Layer.provide(graph)),
+    PluginRegistryLayer.layerWith({}, bundledPluginModules()).pipe(Layer.provide(graph)),
   );
 };
 

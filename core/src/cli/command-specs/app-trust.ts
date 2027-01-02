@@ -1,7 +1,10 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
+import { invalidateAppToolingCaches } from "@lando/engine/cache/command-index-writer";
 import { readGlobalResolution } from "@lando/engine/global-app/resolution";
 import { loadPastOlderGlobalDist } from "@lando/engine/global-app/service";
+import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
+import { admitProjectPlugins } from "@lando/engine/plugins/project-plugins";
 import {
   ProjectApprovalRootPin,
   missingProjectApproval,
@@ -14,19 +17,27 @@ import { projectGitApprovalLayer } from "@lando/engine/project-approval/git";
 import { admitProjectHostCode } from "@lando/engine/project-approval/host-code";
 import { itemsForReport } from "@lando/engine/project-approval/masking";
 import { makeHostApprovalStore } from "@lando/engine/project-approval/store";
-import { admitProjectTypeScript, revokeProjectHostApproval } from "@lando/engine/project-approval/typescript";
+import { admitProjectCode, revokeProjectHostApproval } from "@lando/engine/project-approval/typescript";
 import { layerDefault as landofileLayer, loadLandofileLayers } from "@lando/engine/services/landofile-live";
 import { type PendingApproval, typeScriptApproval } from "@lando/landofile/approval-text";
 import { presentLandofileLayers } from "@lando/landofile/layers";
 import { discoverForOperation } from "@lando/landofile/operation-discovery";
-import { CommandInputValidationError, HostApprovalRequest, LandofileNotFoundError } from "@lando/sdk/errors";
+import { canonicalJson } from "@lando/sdk/digest";
+import {
+  CommandInputValidationError,
+  HostApprovalRequest,
+  HostApprovalRequiredError,
+  LandofileNotFoundError,
+  PluginManifestError,
+} from "@lando/sdk/errors";
 import { hostApprovalItemLines, hostApprovalLimits, quoteProjectText } from "@lando/sdk/renderer";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { LandofileService, PathsService, StateStore } from "@lando/sdk/services";
 import { uiCode, uiDocument, uiVerdict } from "@lando/sdk/ui";
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context.ts";
 import { builtInMeta } from "../built-in-command-meta.ts";
+import { invocationProjectPlugins } from "../project-plugin-services.ts";
 import { uiDocumentResult } from "../renderer-boundary.ts";
 import type { LandoCommandSpec } from "../spec/command-spec.ts";
 import { booleanFlag, specArgsOf, specFlagsOf } from "../spec/input-coercion.ts";
@@ -68,8 +79,12 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
     const store = yield* makeHostApprovalStore(yield* StateStore);
     return { action: "list" as const, roots: yield* store.listRoots };
   }
-  const { cwd } = yield* CliInvocation;
-  const globalRoot = (yield* PathsService).globalAppRoot;
+  const invocation = yield* CliInvocation;
+  const { cwd } = invocation;
+  const {
+    globalAppRoot: globalRoot,
+    roots: { userCacheRoot },
+  } = yield* PathsService;
   const managedRoot = yield* Effect.tryPromise(async () => {
     const root = await realpath(globalRoot);
     return (await realpath(cwd)) === root ? root : undefined;
@@ -96,14 +111,28 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
   });
   if (revoke || action === "revoke") {
     yield* revokeProjectHostApproval(root, pin);
+    yield* invalidateAppToolingCaches({ cacheRoot: userCacheRoot });
     return { appRoot: root, action: "revoked" as const, items: [] };
   }
 
+  const graph = yield* PluginContributionGraph;
+  for (const { source, loadFailure } of graph.plugins)
+    if (source === "app" && loadFailure !== undefined) return yield* loadFailure;
+  const unusable = graph.diagnostics?.find(
+    ({ _tag, loser }) => _tag === "PluginManifestError" && loser?.source === "app",
+  );
+  if (unusable !== undefined)
+    return yield* new PluginManifestError({
+      message: unusable.message,
+      ...(unusable.loser === undefined ? {} : { pluginName: unusable.loser.pluginName }),
+      issues: [],
+      remediation: unusable.remediation,
+    });
   return yield* withProjectApprovalTransaction(
     Effect.gen(function* () {
       const layers = yield* presentLandofileLayers(root);
       const files = layers.filter(({ filePath }) => filePath.endsWith(".ts")).map(({ filePath }) => filePath);
-      yield* admitProjectTypeScript(root, files, () => Effect.succeed(true));
+      yield* admitProjectCode({ appRoot: root, files }, () => Effect.succeed(true));
       const gitItems: PendingApproval[] = [];
       const loadAuthored = Effect.gen(function* () {
         if (!managed) return yield* (yield* LandofileService).discover;
@@ -125,10 +154,25 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
         Effect.provide(projectEnvironmentApprovalLayer(root)),
       );
       const hostCode = yield* admitProjectHostCode(authored);
+      // Last, so that what is saved is what this command ran with, and still there.
+      const selection = managed ? undefined : yield* invocationProjectPlugins(root, invocation);
+      yield* admitProjectPlugins(selection, "check");
+      if (!managed && canonicalJson(selection?.coordinates) !== canonicalJson(graph.projectPluginCoordinates))
+        return yield* new HostApprovalRequiredError({
+          appRoot: root,
+          items: [{ kind: "project-root", file: root, path: [] }],
+          message: "The project's own plugins changed while Lando was reading the project.",
+          remediation: "Wait until nothing changes the plugins, then run the command again.",
+        });
       return {
         appRoot: root,
         action: "approved" as const,
-        items: yield* itemsForReport([...files.map(typeScriptApproval), ...gitItems, ...hostCode]),
+        items: yield* itemsForReport([
+          ...files.map(typeScriptApproval),
+          ...(selection?.items ?? []),
+          ...gitItems,
+          ...hostCode,
+        ]),
       };
     }),
     root,
@@ -139,6 +183,13 @@ export const appTrustSpec = {
   ...builtInMeta("app:trust"),
   resultSchema: AppTrustResult,
   run,
+  // Only an approval needs the plugins of the project.
+  prepareExecution: ({ input }) =>
+    Result.succeed(
+      specArgsOf(input).action === undefined && !booleanFlag(specFlagsOf(input), "revoke")
+        ? {}
+        : { withoutAppPlugins: true as const },
+    ),
   render: (result) => {
     if (result.action === "list") {
       const lines = result.roots.map((path) => quoteProjectText(path));

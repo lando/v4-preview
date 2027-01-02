@@ -10,6 +10,7 @@ import { AppPluginRoot } from "../../src/plugins/app-plugin-root.ts";
 import { PluginContributionGraph } from "../../src/plugins/contribution-graph.ts";
 import { PluginManifestResolution, resolvePluginManifests } from "../../src/plugins/manifest-resolution.ts";
 import * as packageRoots from "../../src/plugins/plugin-package-root.ts";
+import { approveProjectPlugins, projectPluginServices } from "../../src/testing/project-plugins.ts";
 
 test.each(["removed", "replaced", "reinstalled", "unchanged", "corrupt"] as const)(
   "manifest resolution handles a missing package when its registration is %s",
@@ -221,9 +222,11 @@ test("a retry never imports app plugins once the admitted app root is gone", asy
       join(path, "index.js"),
       `import { writeFileSync } from "node:fs";
 writeFileSync(${JSON.stringify(attempted)}, "");
-writeFileSync(${JSON.stringify(join(path, "index.js"))}, ${JSON.stringify(replacement)});
+writeFileSync(import.meta.path, ${JSON.stringify(replacement)});
 throw new Error("replaced while loading");`,
     );
+    const paths = makeLandoPaths({ userDataRoot: join(root, "data"), userConfRoot: join(root, "conf") });
+    await approveProjectPlugins(root, paths);
     const layer = PluginContributionGraph.layer<never>(
       {
         cwd: root,
@@ -237,7 +240,7 @@ throw new Error("replaced while loading");`,
         discovery: { bundled: false, system: false, user: false, app: true, disable: [] },
       },
       [],
-    ).pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths())));
+    ).pipe(Layer.provide(projectPluginServices(paths)));
 
     const graph = await Effect.runPromise(Effect.scoped(PluginContributionGraph.pipe(Effect.provide(layer))));
 

@@ -4,6 +4,7 @@ import { bundledPluginModules } from "../composition.ts";
 import { pluginImplementationIdentity } from "../plugins/implementation-identity.ts";
 import { PluginManifestResolution } from "../plugins/manifest-resolution.ts";
 import { pluginLoadError } from "../plugins/plugin-module-path.ts";
+import { admitProjectPlugins } from "../plugins/project-plugins.ts";
 import {
   type PluginSelection,
   type PluginSelectionPolicy,
@@ -85,7 +86,10 @@ export const makeGenerationBuilder = <Host, Services, Record, Failure>(
       roots: Context.get(input.host, PathsService),
       modules: bundledPluginModules(),
       appRoot,
-    });
+    }).pipe(
+      Effect.tap(({ resolution }) => admitProjectPlugins(resolution.projectPlugins, "check")),
+      Effect.provide(input.host),
+    );
     const second = yield* build(key, refreshed, scope);
     if (second.stable) return { record: second.record, selection: refreshed };
     return yield* Effect.fail(

@@ -2,7 +2,9 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { approveProjectPlugins } from "@lando/engine/testing/project-plugins";
 import { displayVersion } from "@lando/engine/version";
+import { makeLandoPaths } from "@lando/paths";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { AppRef } from "@lando/sdk/schema";
 import { Cause, Effect, Schema } from "effect";
@@ -124,6 +126,7 @@ export const commands = new Map([["fixture:run", async () => ({
     LANDO_USER_CACHE_ROOT: join(root, "cache"),
     LANDO_USER_CONF_ROOT: join(root, "conf"),
   };
+  await approveProjectPlugins(root, makeLandoPaths({ env }));
   return {
     root,
     env,

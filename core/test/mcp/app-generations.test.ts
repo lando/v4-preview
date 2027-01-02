@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import { makeMcpAllowPolicy } from "@lando/mcp/catalog";
@@ -44,13 +44,18 @@ const twoApps = async () => {
   return { a, b };
 };
 
-const sessionRuntime = (session: FixtureApp, layers: ReadonlyArray<Layer.Layer<never>> = []) =>
+const sessionRuntime = (
+  session: FixtureApp,
+  layers: ReadonlyArray<Layer.Layer<never>> = [],
+  userDataRoot?: string,
+) =>
   Result.getOrThrow(
     makeLandoGenerationRuntime({
       bootstrap: "app",
       cwd: session.root,
       interaction: "non-interactive",
       plugins: { policy: "discovery", layers },
+      ...(userDataRoot === undefined ? {} : { config: { userDataRoot: AbsolutePath.make(userDataRoot) } }),
     }),
   );
 
@@ -136,6 +141,7 @@ test("an edited plugin entry builds a new generation and restoring it reloads ag
         const first = yield* Effect.scoped(acquireIn(apps, b.root));
         // When the entry changes on disk at the same path, and is later restored
         yield* Effect.promise(() => writeFile(b.entry, `${original}\nexport const edited = true;\n`));
+        yield* Effect.promise(b.approve);
         const stale = yield* Effect.scoped(acquireIn(apps, b.root));
         yield* Effect.promise(() => writeFile(b.entry, original));
         return [first, stale, yield* Effect.scoped(acquireIn(apps, b.root))] as const;
@@ -167,9 +173,10 @@ test("superseded generations close after their last lease, and the session close
     openSession(sessionRuntime(a, [resource])).pipe(Scope.provide(session)),
   );
   const lease = await Effect.runPromise(Scope.make());
-  // When B's generation is leased and its registry then changes
+  // When B's generation is leased and its plugin then changes
   const first = await Effect.runPromise(acquireIn(apps, b.root).pipe(Scope.provide(lease)));
-  await writeFile(b.registry, `${await Bun.file(b.registry).text()}\n`);
+  await writeFile(b.entry, `${await Bun.file(b.entry).text()}\n`);
+  await b.approve();
   const second = await Effect.runPromise(Effect.scoped(acquireIn(apps, b.root)));
   const beforeRelease = [...closed];
   await Effect.runPromise(Scope.close(lease, Exit.void));
@@ -235,6 +242,7 @@ test("a command module that failed to load recovers after the missing file is cr
         const first = yield* Effect.scoped(acquireIn(apps, b.root));
         // When the module is created, leaving the plugin entry and manifest untouched
         yield* Effect.promise(() => writeFile(b.lazyModule, lazyCommandSource("fixture:lazy")));
+        yield* Effect.promise(b.approve);
         const second = yield* Effect.scoped(acquireIn(apps, b.root));
         return [first, second] as const;
       }),
@@ -255,7 +263,8 @@ test("a command module that failed to load recovers after the missing file is cr
 }, 30_000);
 
 test("a call retrying a failed command when its plugin reloads lands on the rebuilt generation (#2823)", async () => {
-  // Given app B whose lazy command failed to load in the generation this session holds
+  // Given a user plugin, whose files can change in place, with a lazy command that failed to load in
+  // the generation this session holds for app B
   const parent = await fixtureRoot("refresh-reload");
   roots.push(parent);
   const a = await writeFixtureApp(parent, "a", { commands: ["fixture:shared"], serviceType: "a-thing" });
@@ -265,6 +274,9 @@ test("a call retrying a failed command when its plugin reloads lands on the rebu
     lazyCommand: "fixture:lazy",
   });
   await writeFile(b.lazyModule, lazyCommandSource("fixture:lazy"));
+  const userPlugins = join(parent, "data", "plugins");
+  await mkdir(userPlugins, { recursive: true });
+  await rename(b.registry, join(userPlugins, "registry.json"));
   const original = await Bun.file(b.entry).text();
 
   const { held, retried, rebuilt } = await Effect.runPromise(
@@ -282,7 +294,7 @@ test("a call retrying a failed command when its plugin reloads lands on the rebu
           },
         ];
         Reflect.set(globalThis, LAZY_LOAD_HOOK_KEY, () => loads.shift()?.());
-        const apps = yield* openSession(sessionRuntime(a));
+        const apps = yield* openSession(sessionRuntime(a, [], join(parent, "data")));
         const held = yield* Effect.scoped(acquireIn(apps, b.root));
         const call = yield* Effect.forkChild(Effect.scoped(acquireIn(apps, b.root)));
         yield* Deferred.await(retrying);
@@ -330,8 +342,10 @@ test("fifty subscriber reloads leave only the current generation registered", as
       Effect.gen(function* () {
         const apps = yield* openSession(sessionRuntime(a));
         for (let index = 0; index <= 50; index++) {
-          if (index > 0)
+          if (index > 0) {
             yield* Effect.promise(() => writeFile(subscriber, original.replace('"b/"', `"b-${index}/"`)));
+            yield* Effect.promise(b.approve);
+          }
           yield* Effect.scoped(
             Effect.gen(function* () {
               const generation = yield* acquireIn(apps, b.root);
@@ -407,6 +421,7 @@ test("a plugin command the session cannot expose is never imported, in any app (
       written.lazyModule,
       `(globalThis["${IMPORTS_KEY}"] ??= []).push("${letter}");\n${lazyCommandSource(lazyCommand)}`,
     );
+    await written.approve();
     return written;
   };
   const a = await app("a", "fixture:lazy");

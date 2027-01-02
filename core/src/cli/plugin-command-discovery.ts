@@ -17,6 +17,8 @@ import { Effect, Layer, Schema } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 import { makeLandoRuntime } from "../runtime/layer";
 import { BUNDLED_PLUGIN_MANIFESTS } from "./generated/bundled-command-descriptors";
+import { projectPluginServices } from "./project-plugin-services";
+import { resolvableLandoPaths } from "./resolvable-lando-paths";
 
 const acquirePluginCommandGraph = Effect.fnUntraced(function* (resolution: ResolvedPluginManifests) {
   const invocation = yield* CliInvocation;
@@ -50,6 +52,8 @@ export const acquirePluginCommandMetadata = Effect.fnUntraced(function* (): Effe
     makeLandoPaths(invocation, ["userConfRoot", "userDataRoot", "systemPluginRoot"]),
   );
   const cwd = yield* discoveryCwd();
+  const allPaths = resolvableLandoPaths(invocation, ["userConfRoot", "userCacheRoot", "userDataRoot"]);
+  const services = allPaths === undefined ? Layer.empty : projectPluginServices(allPaths, invocation);
   const selected = yield* resolvePluginManifests({
     bundled: BUNDLED_PLUGIN_MANIFESTS.map((manifest) => ({
       manifest: Schema.decodeUnknownSync(PluginManifest)(manifest),
@@ -61,7 +65,7 @@ export const acquirePluginCommandMetadata = Effect.fnUntraced(function* (): Effe
     ],
     cwd,
     disable: disablePluginsFromSources({ env: invocation.env, coldConfig: invocation.coldConfig }),
-  });
+  }).pipe(Effect.provide(services));
   let graph: Promise<PluginContributionGraphShape> | undefined;
   const loadedCandidate = async (command: (typeof selected.commands)[number]) =>
     (await graph)?.commands.find(
@@ -78,7 +82,10 @@ export const acquirePluginCommandMetadata = Effect.fnUntraced(function* (): Effe
       ...command,
       load: async () => {
         graph ??= Effect.runPromise(
-          acquirePluginCommandGraph(selected).pipe(Effect.provideService(CliInvocation, invocation)),
+          acquirePluginCommandGraph(selected).pipe(
+            // A listing or a command's own flags ask nothing. The command asks when it runs.
+            Effect.provideService(CliInvocation, { ...invocation, projectPlugins: "skip" }),
+          ),
         );
         const candidate = await loadedCandidate(command);
         if (candidate === undefined)

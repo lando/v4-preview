@@ -319,6 +319,7 @@ export const HostApprovalRequest = Schema.Struct({
     "tooling-var",
     "script",
     "typescript",
+    "plugin",
     "git-credentials",
     "bind-mount",
     "secret-file",

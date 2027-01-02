@@ -1,4 +1,5 @@
 import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
+import type { RuntimeLayerFailure } from "@lando/engine/runtime/runtime-layer-factory";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { RedactionService } from "@lando/redaction/service";
 import type { RendererIO } from "@lando/renderer/io";
@@ -7,8 +8,6 @@ import type {
   CommandConfirmationError,
   CommandInputValidationError,
   CommandStdioError,
-  ConfigError,
-  LandoRuntimeBootstrapError,
   MalformedCliFlagValueError,
   UnknownCliFlagError,
 } from "@lando/sdk/errors";
@@ -88,7 +87,7 @@ export interface PluginOwnedCommandEffectOptions {
   readonly rendererMode?: import("./renderer-selection").RendererMode;
 }
 
-type PluginOwnedRuntime = Layer.Layer<unknown, ConfigError | LandoRuntimeBootstrapError>;
+type PluginOwnedRuntime = Layer.Layer<unknown, RuntimeLayerFailure>;
 
 const defaultPluginRuntime = (
   bootstrap: ExecutableCommandSpec["bootstrap"],

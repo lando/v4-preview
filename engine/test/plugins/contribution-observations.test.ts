@@ -1,7 +1,7 @@
 import { expect, expectTypeOf, test } from "bun:test";
 import { resolve } from "node:path";
 import { makeLandoPathsFromRoots } from "@lando/paths";
-import type { LandoRuntimeBootstrapError } from "@lando/sdk/errors";
+import type { HostApprovalRequiredError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import { PathsService } from "@lando/sdk/services";
 import { Context, Effect, Layer, type Scope } from "effect";
 import * as ordinary from "../../src/plugins/contribution-graph.ts";
@@ -20,17 +20,20 @@ test("the ordinary graph and its readers share one service and detached layer fa
     { userConfRoot: root, userCacheRoot: root, userDataRoot: root, systemPluginRoot: root },
     "linux",
   );
-  const layer: Layer.Layer<ordinary.PluginContributionGraph, LandoRuntimeBootstrapError, PathsService> =
-    detached<Scope.Scope>(
-      {
-        layers: [],
-        manifests: [],
-        discovery: { bundled: false, system: false, user: false, app: false, disable: [] },
-        externalImports: false,
-        cwd: root,
-      },
-      [],
-    );
+  const layer: Layer.Layer<
+    ordinary.PluginContributionGraph,
+    HostApprovalRequiredError | LandoRuntimeBootstrapError,
+    PathsService
+  > = detached<Scope.Scope>(
+    {
+      layers: [],
+      manifests: [],
+      discovery: { bundled: false, system: false, user: false, app: false, disable: [] },
+      externalImports: false,
+      cwd: root,
+    },
+    [],
+  );
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {

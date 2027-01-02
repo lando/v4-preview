@@ -14,7 +14,7 @@
 import { resolve } from "node:path";
 import { findAppRoot } from "@lando/landofile/discovery";
 import { OperationDiscovery } from "@lando/landofile/operation-discovery";
-import type { PluginLoadError, StateStoreError } from "@lando/sdk/errors";
+import type { HostApprovalRequiredError, PluginLoadError, StateStoreError } from "@lando/sdk/errors";
 import { PathsService } from "@lando/sdk/services";
 import {
   Context,
@@ -32,6 +32,7 @@ import { bundledPluginModules } from "../composition.ts";
 import { canonicalAppRoot } from "../operations/app-mutation-lock.ts";
 import { registerPluginReloadDrain } from "../plugins/module-cache.ts";
 import { pluginLoadError } from "../plugins/plugin-module-path.ts";
+import { admitProjectPlugins } from "../plugins/project-plugins.ts";
 import { type PluginSelection, resolvePluginSelection } from "../plugins/selection.ts";
 
 import { type GenerationBuilderInput, makeGenerationBuilder } from "./generation-build.ts";
@@ -50,11 +51,15 @@ export interface AppGenerationRecord {
 export interface AppGenerations<Record, Failure> {
   readonly acquire: (
     cwd: string,
-  ) => Effect.Effect<Record, Failure | PluginLoadError | StateStoreError, Scope.Scope | OperationDiscovery>;
+  ) => Effect.Effect<
+    Record,
+    Failure | HostApprovalRequiredError | PluginLoadError | StateStoreError,
+    Scope.Scope | OperationDiscovery
+  >;
 }
 
 interface Slot<Record, Failure> {
-  readonly built: Deferred.Deferred<Record, Failure | PluginLoadError>;
+  readonly built: Deferred.Deferred<Record, Failure | HostApprovalRequiredError | PluginLoadError>;
   readonly closed: Deferred.Deferred<void>;
   /** Completed when a plugin reload starts draining this slot. */
   readonly draining: Deferred.Deferred<void>;
@@ -110,7 +115,7 @@ export const makeAppGenerations = Effect.fnUntraced(function* <
     slot: Slot<Record, Failure>,
     exit: Exit.Exit<
       { readonly record: Record; readonly selection: PluginSelection },
-      Failure | PluginLoadError
+      Failure | HostApprovalRequiredError | PluginLoadError
     >,
   ) =>
     Exit.isSuccess(exit)
@@ -174,7 +179,7 @@ export const makeAppGenerations = Effect.fnUntraced(function* <
           return [existing, current] as const;
         }
         const slot: Slot<Record, Failure> = {
-          built: yield* Deferred.make<Record, Failure | PluginLoadError>(),
+          built: yield* Deferred.make<Record, Failure | HostApprovalRequiredError | PluginLoadError>(),
           closed: yield* Deferred.make<void>(),
           draining: yield* Deferred.make<void>(),
           scope: yield* Scope.fork(sessionScope),
@@ -278,7 +283,11 @@ export const makeAppGenerations = Effect.fnUntraced(function* <
       roots: paths,
       modules: bundledPluginModules(),
       appRoot,
-    }).pipe(Effect.provide(host));
+    }).pipe(
+      // Nobody can answer here, so a plugin that waits for an approval ends the call.
+      Effect.tap(({ resolution }) => admitProjectPlugins(resolution.projectPlugins, "check")),
+      Effect.provide(host),
+    );
     const scope = yield* Effect.scope;
     const first = yield* leaseRefreshed(key, appRoot, yield* select, scope);
     if (Option.isSome(first)) return first.value;

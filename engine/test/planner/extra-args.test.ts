@@ -46,10 +46,7 @@ const plan = (cache: Readonly<Record<string, unknown>>, replace = false) =>
     );
   }).pipe(
     Effect.provide(
-      Registry.layerWith({ app: false, user: false }, [
-        ...bundledPluginModules(),
-        ...(replace ? [plugin] : []),
-      ]),
+      Registry.layerWith({ user: false }, [...bundledPluginModules(), ...(replace ? [plugin] : [])]),
     ),
   );
 

@@ -158,6 +158,15 @@ export const pluginHelpRows = (rows: PluginCommandListing["rows"]) =>
       summary: row.summary,
     }));
 
+const pluginNotice = (diagnostics: readonly PluginCommandDiagnostic[]): string => {
+  const waits = ({ _tag }: PluginCommandDiagnostic) => _tag === "HostApprovalRequiredError";
+  const waiting = diagnostics
+    .filter(waits)
+    .map(({ message, remediation }) => (remediation === undefined ? message : `${message} ${remediation}`));
+  const conflicts = diagnostics.filter((diagnostic) => !waits(diagnostic));
+  return [...waiting, ...(conflicts.length === 0 ? [] : [pluginConflictNotice(conflicts)])].join("\n");
+};
+
 const pluginConflictNotice = (diagnostics: readonly { readonly message: string }[]): string => {
   const shown = diagnostics.slice(0, 3).map((diagnostic) => `  ${diagnostic.message}`);
   const more = diagnostics.length - shown.length;
@@ -406,7 +415,7 @@ export const printAllHelp = async (
           pluginNotice: `Plugin commands unavailable: ${plugins.metadata.message} ${plugins.metadata.remediation ?? ""}`,
         }
       : (plugins.metadata.diagnostics?.length ?? 0) > 0
-        ? { pluginNotice: pluginConflictNotice(plugins.metadata.diagnostics ?? []) }
+        ? { pluginNotice: pluginNotice(plugins.metadata.diagnostics ?? []) }
         : {}),
     ...(view.policy === undefined ? {} : { aliasPolicy: view.policy }),
   });

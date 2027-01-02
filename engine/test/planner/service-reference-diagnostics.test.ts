@@ -8,7 +8,7 @@ import * as Registry from "../../src/plugins/registry.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
 
 const root = "/srv/service-reference-diagnostics";
-const registry = Registry.layerWith({ app: false, user: false });
+const registry = Registry.layerWith({ user: false });
 const referenceFailure = async (services: LandofileShape["services"]) => {
   const result = await Effect.runPromise(
     Effect.gen(function* () {

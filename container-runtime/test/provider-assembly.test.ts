@@ -186,6 +186,7 @@ const paths = PathsService.of({
   userIncludesDir: "",
   globalConfigFile: "",
   pluginTrustFile: "",
+  projectPluginsDir: "",
 });
 const resolveContainerHelper: typeof ContainerHelperAssets.Service.resolve = () =>
   Effect.die("helper resolution must stay lazy");
