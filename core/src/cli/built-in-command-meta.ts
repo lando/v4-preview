@@ -1248,6 +1248,26 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
   },
   {
+    id: "apps:workspace:budget",
+    namespace: "apps",
+    summary: "Show, set, or reset the local workspace CPU and memory budget.",
+    bootstrap: "minimal",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    flags: {
+      cpus: Flags.string({
+        description: "CPU budget, as a positive decimal with at most three places.",
+      }),
+      memory: Flags.string({
+        description: "Memory budget, as a whole number of MiB or GiB (at least 256MiB).",
+      }),
+      reset: Flags.boolean({
+        description: "Clear the configured budget and return to detected host defaults.",
+      }),
+    },
+  },
+  {
     id: "apps:workspace:list",
     namespace: "apps",
     summary: "List workspaces in this project with their live runtime state.",
@@ -1281,6 +1301,16 @@ const RAW_BUILT_IN_COMMAND_META = [
       }),
       memory: Flags.string({
         description: "Memory to claim, as a whole number of MiB or GiB (at least 256MiB).",
+      }),
+      ttl: Flags.string({
+        description: "Auto-expiry duration while running, using s, m, h, or d (for example 2h).",
+      }),
+      wait: Flags.string({
+        description: "Time to wait for capacity before giving up, using s, m, h, or d (default 0, max 10m).",
+      }),
+      "dry-run": Flags.boolean({
+        description: "Check local placement and headroom without writing state or reading project config.",
+        default: false,
       }),
       request: Flags.string({ description: "Retry a stored create request by its request ID." }),
     },
@@ -1369,6 +1399,12 @@ const RAW_BUILT_IN_COMMAND_META = [
       }),
     },
     flags: {
+      ttl: Flags.string({
+        description: "Auto-expiry duration while running, using s, m, h, or d (for example 2h).",
+      }),
+      wait: Flags.string({
+        description: "Time to wait for capacity before giving up, using s, m, h, or d (default 0, max 10m).",
+      }),
       request: Flags.string({ description: "Retry a stored start request by its request ID." }),
     },
   },

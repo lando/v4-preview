@@ -20,6 +20,7 @@ import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.t
 import { appConfigSpec } from "../../src/cli/command-specs/app-config.ts";
 import { appTrustSpec } from "../../src/cli/command-specs/app-trust.ts";
 import {
+  workspaceBudgetSpec,
   workspaceCreateSpec,
   workspaceExportSpec,
   workspaceFetchSpec,
@@ -191,6 +192,62 @@ const surfaces: ReadonlyArray<{
   readonly dataHeadings?: readonly string[];
   readonly render: (ctx?: RenderContext) => string;
 }> = [
+  {
+    name: "apps:workspace:budget",
+    render: (ctx) =>
+      renderedText(
+        workspaceBudgetSpec.render?.(
+          {
+            source: "configured",
+            budget: { cpus: 4, memoryBytes: 8 * 1024 ** 3 },
+            claimed: { cpus: 1, memoryBytes: 2 * 1024 ** 3 },
+            overcommitted: false,
+            headroom: {
+              detectedCpus: 8,
+              detectedMemoryBytes: 16 * 1024 ** 3,
+              availableMemoryBytes: 10 * 1024 ** 3,
+              effectiveAvailableMemoryBytes: 10 * 1024 ** 3,
+              loadAverage1m: 0.75,
+            },
+          },
+          undefined,
+          ctx,
+        ),
+        ctx,
+      ) ?? "",
+  },
+  {
+    name: "apps:workspace:create (--dry-run)",
+    render: (ctx) =>
+      renderedText(
+        workspaceCreateSpec.render?.(
+          {
+            mode: "local",
+            chosen: "local",
+            candidates: [
+              {
+                machine: "local",
+                verdict: "fits",
+                reason: "fits",
+                budget: { cpus: 4, memoryBytes: 8 * 1024 ** 3 },
+                claimed: { cpus: 1, memoryBytes: 2 * 1024 ** 3 },
+                reclaimable: { cpus: 0, memoryBytes: 0 },
+                requested: { cpus: 1, memoryBytes: 2 * 1024 ** 3 },
+                headroom: {
+                  detectedCpus: 8,
+                  detectedMemoryBytes: 16 * 1024 ** 3,
+                  availableMemoryBytes: 10 * 1024 ** 3,
+                  effectiveAvailableMemoryBytes: 10 * 1024 ** 3,
+                },
+              },
+            ],
+          },
+          undefined,
+          ctx,
+        ),
+        ctx,
+      ) ?? "",
+  },
   ...(
     [
       ["create", workspaceCreateSpec],

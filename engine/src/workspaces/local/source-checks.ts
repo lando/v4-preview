@@ -131,21 +131,15 @@ const requireWritableFolder = Effect.fnUntraced(function* (root: string) {
 });
 
 /**
- * The client-side `create` checks after name and location admission. The first failure wins and
- * nothing is stored. Resolves `--ref` or a clean HEAD to the full commit ID to record.
+ * Git-only source verification: pins the repository, resolves `--ref` or clean `HEAD`, and checks
+ * tracked local override and `.lando/plugins` rules without reading any project configuration.
  */
-export const checkWorkspaceSource = Effect.fnUntraced(function* (input: {
+export const checkWorkspaceDryRunSource = Effect.fnUntraced(function* (input: {
   readonly host: InertGitHost;
   readonly root: AbsolutePath;
   readonly ref?: string;
 }) {
   const { host, root, ref } = input;
-  if ((yield* findAppRoot(root)) !== root)
-    return yield* new WorkspaceSourceError({
-      reason: "not-an-app",
-      message: "The Git checkout is not a Lando app at its root.",
-      remediation: "Add a Landofile at the checkout root, then create the workspace again.",
-    });
   const pin = yield* pinGitWorktree(host, root);
   const commit =
     ref === undefined
@@ -165,6 +159,30 @@ export const checkWorkspaceSource = Effect.fnUntraced(function* (input: {
     return yield* appPluginsError(
       "The selected commit contains .lando/plugins, which a workspace does not allow.",
     );
+  return { commit };
+});
+
+/**
+ * The client-side `create` checks after name and location admission. The first failure wins and
+ * nothing is stored. Resolves `--ref` or a clean HEAD to the full commit ID to record.
+ */
+export const checkWorkspaceSource = Effect.fnUntraced(function* (input: {
+  readonly host: InertGitHost;
+  readonly root: AbsolutePath;
+  readonly ref?: string;
+}) {
+  const { host, root, ref } = input;
+  if ((yield* findAppRoot(root)) !== root)
+    return yield* new WorkspaceSourceError({
+      reason: "not-an-app",
+      message: "The Git checkout is not a Lando app at its root.",
+      remediation: "Add a Landofile at the checkout root, then create the workspace again.",
+    });
+  const { commit } = yield* checkWorkspaceDryRunSource({
+    host,
+    root,
+    ...(ref === undefined ? {} : { ref }),
+  });
   yield* requireWritableFolder(root);
   yield* admitTypeScriptLayers(root);
   yield* Effect.asVoid(readProjectPlan(root));

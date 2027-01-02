@@ -11,7 +11,6 @@ import { Effect } from "effect";
 import { makeEngineGitHost } from "../../services/git-host.ts";
 import { workspaceFolder } from "../folder.ts";
 import { type TargetWorkspace, openWorkspaceTarget } from "../state.ts";
-import type { CreateWorkspaceOptions } from "./lifecycle.ts";
 
 export type ProjectLocation =
   | {
@@ -57,7 +56,10 @@ const unpinnedRoot = ({ repository, name, id }: TargetWorkspace) => {
   return Effect.tryPromise(() => realpath(folder)).pipe(Effect.orElseSucceed(() => folder));
 };
 
-export const whereAmI = Effect.fnUntraced(function* (cwd: string) {
+export const whereAmI = Effect.fnUntraced(function* (
+  cwd: string,
+  options?: { readonly host?: InertGitHost },
+) {
   const physical = yield* gitFs(
     () => realpath(cwd),
     "The current folder could not be inspected.",
@@ -81,7 +83,7 @@ export const whereAmI = Effect.fnUntraced(function* (cwd: string) {
   const root = yield* enclosingCheckout(physical);
   if (root === undefined) return yield* notARepository();
 
-  const host = yield* makeEngineGitHost();
+  const host = options?.host ?? (yield* makeEngineGitHost());
   const pin = yield* pinGitWorktree(host, root);
   if (pin.gitDir !== pin.commonDir) {
     if (basename(pin.commonDir) !== ".git") return yield* notMainWorktree();
@@ -93,10 +95,33 @@ export const whereAmI = Effect.fnUntraced(function* (cwd: string) {
   return { kind: "project", checkoutRoot: root, projectRoot: root } satisfies ProjectLocation;
 });
 
+const formatDurationFlag = (ms: number): string => {
+  if (ms % 86_400_000 === 0) return `${ms / 86_400_000}d`;
+  if (ms % 3_600_000 === 0) return `${ms / 3_600_000}h`;
+  if (ms % 60_000 === 0) return `${ms / 60_000}m`;
+  return `${Math.ceil(ms / 1_000)}s`;
+};
+
 export const refuseCreateLocation = Effect.fnUntraced(function* (
   host: InertGitHost,
   location: Exclude<ProjectLocation, { readonly kind: "project" }>,
-  { name, ref, cpus, memoryBytes }: Extract<CreateWorkspaceOptions, { readonly requestId?: never }>,
+  {
+    name,
+    ref,
+    cpus,
+    memoryBytes,
+    ttlMs,
+    waitMs,
+    dryRun,
+  }: {
+    readonly name: string;
+    readonly ref?: string;
+    readonly cpus?: number;
+    readonly memoryBytes?: number;
+    readonly ttlMs?: number;
+    readonly waitMs?: number;
+    readonly dryRun?: boolean;
+  },
 ) {
   const { projectRoot, checkoutRoot } = location;
   const resources = [
@@ -107,6 +132,9 @@ export const refuseCreateLocation = Effect.fnUntraced(function* (
           "--memory",
           memoryBytes % 1024 ** 3 === 0 ? `${memoryBytes / 1024 ** 3}GiB` : `${memoryBytes / 1024 ** 2}MiB`,
         ]),
+    ...(ttlMs === undefined ? [] : ["--ttl", formatDurationFlag(ttlMs)]),
+    ...(waitMs === undefined || waitMs === 0 ? [] : ["--wait", formatDurationFlag(waitMs)]),
+    ...(dryRun === true ? ["--dry-run"] : []),
   ];
   const advice = (revision: string | undefined) => {
     const command = [

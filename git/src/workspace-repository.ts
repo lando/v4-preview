@@ -4,7 +4,7 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep 
 import { mapFailures } from "@lando/sdk/command-result";
 import { Effect, Exit } from "effect";
 import { mountedFolders, undeletableFolders, unmount } from "./folder-deletion.ts";
-import { copyRegular, personalSettings } from "./git-view.ts";
+import { copyRegular, openWorktreeView, personalSettings } from "./git-view.ts";
 import { incompleteSource } from "./incomplete-history.ts";
 import {
   type Git,
@@ -31,6 +31,8 @@ import { isLiteralGitRef } from "./ref.ts";
 import { worktreeSelectors } from "./repository-config.ts";
 import { GitRepositoryError, repositoryError } from "./repository-error.ts";
 import { readRemotes, seedRefs, workspaceConfig } from "./workspace-seed.ts";
+import { copyWorktreeIndex } from "./worktree-index.ts";
+import { readLfsFile, readLfsPointer, readWorktreePath } from "./worktree-paths.ts";
 import {
   type GitWorktreePin,
   type PinnedGit,
@@ -38,9 +40,11 @@ import {
   pinIdentity,
   pinnedGit,
   recheckGitWorktreePin,
+  requireCommit,
   resolveCommit,
 } from "./worktree-pin.ts";
 import { snapshotTree } from "./worktree-removal-files.ts";
+import { readSmallBlobs } from "./worktree-status.ts";
 
 type WorkspaceLocation = {
   readonly path: string;
@@ -491,6 +495,89 @@ export const restoreWorkspaceRepository = (workspace: RemovedWorkspace) =>
       const { parent: folder, target } = yield* resolveWorkspaceLocation(workspace.path);
       const parent = yield* Effect.acquireRelease(openOwnedDirectory(folder), ({ close }) => close);
       yield* restoreRemovalFolder(parent, { ...workspace, path: target });
+    }),
+  );
+
+export type UninitializedWorkspaceContent = {
+  readonly submodules: readonly string[];
+  readonly lfsFiles: readonly string[];
+};
+
+const hasAttributeRules = (path: string) =>
+  gitFs(async () => {
+    if ((await optionalStat(path))?.isFile() !== true) return false;
+    const text = await readFile(path, "utf8");
+    return text.split(/\r?\n/u).some((line) => {
+      const trimmed = line.trim();
+      return trimmed !== "" && !trimmed.startsWith("#");
+    });
+  }, "Could not inspect workspace Git attributes.");
+
+/**
+ * Inspects a workspace checkout in a private Git view (generated config, copied index, and
+ * `O_NOFOLLOW`-copied attributes) for unpopulated submodules (gitlinks without `.git`) and
+ * unexpanded Git LFS pointer files so callers can tell the user how to populate them.
+ */
+export const uninitializedWorkspaceContent = (host: InertGitHost, pin: GitWorktreePin) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const repo = yield* pinnedGit(host, pin);
+      const head = yield* requireCommit(repo.refs, "HEAD", "The workspace has no usable HEAD commit.");
+      const view = yield* openWorktreeView(host, repo, { head });
+      const { entries } = yield* copyWorktreeIndex(repo, view);
+
+      const submodules: string[] = [];
+      const regular = [];
+      for (const entry of entries) {
+        if (entry.stage !== "0") continue;
+        if (entry.mode === "160000") {
+          const marker = yield* readWorktreePath(repo.pin.root, `${entry.path}/.git`);
+          if (marker === undefined) submodules.push(displayGitPath(entry.path));
+        } else if (entry.mode === "100644" || entry.mode === "100755") {
+          regular.push(entry);
+        }
+      }
+
+      const lfsFiles: string[] = [];
+      const hasTreeAttributes = regular.some(
+        ({ path }) => path === ".gitattributes" || path.endsWith("/.gitattributes"),
+      );
+      const hasAttributes =
+        hasTreeAttributes ||
+        (yield* hasAttributeRules(join(view.dir, "info", "attributes"))) ||
+        (yield* hasAttributeRules(join(view.dir, "xdg", "git", "attributes")));
+      if (regular.length > 0 && hasAttributes) {
+        const attributes = nulFields(
+          yield* gitBytes(view.git, ["check-attr", "-z", "--stdin", "filter"], {
+            stdin: nulBytes(regular.map(({ path }) => path)),
+          }),
+        );
+        if (attributes.length === regular.length * 3) {
+          const lfsCandidates = [];
+          for (const [at, entry] of regular.entries()) {
+            if (attributes[at * 3] === entry.path && attributes[at * 3 + 2] === "lfs")
+              lfsCandidates.push(entry);
+          }
+          if (lfsCandidates.length > 0) {
+            const blobs = yield* readSmallBlobs(
+              view.git,
+              lfsCandidates.map(({ oid }) => oid),
+            );
+            for (const entry of lfsCandidates) {
+              const pointer = readLfsPointer(blobs.get(entry.oid)?.toString("latin1") ?? "");
+              if (pointer === undefined) continue;
+              if ((yield* readLfsFile(repo.pin.root, entry.path, pointer)) === "pointer") {
+                lfsFiles.push(displayGitPath(entry.path));
+              }
+            }
+          }
+        }
+      }
+
+      return {
+        submodules: submodules.sort(),
+        lfsFiles: lfsFiles.sort(),
+      } satisfies UninitializedWorkspaceContent;
     }),
   );
 
