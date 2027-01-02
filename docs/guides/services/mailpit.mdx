@@ -157,6 +157,21 @@ non-PHP targets also fail planning. An app with no PHP services needs no opt-out
     </Step>
     <Step name="cleanup"><Cleanup /></Step>
   </Scenario>
+  <Scenario id="official-image-sender" render={false} reason="A selected sender plans on an official trixie image and fails on an image with no supported Debian family">
+    <Step name="plan-trixie-sender">
+      <UseFixture name="selected-php" />
+      <Run command="lando app:config:set services.web.image php:8.3-cli-trixie" />
+      <Verify command={`lando app:cache:refresh --jq '.result.services[] | select(.service == "web") | .artifact.ref'`} expect={{ stdout: "php:8.3-cli-trixie\n" }} />
+    </Step>
+    <Step name="reject-unproven-family">
+      <Run command="lando app:config:set services.web.image php:8.3-cli-alpine" />
+      <Run command="lando app:cache:refresh --format=json" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" />
+      <Verify command="lando app:cache:refresh --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"unproven-image-family\"" } }} />
+      <Verify command="lando app:cache:refresh --format=json" expectExit={1} expect={{ stdout: { regex: "\"remediation\":\\s*\"[^\"]*php:<version>-<via>-trixie" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
   <Scenario id="moved-http-listener" render={false} reason="Permit SMTP on the old UI port when the Mailpit HTTP listener moves">
     <Step name="plan-listeners">
       <UseFixture name="moved-http-listener" />

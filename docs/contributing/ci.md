@@ -632,7 +632,7 @@ With Docker running, check a changed pin locally. For example, to check PHP 8.6,
 bun run scripts/check-xdebug-build.ts 8.6
 ```
 
-The check runs Lando's install command on the stock PHP CLI Bookworm image and confirms PHP loads the pinned Xdebug version. Pass each changed PHP version to check them in one run.
+The check runs Lando's install command on the stock PHP CLI image for that version and confirms PHP loads the pinned Xdebug version. Pass each changed PHP version to check them in one run. To build Xdebug on Debian Trixie, use the extension check's `<php>-trixie:all` target below.
 
 The daily `xdebug-bump` workflow builds only changed pins before it opens or updates the PR. It does not auto-merge. If you see an `xdebug-bump automation failure` issue, its quoted log shows which check failed; the linked run has the rest. A URL or checksum failure means a stock PHP image build that uses that pin may fail. Investigate the upstream tarball before accepting a replacement checksum.
 
@@ -652,11 +652,14 @@ With Docker running, build what you changed, or name the builds yourself:
 bun run scripts/check-php-extensions-build.ts --changed-since origin/main
 bun run scripts/check-php-extensions-build.ts 8.3:redis 8.4:redis,igbinary
 bun run scripts/check-php-extensions-build.ts 8.6:all
+bun run scripts/check-php-extensions-build.ts 8.3-trixie:imap 8.6-trixie:all
 ```
 
-Each argument is one image build that runs Lando's own install command, then fails if an extension does not load, loads at another version, calls a function PHP does not have, or makes PHP print a startup warning. `<version>:all` builds every extension that PHP version supports in one image, and Xdebug in another. It also compares the extensions the image loads before that with the table in `php-extension-catalog.ts`.
+Each argument is one image build that runs Lando's own install command, then fails if an extension does not load, loads at another version, calls a function PHP does not have, or makes PHP print a startup warning. `<php>:all` builds every extension that PHP version supports in one image, and Xdebug in another. It also compares the extensions the image loads before that with the table in `php-extension-catalog.ts`.
 
-`--changed-since` builds the pins your branch changed since it left that revision. If the recipes, the install command, or Lando's PHP layer changed, it also builds everything on the oldest, default, and newest PHP versions. A recipe change that affects only another version isn't covered by that, so name that build yourself. The `php-extension-builds-linux-x64` CI job runs `--changed-since` on every `providers` pull request, and builds nothing when nothing about PHP extensions changed. On a push to `main` it covers only the last commit, so the nightly job below is what checks merged changes together.
+A target builds on the Debian suite of Lando's stock image for that PHP version. To build on another suite, add it after the version: `<php>-<suite>:<extensions>`, where `<suite>` is `bookworm` or `trixie`. Stock images use Bookworm, so a `-trixie` target is the only build that runs the install command on Debian Trixie.
+
+`--changed-since` builds the pins your branch changed since it left that revision. If the recipes, the install command, Lando's PHP layer, or Xdebug's build step changed, it also builds everything on the oldest, default, and newest PHP versions, each on its stock suite and on Trixie. A recipe change that affects only another version isn't covered by that, so name that build yourself. The `php-extension-builds-linux-x64` CI job runs `--changed-since` on every `providers` pull request, and builds nothing when nothing about PHP extensions changed. On a push to `main` it covers only the last commit, so the nightly job below is what checks merged changes together.
 
 The daily `php-extensions-bump` workflow builds only changed pins, on Linux x64 and Linux arm64 runners, before it opens or updates the PR. It does not auto-merge. If a new release does not build on one PHP version, the workflow fails and files a `php-extensions-bump automation failure` issue. Record that release under `broken` in the pins file, as `"<extension>": { "<php version>": "<release>" }`, in a normal PR. The updater then keeps the current pin for that PHP version until PECL has something newer.
 

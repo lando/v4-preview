@@ -368,6 +368,8 @@ If a value doesn't change after a restart, look for a later override. Run `lando
     <Step name="official-image">
       <Run command="lando app:config:set services.appserver.image php:8.4-fpm-bookworm" />
       <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Run command="lando app:config:set services.appserver.image docker.io/library/php:8.4-fpm-trixie" />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
     </Step>
   </Scenario>
 
