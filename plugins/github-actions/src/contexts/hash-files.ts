@@ -8,7 +8,7 @@ import { expressionDataFromUnknownSync } from "../language/expressions.ts";
 
 // Host-authored immutable digest facts only. This module never reads files and
 // cannot attest root canonicalization, no-follow acquisition, or replacement safety.
-// An IO capture service proving those properties is still gated.
+// The separate host capture adapter verifies them before supplying these facts.
 export interface HashCatalogueInput {
   readonly authorization: "explicit";
   readonly canonicalRoot: string;
@@ -21,16 +21,17 @@ export interface HashCatalogueInput {
   }[];
 }
 export interface HashFilesResolver {
-  readonly ioCapture: "gated";
+  readonly ioCapture: "gated" | "captured";
   readonly resolve: (patterns: readonly string[]) => string;
   readonly function: FunctionDefinition;
 }
-const safeRelative = (path: string) =>
+export const safeRelative = (path: string) =>
   path.length > 0 &&
   path.length <= 2048 &&
   !/^(?:\/|[a-z]:)/iu.test(path) &&
   !/[\p{Cc}\p{Cf}\\:*?[\]{}]/u.test(path) &&
   path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+export const maxHashBytes = 64 * 1024 * 1024;
 export const admitHashCatalogue = (
   input: HashCatalogueInput,
   source: LanguageSource,
@@ -49,6 +50,7 @@ export const admitHashCatalogue = (
         throw eventError("event-invalid", source);
       const caseSensitive = input.caseSensitive;
       const paths = new Set<string>();
+      const identities = new Set<string>();
       let bytes = 0;
       const files = input.files
         .map((file) => {
@@ -61,12 +63,14 @@ export const admitHashCatalogue = (
             file.size < 0 ||
             typeof file.identity !== "string" ||
             !file.identity ||
+            identities.has(file.identity) ||
             file.identity.length > 256
           )
             throw eventError("event-invalid", source);
           paths.add(path);
+          identities.add(file.identity);
           bytes += file.size;
-          if (bytes > 64 * 1024 * 1024) throw eventError("event-limit", source);
+          if (bytes > maxHashBytes) throw eventError("event-limit", source);
           return Object.freeze({ path, sha256: file.sha256 });
         })
         .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));

@@ -1,6 +1,6 @@
 import * as data from "@actions/expressions/data/index";
 import type { FunctionDefinition } from "@actions/expressions/funcs/info";
-import { UnavailableContext } from "../language/errors.ts";
+import { ExpressionLimit, UnavailableContext } from "../language/errors.ts";
 import { expressionDataFromUnknownSync } from "../language/expressions.ts";
 
 export const statuses = ["success", "failure", "cancelled", "skipped"] as const;
@@ -41,17 +41,15 @@ const jobStatus = (snapshot: StatusSnapshot): StatusValues => {
           : undefined,
   };
 };
-const unknownStep = { cancelled: undefined, success: undefined, failure: undefined } as const;
 const stepStatus = (snapshot: StatusSnapshot): StatusValues => {
-  if (snapshot.cancelled === undefined) return unknownStep;
+  const failed = snapshot.previousSteps.some((step) => step.conclusion === "failure");
+  const cancelledStep = snapshot.previousSteps.some((step) => step.conclusion === "cancelled");
+  // An undecided cancellation can suppress a true result but cannot make a false one true.
+  const active = snapshot.cancelled === undefined ? undefined : !snapshot.cancelled;
   return {
     cancelled: snapshot.cancelled,
-    failure: !snapshot.cancelled && snapshot.previousSteps.some((step) => step.conclusion === "failure"),
-    success:
-      !snapshot.cancelled &&
-      !snapshot.previousSteps.some(
-        (step) => step.conclusion === "failure" || step.conclusion === "cancelled",
-      ),
+    failure: failed && active,
+    success: !failed && !cancelledStep && active,
   };
 };
 export const statusValues = (
@@ -60,6 +58,14 @@ export const statusValues = (
 ): StatusValues | undefined => {
   if (snapshot === undefined) return undefined;
   expressionDataFromUnknownSync(snapshot, { limits: { valueNodes: 20000 } });
+  if (
+    (snapshot.cancelled !== undefined && typeof snapshot.cancelled !== "boolean") ||
+    !Array.isArray(snapshot.previousSteps) ||
+    !Array.isArray(snapshot.ancestorJobs) ||
+    snapshot.previousSteps.some((step) => !isStatus(step.outcome) || !isStatus(step.conclusion)) ||
+    snapshot.ancestorJobs.some((job) => job.result !== undefined && !isStatus(job.result))
+  )
+    throw new ExpressionLimit();
   return site === "job.if" ? jobStatus(snapshot) : stepStatus(snapshot);
 };
 /** The status function names whose value the snapshot cannot decide. */

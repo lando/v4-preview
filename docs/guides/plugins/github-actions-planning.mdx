@@ -321,9 +321,16 @@ number for a number, one of the listed options for a choice. Missing inputs take
 their defaults. Here `dry_run=false` makes `publish` run. With the default
 `dry_run: true`, `publish` shows `skipped: condition is false`. An input that
 does not fit its type, an undeclared input, or a missing required input stops
-the command with `input-invalid` and the input's name.
+the command with `input-invalid` and the input's name. Check the location in
+`remediation`. It points to the input declaration or, for an unknown name,
+to the trigger.
 
-For `workflow_call`, declared `required` secrets appear under `requiredSecrets`
+For `workflow_call`, pass the called workflow's inputs with `--input`.
+If you supply the caller's event with `--event-path`, conditions can read
+that payload through `github.event`. Its `github.event.inputs` belong to
+the caller and stay separate from the called workflow's `inputs`.
+
+Declared `required` secrets for `workflow_call` appear under `requiredSecrets`
 in the JSON report. They are what a caller must grant; the plan never asks for
 their values.
 
@@ -632,9 +639,12 @@ an axis. Adding more `exclude` rules won't reduce that count.
 
 Only the `github` facts the event supplies are known: `event_name`, the ref
 fields when you pass a ref, `base_ref`, `event.action`, `event.inputs`,
-`event.schedule`, and the payload you pass. Outside pull requests, `head_ref`
-and `base_ref` are empty, as they are on GitHub. `vars` holds only the names you
-pass with `--var`. Everything else is unknown, never an empty string, unless you
+`event.schedule`, and the payload you pass. For pull requests, `pull_request.head.ref`
+sets `github.head_ref` and branch filters use `pull_request.base.ref`.
+Pushes, manual dispatches and schedules have empty `head_ref` and `base_ref`.
+For a called workflow, the caller's event name and ref fields stay unknown.
+
+`vars` holds only the names you pass with `--var`. Everything else is unknown, never an empty string, unless you
 assume it. The `event.vars` field lists the names you supplied, never their
 values.
 

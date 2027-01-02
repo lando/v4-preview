@@ -25,9 +25,11 @@ const scalar = (token: TemplateToken | undefined): string | number | boolean | u
     : isString(token) || isBoolean(token) || isNumber(token)
       ? token.value
       : undefined;
-const mappingEntries = (token: TemplateToken | undefined): readonly [string, MappingToken | undefined][] =>
+const mappingEntries = (
+  token: TemplateToken | undefined,
+): readonly [string, MappingToken | undefined, TemplateToken][] =>
   token !== undefined && isMapping(token)
-    ? [...token].map(({ key, value }) => [key.toString(), isMapping(value) ? value : undefined])
+    ? [...token].map(({ key, value }) => [key.toString(), isMapping(value) ? value : undefined, key])
     : [];
 const inputType = (value: string | number | boolean | undefined): InputDefinition["type"] =>
   value === "boolean" || value === "number" || value === "choice" || value === "environment"
@@ -53,12 +55,13 @@ const trigger = (name: string, key: TemplateToken, settings: TemplateToken | und
     };
   if (name !== "workflow_dispatch" && name !== "workflow_call") return result;
   const inputs = Object.fromEntries(
-    mappingEntries(fields?.find("inputs")).map(([input, definition]): [string, InputDefinition] => {
+    mappingEntries(fields?.find("inputs")).map(([input, definition, inputKey]): [string, InputDefinition] => {
       const fallback = scalar(definition?.find("default"));
       const options = definition?.find("options");
       return [
         input,
         {
+          source: tokenSource(inputKey, file),
           type: inputType(scalar(definition?.find("type"))),
           required: scalar(definition?.find("required")) === true,
           ...(fallback === undefined ? {} : { default: fallback }),
