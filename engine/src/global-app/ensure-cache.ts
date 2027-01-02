@@ -33,7 +33,7 @@ import { DateTime, Effect, Option } from "effect";
 import { bundledPluginModules } from "../composition.ts";
 import { APP_LOCK_HOLDERS_ENV } from "../operations/app-mutation-lock.ts";
 import { GlobalPluginManifests } from "../plugins/global-manifests.ts";
-import { GlobalConfigSources } from "../services/config.ts";
+import { GlobalConfigSources } from "../services/config-observations.ts";
 import { readGlobalResolution } from "./resolution.ts";
 
 export interface GlobalEnsureInputs {
