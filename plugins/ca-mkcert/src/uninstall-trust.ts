@@ -104,14 +104,25 @@ const nssRemoval = async ({ platform, access }: Host, pem: string): Promise<Read
           ];
         }
         const nickname = quote(store.label);
-        if (database.dir === SYSTEM_NSS_DATABASE)
-          return [run(`sudo certutil -D -d sql:${database.dir} -n ${nickname}`)];
+        // `certutil -D` deletes one trust record. NSS still trusts a chain that includes the CA through
+        // a second one, so clear that one first.
+        const both = store.legacy !== "missing" && store.modern !== "missing";
+        const clearLegacy = (certutil: string, dir: string) =>
+          both ? `${certutil} -M -d ${dir} -n ${nickname} -t ,, && ` : "";
+        if (database.dir === SYSTEM_NSS_DATABASE) {
+          const dir = `sql:${database.dir}`;
+          return [
+            run(
+              `${clearLegacy("sudo env NSS_TRUST_TYPE=NSS certutil", dir)}sudo certutil -D -d ${dir} -n ${nickname}`,
+            ),
+          ];
+        }
         // Keep Snap's `current` link: the user may run this after a refresh moved it to a new revision.
         const cert = quote(posix.join(database.dir, "cert9.db"));
         const key = quote(posix.join(database.dir, "key4.db"));
         return [
           run(
-            `(db=$(mktemp -d) && trap 'rm -r "$db"' EXIT && ln -s ${cert} "$db/cert9.db" && ln -s ${key} "$db/key4.db" && certutil -D -d "sql:$db" -n ${nickname})`,
+            `(db=$(mktemp -d) && trap 'rm -r "$db"' EXIT && ln -s ${cert} "$db/cert9.db" && ln -s ${key} "$db/key4.db" && ${clearLegacy("NSS_TRUST_TYPE=NSS certutil", '"sql:$db"')}certutil -D -d "sql:$db" -n ${nickname})`,
           ),
         ];
       }

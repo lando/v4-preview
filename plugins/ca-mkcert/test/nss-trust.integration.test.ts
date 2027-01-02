@@ -115,8 +115,10 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
     const root = await mkdtemp(join(tmpdir(), "lando-nss-live-"));
     try {
       const pem = join(root, "rootCA.pem");
+      const leaf = join(root, "leaf.pem");
       const passwordFile = join(root, "test-password");
       await writeFile(pem, ROOT);
+      await writeFile(leaf, TEST_CERTIFICATES.contract.certificate);
       await writeFile(passwordFile, "fixture-password\n");
       const bin = join(root, "bin");
       await mkdir(bin);
@@ -235,6 +237,14 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
             if (label === QUOTED_LABEL) {
               await removePrintedEntry(exec, home, root);
               expect(await list(dir)).not.toContain(QUOTED_LABEL);
+            }
+            if (entry.name === "both" || entry.name === "modern-only") {
+              // `certutil -L` stops listing the CA even while a leftover trust record still works.
+              const chain = async () =>
+                (await exec(["vfychain", "-d", `sql:${dir}`, "-u", "1", "-a", leaf, "-a", pem])).stderr;
+              expect(await chain(), entry.name).toContain("Chain is good!");
+              await removePrintedEntry(exec, home, root);
+              expect(await chain(), entry.name).toContain("Chain is bad!");
             }
           }
           const sharedDb = join(shared, ".pki", "nssdb");

@@ -419,6 +419,26 @@ describe("local CA uninstall step", () => {
     expect(step.detail).toContain(databaseFile(xdg));
   });
 
+  test("linux uninstall clears a second trust record that certutil -D would leave behind", async () => {
+    await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);
+    const home = join(dir, "home");
+    const database = join(home, ".pki", "nssdb");
+    const env = { CAROOT: caroot, HOME: home, PATH: "" };
+    const modern = {
+      nickname: NICKNAME,
+      pem: TEST_CERTIFICATES.rootA,
+      trust: "C,,",
+      trustRecord: "pkcs11",
+    } as const;
+    writeNssFixture(database, [modern]);
+    expect((await plan("linux", { env })).detail).not.toContain("certutil -M");
+
+    writeNssFixture(database, [modern, { ...modern, trustRecord: "nss" }]);
+    expect((await plan("linux", { env })).detail).toMatch(
+      /NSS_TRUST_TYPE=NSS certutil -M .* && certutil -D /u,
+    );
+  });
+
   test.skipIf(process.platform === "win32")(
     "uninstall finds a second Chromium database with in-scope file links",
     async () => {
