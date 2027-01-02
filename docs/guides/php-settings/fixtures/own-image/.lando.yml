@@ -1,0 +1,15 @@
+name: php-own-image
+services:
+  appserver:
+    type: php:8.4
+    via: cli
+    command: ["sleep", "infinity"]
+    build:
+      context: ./docker
+      dockerfile: Dockerfile
+    ini:
+      memory_limit: 222M
+    configFiles:
+      php: ./php.ini
+  inbox:
+    type: mailpit

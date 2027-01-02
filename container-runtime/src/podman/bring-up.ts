@@ -3080,10 +3080,11 @@ export const prepareEphemeralServiceRun = Effect.fn("RuntimeProvider.prepareEphe
   if (Result.isFailure(lowering)) return yield* loweringStartFailure(deps, service, lowering.failure);
   const lowered = lowering.success;
   const createUser = target.user ?? (yield* resolvedCreateUser(deps, lowered.user, image.config?.user));
-  const environment = {
-    ...withPathEntries(service, serviceEnvironment, image.config?.environment),
-    ...command.env,
-  };
+  const environment = withPathEntries(
+    service,
+    { ...serviceEnvironment, ...command.env },
+    image.config?.environment,
+  );
   const built = yield* Effect.try({
     try: () =>
       buildServiceCreateRequest(plan, service, lowered, {

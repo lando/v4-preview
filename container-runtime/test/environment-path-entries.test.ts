@@ -28,7 +28,7 @@ for (const dialect of [libpodLifecycleDialect, dockerLifecycleDialect])
     { name: "another variable", image: ["APP_PATH_OLD=/old"], expected: ":/lando" },
     { name: "a path", image: ["APP_PATH=:/image=1"], expected: ":/image=1:/lando" },
     { name: "an empty value", image: ["APP_PATH="], expected: "/lando" },
-    { name: "the same directory", image: ["APP_PATH=/lando/:/image"], expected: "/lando/:/image" },
+    { name: "the same directory", image: ["APP_PATH=/lando:/image"], expected: "/lando:/image:/lando" },
   ])(`${dialect.engine}: adds to an image that sets $name, with one image read`, async (scenario) => {
     const service = servicePlan({ extensions: entries });
     const plan = planFor(service);

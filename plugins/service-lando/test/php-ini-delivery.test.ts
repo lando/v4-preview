@@ -76,10 +76,14 @@ describe("where PHP ini files go", () => {
     expect(scanDir(plan, [])).toBeUndefined();
   });
 
-  test("stock leaves an authored scan path alone", async () => {
-    const plan = await planWeb({ ...all, environment: { PHP_INI_SCAN_DIR: ":/custom" } }, { mail });
-    expect(iniFiles(plan)).toEqual(filesIn(STOCK));
-    expect(scanDir(plan)).toBe(":/custom");
+  test.each([
+    { name: "environment", input: { environment: { PHP_INI_SCAN_DIR: "/custom" } }, composed: "/custom" },
+    { name: "env_file", input: () => ({ env_file: [join(root, "custom.env")] }), composed: ":/from/file" },
+  ])("stock reads them last after a scan path that $name sets", async ({ input, composed }) => {
+    const authored = typeof input === "function" ? input() : input;
+    const plan = await planWeb({ ...all, ...authored }, { mail });
+    expect(iniFiles(plan)).toEqual(filesIn(LANDO));
+    expect(scanDir(plan)).toBe(`${composed}:${LANDO}`);
   });
 
   describe.each(authorOwned)("%j", (runtime) => {
@@ -118,7 +122,7 @@ describe("an authored PHP_INI_SCAN_DIR on the author's own image", () => {
     { name: "a directory list", value: ":/custom", composed: `:/custom:${LANDO}` },
     { name: "a path without the image's directory", value: "/custom", composed: `/custom:${LANDO}` },
     { name: "an empty value, which scans nothing", value: "", composed: LANDO },
-    { name: "Lando's directory", value: `${LANDO}/:/after`, composed: `${LANDO}/:/after` },
+    { name: "Lando's directory", value: `${LANDO}:/after`, composed: `${LANDO}:/after:${LANDO}` },
   ];
   const deliveries = [
     { by: "ini", input: { ini }, services: {} },
@@ -179,7 +183,7 @@ describe("mounts over Lando's directory on the author's own image", () => {
     await expect(planWeb({ image, mounts: [`./php:${LANDO}`] })).resolves.toBeDefined();
   });
 
-  test("leaves the official image's own directory to the author", async () => {
+  test("leaves PHP's stock directory to the author on an author's own image", async () => {
     const plan = await planWeb({ image, ini, mounts: [`./php:${STOCK}`] });
     expect(iniFiles(plan)).toEqual([`${LANDO}/zzz-landofile.ini`]);
   });

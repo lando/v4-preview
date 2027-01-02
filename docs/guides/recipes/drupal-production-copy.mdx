@@ -19,7 +19,7 @@ lando app:config:set services.inbox '{"type":"mailpit"}' --type json
 lando start
 ```
 
-Start installs `msmtp` in `appserver` and points PHP's `sendmail_path` at `inbox`. See [Capture outgoing mail](./drupal-workflow.mdx#capture-outgoing-mail) for the inbox URL.
+Start points PHP's `mail()` in `appserver` at `inbox`. See [Capture outgoing mail](./drupal-workflow.mdx#capture-outgoing-mail) for the inbox URL.
 
 ## Snapshot your local database
 
@@ -158,7 +158,7 @@ lando db:snapshots:prune --recovery --keep-latest 0 --yes
     <Step name="mail">
       <Run command={`lando app:config:set services.inbox '{"type":"mailpit"}' --type json`} />
       <Run command="lando start" />
-      <Verify command={`lando exec appserver -- php -r 'echo ini_get("sendmail_path");'`} expect={{ stdout: { regex: "--host=inbox" } }} />
+      <Verify command={`lando exec appserver -- php -r 'echo ini_get("sendmail_path");'`} expect={{ stdout: { regex: "--host inbox --port 1025" } }} />
     </Step>
     <Hidden reason="Stand in for the production server: run the documented Drush dump to stdout, keep it in appserver outside the /app mount, then change the local site so the import is visible. It runs after the Mailpit start, which recreates appserver">
       <Step name="production-dump">

@@ -108,7 +108,7 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
   });
   if (packages !== undefined) ctx.addBuildStep(packages);
   if (hasPhpIniFiles(service)) {
-    const directory = phpIniDirectory(policy);
+    const directory = phpIniDirectory(policy, service.environment);
     scanPhpIniDirectory(ctx, directory);
     addPhpConfigFileMount(ctx, directory);
     const iniMount = phpIniMount(service.ini, directory, ctx.authoredMounts);

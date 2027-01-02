@@ -1385,8 +1385,8 @@
       "digest": "76e12c758bc59d6b5e594af9e527d0a95887844f37cfd84ee51e3ce7f7253698"
     },
     {
-      "fixture": "docs/guides/mailpit/fixtures/replacement-sender",
-      "digest": "6ce6cd05dd229e2d1433cab415c96c224011d7be6101fd60f61bf27d17b76ab8"
+      "fixture": "docs/guides/mailpit/fixtures/own-image-sender",
+      "digest": "b6c09e973c56888e76f8dc156cee3753bae0ceba20412d64873bac7a057f193f"
     },
     {
       "fixture": "docs/guides/mailpit/fixtures/selected-php",
@@ -1842,6 +1842,10 @@
         "status": "invalid",
         "tag": "LandofileValidationError"
       }
+    },
+    {
+      "fixture": "docs/guides/php-settings/fixtures/own-image",
+      "digest": "628eef1f3dfdda585f87bef158d8d5f071046dfce14e1df94479536ace86b508"
     },
     {
       "fixture": "docs/guides/php-settings/fixtures/php-ini-build",

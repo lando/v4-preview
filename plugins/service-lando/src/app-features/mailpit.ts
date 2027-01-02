@@ -46,8 +46,9 @@ export const mailpitWireFeature: AppFeatureDefinition = {
             remediation: `Split the PHP services between them: list the senders of each in services.${other}.mailFrom and services.${mail.serviceName}.mailFrom, or set one of them to false.`,
           });
         }
-        const directory = phpIniDirectory(yield* readPhpRuntimePolicy(sender.service, ctx.featureId));
         const config = sender.service.normalizedConfig;
+        const policy = yield* readPhpRuntimePolicy(sender.service, ctx.featureId);
+        const directory = phpIniDirectory(policy, config.environment);
         const host = mail.serviceName;
         const mount = yield* Effect.try({
           try: () => phpMailMount({ directory, sender: name, config, mail: { host, port } }),

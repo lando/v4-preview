@@ -8,9 +8,7 @@ import { Schema } from "effect";
  */
 export const ENVIRONMENT_PATH_ENTRIES_EXTENSION_KEY = "@lando/core/environment-path-entries";
 
-export const EnvironmentPathEntries = Schema.Record(Schema.String, Schema.String);
-
-type PathEntriesService = Pick<ServicePlan, "environment" | "extensions">;
+const EnvironmentPathEntries = Schema.Record(Schema.String, Schema.String);
 
 export const environmentPathEntries = ({
   extensions,
@@ -20,19 +18,16 @@ export const environmentPathEntries = ({
 };
 
 /** The variables whose list starts from the image's value, because the plan sets none. */
-export const imagePathVariables = (service: PathEntriesService): ReadonlyArray<string> =>
+export const imagePathVariables = (
+  service: Pick<ServicePlan, "environment" | "extensions">,
+): ReadonlyArray<string> =>
   Object.keys(environmentPathEntries(service) ?? {}).filter(
     (name) => !Object.hasOwn(service.environment, name),
   );
 
 /** An unset list becomes an empty entry, which means the program's built-in path. An empty one names nothing. */
-const withEntry = (list: string | undefined, entry: string): string => {
-  if (list === "") return entry;
-  const entries = (list ?? "").split(":");
-  return entries.some((existing) => existing.replace(/\/+$/u, "") === entry)
-    ? entries.join(":")
-    : [...entries, entry].join(":");
-};
+const withEntry = (list: string | undefined, entry: string): string =>
+  list === "" ? entry : `${list ?? ""}:${entry}`;
 
 const imageValue = (environment: ReadonlyArray<string>, name: string): string | undefined =>
   environment.find((variable) => variable.startsWith(`${name}=`))?.slice(name.length + 1);

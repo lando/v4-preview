@@ -30,8 +30,8 @@ export const withoutApacheSettings = (patch: V4Wire, inherited: V4Wire): V4Wire 
 };
 
 /**
- * Lando 4 installs `extensions` only in its own PHP image; an app's own image brings the ones it needs. There
- * PHP reads `configFiles.php` after a mounted settings file, so a later file's mount takes its place.
+ * Lando 4 installs `extensions` only in its own PHP image; an app's own image brings the ones it needs. A later
+ * PHP settings mount at Lando 3's path replaces an earlier `configFiles.php`.
  */
 export const withoutPhpImageSettings = (patch: V4Wire, inherited: V4Wire): V4Wire | undefined => {
   const { build = inherited.build, image = inherited.image, type = inherited.type } = patch;

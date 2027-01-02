@@ -189,7 +189,7 @@ services:
     type: mailpit
 ```
 
-Lando installs `msmtp` in `appserver` and points PHP's `sendmail_path` at it, so `wp_mail()` lands in Mailpit. Start, send a test message, and get the inbox URL:
+Lando points PHP's `mail()` in `appserver` at it, so `wp_mail()` lands in Mailpit. Start, send a test message, and get the inbox URL:
 
 ```sh
 lando start
