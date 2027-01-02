@@ -757,7 +757,7 @@
     },
     {
       "fixture": "docs/guides/db-creds-apply/fixtures/postgres-gated-client",
-      "digest": "59d0e47289e29f847bf2a89c4db9418d6e90238d3185c5720bca4f546d6a6c51"
+      "digest": "c0d0097b82d9f7a5f55e50c74de9279cf89c8e64399ed99186d6300444eb2a5d"
     },
     {
       "fixture": "docs/guides/db-creds-apply/fixtures/postgres",

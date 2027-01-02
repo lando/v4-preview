@@ -32,15 +32,19 @@ services:
       PGUSER: "{{ services.db.creds.user }}"
       PGPASSWORD: "{{ services.db.creds.password }}"
       PGCONNECT_TIMEOUT: "5"
+    readiness: test -f /tmp/boot-select
     entrypoint: [/bin/sh, -c]
     command:
       - |
-        psql -X -w -h db -d credential_demo -tAc 'SELECT 2616;' >/tmp/boot-select 2>&1
-        printf 'boot-select status=%s\n' "$?" >>/tmp/boot-select
+        {
+          psql -X -w -h db -d credential_demo -tAc 'SELECT 2616;'
+          printf 'boot-select status=%s\n' "$?"
+        } >/tmp/boot-select.tmp 2>&1 || exit 1
+        mv /tmp/boot-select.tmp /tmp/boot-select || exit 1
         exec sleep infinity
 ```
 
-The `client` service stands in for your app. It waits for `db` to be healthy, runs one query when it boots, and saves the output and exit status in `/tmp/boot-select`.
+The `client` service stands in for your app. It waits for `db` to be healthy and runs one query when it boots. Its readiness check waits for the complete output and exit status in `/tmp/boot-select`, so you can inspect the first connection's result as soon as `lando start` finishes.
 
 Start the app, read the result of that boot query, and add a marker row before you change the password:
 
