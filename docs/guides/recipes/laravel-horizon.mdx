@@ -98,10 +98,10 @@ This first full start brings up the worker. Wait until `horizon:status` reports 
 ## Open the dashboard
 
 ```sh
-lando info
+lando open --path /horizon
 ```
 
-Open `/horizon` on the `appserver` URL that `lando info` prints, for example `https://horizon-demo.lndo.site/horizon`. That URL already includes the port when Lando falls back to one such as `:8443`. The dashboard reports the same supervisor status as `lando artisan horizon:status`, so check that instead of a fixed worker count.
+That opens the dashboard on `appserver`, for example at `https://horizon-demo.lndo.site/horizon`. The dashboard reports the same supervisor status as `lando artisan horizon:status`, so check that instead of a fixed worker count.
 
 `APP_ENV=local` permits dashboard access without a login. Keep this app local; configure Horizon's authorization gate before exposing it to others. Both PHP services read the shared `.env`; a variable set under a service's `environment` takes precedence over it.
 

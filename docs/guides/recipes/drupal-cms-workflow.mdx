@@ -50,7 +50,7 @@ lando composer --version
 lando mariadb -e 'SELECT 1 AS ok;'
 ```
 
-Open the site with `lando open`, or print its URL with `lando open --print`. The front page and `/user/login` should both render with HTTP 200. On the default Apache stack, confirm that from inside `appserver`, independent of the proxy:
+Open the site with `lando open` and its login page with `lando open --path /user/login`. Add `--print` to print the URL instead. Both pages should render with HTTP 200. On the default Apache stack, confirm that from inside `appserver`, independent of the proxy:
 
 ```sh
 lando exec appserver -- curl --fail --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' http://127.0.0.1/

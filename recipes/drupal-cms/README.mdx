@@ -50,10 +50,10 @@ The first start also installs Drupal Coder and PHPStan and writes `phpcs.xml.dis
 
 ```sh
 lando open
-lando open --print
+lando open --path /user/login
 ```
 
-`lando open` launches the current app URL in your browser; `--print` just prints it. The front page and `/user/login` should both render with HTTP 200. On the default Apache stack, check both pages from inside `appserver`, without a browser or the proxy:
+`lando open` launches the current app URL in your browser, and `--path` opens a page under it. Add `--print` to print the URL instead. Both pages should render with HTTP 200. On the default Apache stack, check both pages from inside `appserver`, without a browser or the proxy:
 
 ```sh
 lando exec appserver -- curl --fail --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' http://127.0.0.1/

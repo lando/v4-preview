@@ -99,7 +99,7 @@ lando start
 lando info
 ```
 
-Open the `web` URL from `lando info`, and add `/api/hello` to see the JSON. If a fallback port such as `:8443` shows in the URL, keep it.
+Open the `web` URL from `lando info`. Run `lando open --path /api/hello` to see the JSON.
 
 `:node-install-run` runs `npm install` and then the `dev` script each time the container starts. Commit `.lando.yml` along with the package files, and a fresh clone of the project serves on its first `lando start`. When `lando stop` stops `web`, Nuxt gets the stop signal even though npm started it; see [Stop a service cleanly](./stop-cleanly.mdx). The `readiness` probe is why `lando start` reports `web` as ready only after Nuxt has built and answered, not when the process begins.
 
