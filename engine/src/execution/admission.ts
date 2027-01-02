@@ -1,9 +1,9 @@
 import type { ResolvedAppTarget } from "@lando/landofile/app-resolution";
 import { hostPathIsAbsolute } from "@lando/paths/host-directory";
-import type { App } from "@lando/sdk/app";
+import type { App, ExecAppOptions } from "@lando/sdk/app";
 import { ExecutionPolicyError, ExecutionSessionClosedError } from "@lando/sdk/errors";
 import type { ExecutionPolicy } from "@lando/sdk/execution";
-import type { SecretFileSource, ServicePlan } from "@lando/sdk/schema";
+import type { AppliedAppPlan, SecretFileSource, ServicePlan } from "@lando/sdk/schema";
 import type { ExecTarget, RuntimeProviderShape, ToolingEngine } from "@lando/sdk/services";
 import { Cause, Context, Effect } from "effect";
 
@@ -54,9 +54,16 @@ export const makeHostDecision = (
 };
 
 /** Each check sees the actual objects reaching that receiver. IDs alone cannot establish ownership. */
-type ServiceIntent =
+export type ServiceIntent =
   | { readonly kind: "handle"; readonly handle: App; readonly target: ResolvedAppTarget }
-  | { readonly kind: "app"; readonly target: ResolvedAppTarget }
+  | { readonly kind: "app"; readonly target: ResolvedAppTarget; readonly options: ExecAppOptions }
+  | {
+      readonly kind: "provider" | "placement";
+      readonly target: ResolvedAppTarget;
+      readonly service: ServicePlan;
+      readonly provider: RuntimeProviderShape;
+      readonly applied?: AppliedAppPlan | undefined;
+    }
   | {
       readonly kind: "tooling";
       readonly tool: string;
@@ -68,6 +75,8 @@ type ServiceIntent =
     }
   | {
       readonly kind: "dispatch";
+      readonly phase: "prepare" | "subscribe";
+      readonly command: readonly string[];
       readonly provider: RuntimeProviderShape;
       readonly target: ExecTarget;
       readonly service: ServicePlan;
@@ -128,7 +137,7 @@ const serviceDenied = () =>
  * Neither an operation grant nor a matching mutable target proves ownership. */
 export const makeServiceDecision = (
   policy: Pick<ExecutionPolicy, "operations" | "mutableEnvironments">,
-  live: Effect.Effect<void, ExecutionSessionClosedError>,
+  live: Effect.Effect<void, AdmissionError>,
   verify?: (intent: ServiceIntent) => "owned" | "borrowed" | undefined,
 ) => {
   const permitted = policy.operations.includes("service");

@@ -12,6 +12,7 @@ import { REDACTED } from "@lando/sdk/secrets";
 import { EventService, RuntimeCwd } from "@lando/sdk/services";
 import { Cause, Context, DateTime, Deferred, Effect, Exit, Fiber, Schema, Scope, type Tracer } from "effect";
 import { ExecutionAdmission, makeHostDecision, makeServiceDecision } from "../execution/admission.ts";
+import { type IssuedExec, issuedExecCall } from "../execution/issued-exec.ts";
 import { pinExecutionRoots } from "../execution/roots.ts";
 import {
   type SessionCredential,
@@ -71,6 +72,7 @@ const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
   snapshot: ReturnType<typeof snapshotPolicy>,
   seeds: readonly SessionCredential[],
   handle: (input: Input) => Effect.Effect<A, E, R>,
+  issued: ReturnType<typeof issuedExecCall> | undefined,
 ) {
   yield* requireIndependent();
   const { executionRoots, grants, references, unsupportedLimits, capacity, policyCapacity } = snapshot;
@@ -165,7 +167,7 @@ const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
     const live: Effect.Effect<void, ExecutionSessionClosedError> = Effect.flatMap(
       ExecutionAdmission,
       (current) =>
-        isOpen() && scope.state._tag !== "Closed" && current === decision
+        isOpen() && scope.state._tag !== "Closed" && current === decision && (!issued || issued.open())
           ? Effect.void
           : Effect.fail(closed()),
     );
@@ -178,16 +180,21 @@ const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
           remediation: "Grant the exact reference before opening the execution owner.",
         });
     });
-    // Values already delivered can travel through preparation before final host dispatch.
+    // Values already delivered can travel through preparation before final dispatch.
     const recheck = Effect.gen(function* () {
       yield* live;
       if (used.size) yield* credentials.check(used);
     });
+    const verify = issued?.claim();
+    if (issued && !verify)
+      return yield* new ExecutionPolicyError({
+        message: "The issued execution call was already consumed.",
+        remediation: "Use a new authorized invocation.",
+      });
     const decision: NonNullable<Context.Service.Shape<typeof ExecutionAdmission>> = Object.freeze({
       ...makeHostDecision(grants.operations, recheck, sourceDirectory),
       authorizeSecret,
-      // No environment verifier until retained ownership is established.
-      authorizeService: makeServiceDecision(grants, live),
+      authorizeService: makeServiceDecision(grants, recheck, verify),
     });
     credentials.bind(decision, used, live);
     return yield* live.pipe(
@@ -312,14 +319,16 @@ const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
   };
 });
 
-/** Private handler only. No environment is bound to this owner. */
+/** Private handler only. Without an issued call, no service is authorized. */
 export const retainExecutionOwner = <Input, A, E, R>(
   options: typeof ExecutionSessionOptions.Type,
   handle: (input: Input) => Effect.Effect<A, E, R>,
   seeds: readonly SessionCredential[] = [],
+  issued?: IssuedExec,
 ) =>
   makeExecutionOwner(
     snapshotPolicy(options),
     seeds.map(({ value, expiresAt }) => ({ value, expiresAt })),
     handle,
+    issued && issuedExecCall(issued),
   );

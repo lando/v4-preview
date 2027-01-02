@@ -141,7 +141,14 @@ export const execServiceCommand = Effect.fn("AppOperation.execServiceCommand")(f
   sink: Option.Option<StreamFrameSinkShape>,
 ) {
   const { provider, target, service, options } = input;
-  const intent = { kind: "dispatch" as const, provider, target, service };
+  const intent = {
+    kind: "dispatch",
+    phase: "prepare",
+    provider,
+    target,
+    service,
+    command: options.command,
+  } as const;
   const admission = yield* authorizeService(intent);
   const host = yield* HostExecutionDefaults;
   const tty = inheritTty(options);
@@ -175,7 +182,9 @@ export const execServiceCommand = Effect.fn("AppOperation.execServiceCommand")(f
     admission === undefined
       ? provider.execStream(target, spec)
       : Stream.unwrap(
-          authorizeService(intent, admission).pipe(Effect.map(() => provider.execStream(target, spec))),
+          authorizeService({ ...intent, phase: "subscribe" }, admission).pipe(
+            Effect.map(() => provider.execStream(target, spec)),
+          ),
         );
   const { containerEnded, ...result } = yield* collectExecStream(stream, sink, {
     signal: options.signal,
@@ -191,17 +200,19 @@ export const execApp = Effect.fn("AppOperation.exec")(function* (
   appTarget?: ResolvedAppTarget,
 ): Effect.fn.Return<ExecAppResult, ExecAppError, ExecAppServices> {
   const admission = yield* authorizeService(
-    appTarget?.plan === undefined ? undefined : { kind: "app", target: appTarget },
+    appTarget?.plan === undefined ? undefined : { kind: "app", target: appTarget, options },
   );
   yield* preflightEnvironment(options.env);
   const landofileService = yield* LandofileService;
   const registry = yield* RuntimeProviderRegistry;
 
   let plan: AppPlanBase;
-  let landofile: LoadScopedLandofile;
+  let landofile: LoadScopedLandofile | undefined;
   if (appTarget?.plan !== undefined) {
     plan = appTarget.plan;
-    landofile = appTarget.landofile ?? (yield* loadUserLandofileAt(landofileService, appTarget.root));
+    landofile = appTarget.landofile;
+    if (!landofile && admission === undefined)
+      landofile = yield* loadUserLandofileAt(landofileService, appTarget.root);
   } else {
     ({ plan, landofile } = yield* planExistingApp);
   }
@@ -242,7 +253,11 @@ export const execApp = Effect.fn("AppOperation.exec")(function* (
   const service = yield* resolveService(split.service, plan);
   yield* registerPlanRedaction(plan);
   const provider = yield* registry.select(plan);
+  if (admission && appTarget)
+    yield* authorizeService({ kind: "provider", target: appTarget, provider, service }, admission);
   const applied = yield* appliedAppPlan(registry, plan);
+  if (admission && appTarget)
+    yield* authorizeService({ kind: "placement", target: appTarget, provider, service, applied }, admission);
   yield* requireOwningEngine(provider, appTarget?.app.kind ?? "user", [applied]);
   const appliedService = Object.values(applied?.services ?? {}).find((entry) => entry.name === service.name);
   if (applied?.provider === plan.provider) yield* publishNodePackageManagerWarning(service, appliedService);
@@ -258,7 +273,7 @@ export const execApp = Effect.fn("AppOperation.exec")(function* (
   };
   // Installation-wide agent forwarding cannot grant host values to a managed invocation.
   let env = options.env;
-  if (admission === undefined) {
+  if (admission === undefined && landofile !== undefined) {
     const hostEnv = (yield* HostExecutionDefaults)?.env ?? process.env;
     const allowlist = yield* resolveAgentEnvForwardAllowlist(landofile.document.agentEnv, hostEnv);
     env = withAgentContextEnv(env, hostEnv, {

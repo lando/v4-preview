@@ -286,12 +286,15 @@ const resolveTarget = (
     }),
   );
 
+export type BoundAppHandle = (...args: [...Parameters<typeof makeAppHandle>, Scope.Closeable]) => App;
+
 /**
  * Captures reusable services for the app handle. The runtime scope owns its
  * managed lifecycle, and scoped methods receive their scope from the caller.
  */
 export const buildAppHandle = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
+  makeHandle?: BoundAppHandle,
 ): Effect.fn.Return<App, never, AppHandleRuntimeServices | Scope.Scope> {
   const runtime = runtimeServiceContext(
     Context.omit(Scope.Scope)(yield* Effect.context<AppHandleRuntimeServices>()),
@@ -300,7 +303,26 @@ export const buildAppHandle = Effect.fnUntraced(function* (
   const handleScope = yield* Scope.fork(runtimeScope, "sequential");
   const lifecycle = yield* makeAppLifecycle(handleScope);
   const { appOperations } = yield* Effect.promise(() => import("@lando/engine/app/operations"));
-  return makeAppHandle(target, runtime, appOperations, lifecycle);
+  return makeHandle === undefined
+    ? makeAppHandle(target, runtime, appOperations, lifecycle)
+    : makeHandle(target, runtime, appOperations, lifecycle, handleScope);
+});
+
+export const resolveBoundApp = Effect.fn("LandoRuntime.resolveApp")(function* (
+  selector?: AppSelector,
+  makeHandle?: BoundAppHandle,
+): Effect.fn.Return<App, AppResolveError, AppHandleRuntimeServices | RuntimeCwd | Scope.Scope> {
+  const normalized = yield* Effect.fromResult(normalizeAppSelector(selector));
+  const cwd = yield* RuntimeCwd;
+  const target = yield* withAppDiscovery(
+    cwd,
+    resolveTarget(
+      normalized.kind === "landofile-path"
+        ? { ...normalized, path: resolve(cwd, normalized.path) }
+        : normalized,
+    ),
+  );
+  return yield* buildAppHandle(target, makeHandle);
 });
 
 /**
@@ -316,18 +338,4 @@ export const buildAppHandle = Effect.fnUntraced(function* (
  * Global ConfigService policy and the process emergency veto remain live at
  * invocation time under their existing semantics; provider status stays live.
  */
-export const resolveApp = Effect.fn("LandoRuntime.resolveApp")(function* (
-  selector?: AppSelector,
-): Effect.fn.Return<App, AppResolveError, AppHandleRuntimeServices | RuntimeCwd | Scope.Scope> {
-  const normalized = yield* Effect.fromResult(normalizeAppSelector(selector));
-  const cwd = yield* RuntimeCwd;
-  const target = yield* withAppDiscovery(
-    cwd,
-    resolveTarget(
-      normalized.kind === "landofile-path"
-        ? { ...normalized, path: resolve(cwd, normalized.path) }
-        : normalized,
-    ),
-  );
-  return yield* buildAppHandle(target);
-});
+export const resolveApp = (selector?: AppSelector) => resolveBoundApp(selector);

@@ -23,6 +23,7 @@ import type {
   StopAppOptions,
   ToolingOptions,
 } from "@lando/sdk/app";
+import type { AbsolutePath } from "@lando/sdk/schema";
 import { createPayloadRedactor } from "@lando/sdk/secrets";
 import type { BuildOrchestrator, RouterService, ShellRunner } from "@lando/sdk/services";
 import { type EnvironmentValueResolver, EventService, Renderer } from "@lando/sdk/services";
@@ -35,6 +36,7 @@ import type { StartManagedScope } from "../operations/start-file-sync.ts";
 import { requestedStopServices } from "../operations/stop-selection.ts";
 import { provideRuntime, provideRuntimeStream } from "../runtime/observability.ts";
 import { withOperationScope } from "../runtime/operation-scope.ts";
+import type { IssuedApps } from "./issuance.ts";
 import { type AppLifecycle, withStagedScope } from "./lifecycle.ts";
 import type { AppOperations } from "./operations.ts";
 import { confirmRemoteSyncWithInteraction } from "./remote-confirmation.ts";
@@ -244,3 +246,34 @@ export const makeAppHandle = (
   const handle: App = implementation as typeof implementation & App;
   return handle;
 };
+
+// Each retained app-tier open binds this constructor once. The table is the
+// per-open identity, independent of scope, services and App IDs.
+const bindIssuedApp =
+  (scope: Scope.Scope, issued: IssuedApps) =>
+  (
+    ...[target, runtime, ops, lifecycle, handleScope]: [...Parameters<typeof makeAppHandle>, Scope.Closeable]
+  ): App => {
+    const app = makeAppHandle(target, runtime, ops, lifecycle);
+    // Resolution and the deferred operations import can outlive the open.
+    // Preserve ordinary App behavior without issuing a late handle.
+    if (scope.state._tag !== "Closed" && handleScope.state._tag !== "Closed") {
+      issued.set(app, { target, snapshot: { ...target }, lifecycle, handleScope });
+    }
+    return app;
+  };
+
+type IssuedProof = ReturnType<typeof import("../testing/issued-exec.ts").makeIssuedProof>;
+
+/** Internal core composition. The ordinary path never loads the private proof or its owner. */
+export function composeIssuedExec(): {
+  readonly bind: (scope: Scope.Scope) => ReturnType<typeof bindIssuedApp>;
+};
+export function composeIssuedExec(root: AbsolutePath): Effect.Effect<IssuedProof>;
+export function composeIssuedExec(root?: AbsolutePath) {
+  if (root === undefined) return { bind: (scope: Scope.Scope) => bindIssuedApp(scope, new WeakMap()) };
+  return Effect.promise(async () => {
+    const { makeIssuedProof } = await import("../testing/issued-exec.ts");
+    return makeIssuedProof(root, bindIssuedApp);
+  });
+}
