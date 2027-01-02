@@ -270,8 +270,8 @@ const failureGuidance = (failure: TargetFailure, receipt?: WorkspaceReceipt): re
       }
       if (failure.reason === "name-in-use" && receipt?.delivery === "unfinished") {
         return [
-          "Another folder is at the workspace's path.",
-          `Move that folder away on the host, then run \`lando workspace:create --request ${receipt.requestId}\`.`,
+          "Another folder or a link is at the workspace's path.",
+          `Move that folder or link away on the host, then run \`lando workspace:create --request ${receipt.requestId}\`.`,
         ];
       }
       if (

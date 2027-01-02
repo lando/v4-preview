@@ -461,6 +461,7 @@ export const dryRunCreateWorkspace = (
       const { commit } = yield* checkWorkspaceDryRunSource({
         host,
         root: AbsolutePath.make(location.projectRoot),
+        name: options.name,
         ...(options.ref === undefined ? {} : { ref: options.ref }),
       });
       return yield* quoteLocalCreate({
@@ -499,6 +500,7 @@ export const createWorkspace = (
       const { commit } = yield* checkWorkspaceSource({
         host,
         root: AbsolutePath.make(projectRoot),
+        name,
         ...(inputs.ref === undefined ? {} : { ref: inputs.ref }),
       });
       const mutation: Extract<LocalMutation, { readonly method: "create" }> = {

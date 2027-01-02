@@ -1,5 +1,5 @@
 import { lstat } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { join, relative } from "node:path";
 import { unpreservedCommits } from "@lando/git/commits";
 import { mountedFolders, undeletableFolders } from "@lando/git/folder-deletion";
 import type { InertGitHost } from "@lando/git/inert-git";
@@ -20,8 +20,7 @@ import { EventService } from "@lando/sdk/services";
 import { makeTaskTree, runWithTaskTree } from "@lando/sdk/task-progress";
 import { Effect, Ref, type Scope } from "effect";
 import { withAppMutationLock } from "../../operations/app-mutation-lock.ts";
-import { canonicalStopRoot } from "../../operations/stop-root.ts";
-import { isolationSlug, workspaceRef, workspacesFolder } from "../folder.ts";
+import { workspaceFolder, workspaceRef } from "../folder.ts";
 import type { TargetWorkspace } from "../state.ts";
 import { busy, inspectWorkspace } from "./fetch.ts";
 import { type WorkspaceInventory, workspaceRuntime } from "./observe.ts";
@@ -126,6 +125,12 @@ const exists = (path: string) =>
     () => false,
   );
 
+const isLink = (path: string) =>
+  lstat(path).then(
+    (entry) => entry.isSymbolicLink(),
+    () => false,
+  );
+
 const unusedPath = (path: string) =>
   Effect.promise(async () => {
     let unused = path;
@@ -137,22 +142,12 @@ export const moveAway = Effect.fnUntraced(function* (path: string) {
   return keepFolder(path, yield* unusedPath(`${path}.kept`)).commands;
 });
 
-/** The first link on the way to a recorded folder, which had none when Lando recorded it. */
-const firstLink = async (path: string): Promise<string | undefined> => {
-  const parent = dirname(path);
-  if (parent === path) return undefined;
-  return (
-    (await firstLink(parent)) ??
-    ((await lstat(path).catch(() => undefined))?.isSymbolicLink() ? path : undefined)
-  );
-};
-
-/** The app root of a workspace, whether or not its folder is still there. */
-export const removalRoot = Effect.fnUntraced(function* ({ checkout, repository, name, id }: TargetWorkspace) {
-  if (checkout !== undefined) return AbsolutePath.make(checkout.root);
-  const parent = yield* canonicalStopRoot(workspacesFolder(repository.root));
-  return AbsolutePath.make(join(parent, isolationSlug(name, id)));
-});
+/**
+ * The app root of a workspace, whether or not its folder is still there. Of one whose checkout was never
+ * recorded this is only the place, and the creation token in the folder has to prove whose it is.
+ */
+export const removalRoot = ({ checkout, repository, name, id }: TargetWorkspace) =>
+  AbsolutePath.make(checkout?.root ?? workspaceFolder(repository.root, name, id));
 
 export type WorkspacePlace = {
   readonly root: AbsolutePath;
@@ -165,18 +160,15 @@ export type WorkspacePlace = {
 export const locateRemoval = Effect.fnUntraced(function* (removal: Removal, workspace: TargetWorkspace) {
   const { host } = removal;
   const { name, checkout } = workspace;
-  const root = yield* removalRoot(workspace);
+  const root = removalRoot(workspace);
   const replaced = (message: string, commands: readonly string[]) =>
     refuse(removal, { reason: "replaced", message, items: [], commands });
-  if (checkout !== undefined) {
-    const canonical = yield* canonicalStopRoot(root).pipe(Effect.orElseSucceed(() => undefined));
-    const link = canonical === root ? undefined : yield* Effect.promise(() => firstLink(root));
-    if (link !== undefined)
-      return yield* replaced(
-        `${link} is a link now, so the folder of workspace ${name} is not where Lando created it. Lando will not delete what the link leads to.`,
-        yield* moveAway(link),
-      );
-  }
+  // A link above the folder would be above the project too, and then no workspace of it is found.
+  if (yield* Effect.promise(() => isLink(root)))
+    return yield* replaced(
+      `${root} is a link now, so the folder of workspace ${name} is not where Lando created it. Lando will not delete what the link leads to.`,
+      yield* moveAway(root),
+    );
   const place = { path: root, token: workspace.id, ...(checkout === undefined ? {} : { pin: checkout }) };
   if ((yield* hiddenWorkspaceFolders(place)).removal)
     yield* withAppMutationLock({ kind: "user", id: root, root }, restoreWorkspaceRepository(place));

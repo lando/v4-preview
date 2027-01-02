@@ -61,8 +61,8 @@ test("source guidance for a broken Landofile names the fix, and the request when
 test("an unfinished name-in-use failure names the request to resume", () => {
   expect(guidance({ tag: "request", reason: "name-in-use" }, { ...receipt, delivery: "unfinished" })).toEqual(
     [
-      "Another folder is at the workspace's path.",
-      "Move that folder away on the host, then run `lando workspace:create --request req_one`.",
+      "Another folder or a link is at the workspace's path.",
+      "Move that folder or link away on the host, then run `lando workspace:create --request req_one`.",
     ],
   );
 });

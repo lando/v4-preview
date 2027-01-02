@@ -66,7 +66,7 @@ const racing = (runner: ProcessRunner["Service"], race: Race | undefined): Proce
 
 export const removalContext = (fixture: LocalFixture, folder: string) => {
   const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
-  const slug = folder.split(/[\\/]/u).at(-1);
+  const slug = folder.split(".").at(-1);
   const remove = ({ from = fixture.projectRoot, confirm = agree, race, ...options }: RemoveOptions = {}) =>
     fixture.provide(
       Effect.gen(function* () {

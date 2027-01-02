@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
-import { workspaceFolder, workspacesFolder } from "../../src/workspaces/folder.ts";
+import { workspaceFolder } from "../../src/workspaces/folder.ts";
 import { whereAmI } from "../../src/workspaces/local/project.ts";
 import { openWorkspaceTarget } from "../../src/workspaces/state.ts";
 import { targetStateFor, withLocalRoot } from "./local-fixture.ts";
@@ -126,19 +126,11 @@ test.skipIf(Bun.which("git") === null)(
     ),
 );
 
-test.skipIf(Bun.which("git") === null).each([
-  ["beside the project", false],
-  ["behind a link to another folder", true],
-])("matches a workspace folder %s before its checkout pin is saved", (_place, elsewhere) =>
+test.skipIf(Bun.which("git") === null)("matches a workspace folder before its checkout pin is saved", () =>
   withLocalRoot((fixture) =>
     Effect.gen(function* () {
       const project = join(fixture.root, "project");
       initialize(project, fixture.env);
-      if (elsewhere) {
-        const disk = join(fixture.root, "other-disk");
-        mkdirSync(disk);
-        symlinkSync(disk, workspacesFolder(project), "junction");
-      }
       const workspaceId = "ws_nopin-0000-4000-8000-000000000001";
       const folder = workspaceFolder(project, "nopin", workspaceId);
       initialize(folder, fixture.env);

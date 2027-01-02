@@ -1,4 +1,5 @@
-import { basename, join } from "node:path";
+import { basename } from "node:path";
+import { APP_SLUG_MAX_LENGTH } from "@lando/sdk/schema";
 
 /** The first eight characters of a workspace id after its `ws_` prefix. */
 export const id8 = (workspaceId: string) => workspaceId.replace(/^ws_/u, "").slice(0, 8).toLowerCase();
@@ -10,14 +11,21 @@ export const isolationSlug = (name: string, workspaceId: string) => `${name}-${i
 export const workspaceRef = (name: string, workspaceId: string) =>
   `refs/lando/workspaces/${isolationSlug(name, workspaceId)}`;
 
-/** The folder beside a project that holds all of its workspaces. */
-export const workspacesFolder = (repositoryRoot: string) => `${repositoryRoot}.workspaces`;
+/** The app's slug is `<project>-<name>-<id8>`, with at least one letter of the project's. */
+export const WORKSPACE_NAME_MAX_LENGTH = APP_SLUG_MAX_LENGTH - "x--00000000".length;
 
-export const workspaceFolder = (repositoryRoot: string, name: string, workspaceId: string) =>
-  join(workspacesFolder(repositoryRoot), isolationSlug(name, workspaceId));
+export const isWorkspaceName = (name: string) =>
+  name.length <= WORKSPACE_NAME_MAX_LENGTH && /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(name);
 
 /**
- * Whether `root`, a physical path, ends in a name that Lando gives a workspace's folder. Judge only that
- * name, because `<project>.workspaces` may link to a folder elsewhere.
+ * A workspace's folder is a direct sibling of its project, so `../shared` is the same folder for both,
+ * also in files that Lando never reads. Everything else beside the project is the user's.
  */
-export const hasWorkspaceFolderName = (root: string) => /-[0-9a-f]{8}$/u.test(basename(root));
+export const workspaceFolder = (repositoryRoot: string, name: string, workspaceId: string) =>
+  `${repositoryRoot}.${isolationSlug(name, workspaceId)}`;
+
+/** Whether `root`, a physical path, ends in a name that Lando gives a workspace's folder. */
+export const hasWorkspaceFolderName = (root: string) => {
+  const name = /.\.([a-z0-9-]+)-[0-9a-f]{8}$/su.exec(basename(root))?.[1];
+  return name !== undefined && isWorkspaceName(name);
+};

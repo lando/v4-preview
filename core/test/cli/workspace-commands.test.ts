@@ -94,7 +94,7 @@ const workspace = (
   fresh: true,
   observedAt: "2026-12-29T10:00:00.000Z",
   expired: false,
-  directory: "/tmp/shop.workspaces/fix-cart-3f2a9c1e",
+  directory: "/tmp/shop.fix-cart-3f2a9c1e",
   ...overrides,
 });
 
@@ -206,7 +206,7 @@ describe("workspace human rendering", () => {
           fresh: true,
           observedAt: "2026-12-29T10:00:00.000Z",
           expired: false,
-          directory: "/tmp/shop.workspaces/fix-cart-3f2a9c1e",
+          directory: "/tmp/shop.fix-cart-3f2a9c1e",
           pendingRequests: [],
         },
       ],
@@ -335,7 +335,7 @@ describe("workspace:create input and rendering", () => {
         expired: false,
         observedAt: "2026-12-29T10:00:00.000Z",
         fresh: false,
-        directory: "/home/me/code/shop.workspaces/fix-cart-3f2a9c1e",
+        directory: "/home/me/code/shop.fix-cart-3f2a9c1e",
         ...workspace,
       },
       completed: ["checkout", "activate"],
@@ -583,7 +583,7 @@ describe("workspace:create input and rendering", () => {
     const plain = renderPlainWorkspaceMutationResult(view);
     expect(plain.split("\n")).toEqual([
       "Workspace fix-cart is running.",
-      "  Folder    /home/me/code/shop.workspaces/fix-cart-3f2a9c1e",
+      "  Folder    /home/me/code/shop.fix-cart-3f2a9c1e",
       "  Branch    fix-cart (from 9b1c0f2)",
       "  App       shop-fix-cart-3f2a9c1e",
       "  Services  appserver, database",
@@ -591,13 +591,13 @@ describe("workspace:create input and rendering", () => {
       "  Reserved  2 CPUs and 4 GiB of the workspace budget",
       "  Database  empty",
       "To copy the project's data, start the project, then run this in the workspace folder:",
-      "  lando db:seed --from-path ../../shop",
+      "  lando db:seed --from-path ../shop",
     ]);
     expect(plain).not.toContain("Limits");
     expect(plain).not.toContain("Trust");
     const terminal = stripAnsi(formatRailDocument(buildWorkspaceMutationDocument(view), { columns: 60 }));
     expect(terminal).toMatch(/^│ Database +: empty$/mu);
-    expect(terminal).toMatch(/^│ lando db:seed --from-path \.\.\/\.\.\/shop$/mu);
+    expect(terminal).toMatch(/^│ lando db:seed --from-path \.\.\/shop$/mu);
   });
 
   const reserved = { cpus: 1, memoryBytes: 512 * 1024 ** 2 };
@@ -656,8 +656,8 @@ describe("workspace:create input and rendering", () => {
       projectRoot: "/home/me/code/shop",
     };
     const expected = [
-      "lando db:seed --from-path ../../shop --service database",
-      "lando db:seed --from-path ../../shop --service archive",
+      "lando db:seed --from-path ../shop --service database",
+      "lando db:seed --from-path ../shop --service archive",
     ];
     expect(
       renderPlainWorkspaceMutationResult(view)
@@ -706,7 +706,7 @@ describe("workspace:create input and rendering", () => {
   });
 
   test("workspace create errors show the folder for approval and the partial actions without app:trust", () => {
-    const folder = "/home/me/code/shop.workspaces/fix-cart-3f2a9c1e";
+    const folder = "/home/me/code/shop.fix-cart-3f2a9c1e";
     const redactor = createStandaloneRedactor("secrets", { hostEnv: {} });
     const stopped = receipt({ state: "stopped", reason: "approval-required", directory: folder });
     const { claim: _claim, ...unapproved } = stopped.workspace;
@@ -920,7 +920,7 @@ describe("workspace:create input and rendering", () => {
 
 describe("workspace:fetch rendering", () => {
   const ref = "refs/lando/workspaces/fix-cart-3f2a9c1e";
-  const directory = "/home/me/code/shop.workspaces/fix-cart-3f2a9c1e";
+  const directory = "/home/me/code/shop.fix-cart-3f2a9c1e";
   const tip = (name: string, digit: string) => {
     const commit = digit.repeat(40);
     return { name, commit, ref: `${ref}.${commit}` };
@@ -1078,7 +1078,7 @@ describe("workspace:fetch rendering", () => {
 
 describe("workspace:remove rendering", () => {
   const ref = "refs/lando/workspaces/fix-cart-3f2a9c1e";
-  const folder = "/home/me/code/shop.workspaces/fix-cart-3f2a9c1e";
+  const folder = "/home/me/code/shop.fix-cart-3f2a9c1e";
   const plain = (
     result: Partial<WorkspaceRemoveResult> = {},
     details: Partial<RemovedWorkspaceDetails> = {},
@@ -1402,24 +1402,16 @@ describe("workspace:budget, --dry-run, and CLI recovery", () => {
               const lifecycle: WorkspaceLifecycleCapability = {
                 perform: (command) => {
                   if (command.entry.step === "checkout") {
-                    const folder = join(
-                      `${repo}.workspaces`,
-                      `${command.workspace.name}-${command.workspace.id.replace(/^ws_/u, "").slice(0, 8)}`,
-                    );
+                    const folder = `${repo}.${command.workspace.name}-${command.workspace.id.replace(/^ws_/u, "").slice(0, 8)}`;
                     folders.set(command.workspace.id, folder);
-                    return Effect.promise(() => mkdir(`${repo}.workspaces`, { recursive: true })).pipe(
-                      Effect.andThen(
-                        createWorkspaceRepository({
-                          host: gitHost,
-                          source: repoPin,
-                          path: folder,
-                          token: command.workspace.id,
-                          branch: command.workspace.name,
-                          commit: headCommit,
-                        }),
-                      ),
-                      Effect.map((checkout) => ({ step: "checkout", checkout }) as const),
-                    );
+                    return createWorkspaceRepository({
+                      host: gitHost,
+                      source: repoPin,
+                      path: folder,
+                      token: command.workspace.id,
+                      branch: command.workspace.name,
+                      commit: headCommit,
+                    }).pipe(Effect.map((checkout) => ({ step: "checkout", checkout }) as const));
                   }
                   if (command.entry.step === "activate") {
                     running.add(command.workspace.id);

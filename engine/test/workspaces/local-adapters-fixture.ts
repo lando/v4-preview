@@ -126,6 +126,8 @@ export type LocalFixtureOptions = {
   readonly services?: string;
   /** Go on in the folder of a fixture whose process was killed, with the plans and volumes its runtime still has. */
   readonly parent?: string;
+  /** Where the project is below the fixture's own folder. */
+  readonly projectFolder?: string;
   /** Give each applied app a volume of its own. */
   readonly database?: boolean;
   /** Publish routes through the test router when true; disable the router in the fixture Landofile when false. */
@@ -352,7 +354,7 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
     if (!result.success) throw new Error(`git ${args.join(" ")}: ${result.stderr.toString()}`);
     return result.stdout.toString().trimEnd();
   };
-  const projectRoot = join(parent, "shop");
+  const projectRoot = join(parent, options.projectFolder ?? "shop");
   const workspaceName = options.workspaceName ?? "fix-cart";
   const workspaceId = options.workspaceId ?? "ws_3f2a9c1e-0000-4000-8000-000000000001";
   const isolationSlug = `${workspaceName}-${id8(workspaceId)}`;

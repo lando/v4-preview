@@ -2,6 +2,7 @@ import { basename, dirname } from "node:path";
 import { type LandoCommandWarning, normalizeAppSlug, planAppIdentity } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import type { DesiredAppTarget } from "../landofile/app-resolution.ts";
+import { recordedWorkspaceFolders } from "../workspaces/root-record.ts";
 import { appIsUnnamed, folderNow } from "./app-id-collision.ts";
 import { recordedDataName } from "./data-identity-reconcile.ts";
 import { enumerateDataIdentities } from "./missing-root-records.ts";
@@ -22,7 +23,7 @@ export const renamedFolderWarnings = Effect.fn("RenamedFolder.warnings")(functio
   if (target.app.kind !== "user" || !appIsUnnamed(target)) return [];
   if ((yield* recordedDataName(plan)) !== undefined) return [];
   const { identities } = yield* enumerateDataIdentities();
-  const missing = yield* Effect.filter(
+  const gone = yield* Effect.filter(
     identities
       .filter(
         ({ root, appId }) =>
@@ -33,6 +34,9 @@ export const renamedFolderWarnings = Effect.fn("RenamedFolder.warnings")(functio
       .map(({ root }) => root),
     (root) => folderNow(root).pipe(Effect.map((now) => now !== root)),
   );
+  // A workspace's app is named like its folder too, and `lando workspace:remove` cleans up after it.
+  const workspaces = yield* recordedWorkspaceFolders(gone);
+  const missing = gone.filter((root) => !workspaces.has(root));
   if (missing.length === 0) return [];
   const missingRoots = missing.slice(0, NAMED_FOLDERS).join(", ");
   const more = missing.length - NAMED_FOLDERS;

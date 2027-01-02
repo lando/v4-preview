@@ -1,6 +1,6 @@
 import { expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { chmod, exists, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { type LandoEvent, ProcessRunner } from "@lando/sdk/services";
 import { Deferred, Effect, Fiber } from "effect";
@@ -31,7 +31,7 @@ test("a clean workspace is removed with its app data, and its commits come home 
     expect(result.receipt?.workspace).toBeUndefined();
     expect(details).toMatchObject({ name: workspace, refCommit: head, branch: "absent" });
     expect(git(projectRoot, "rev-parse", ref)).toBe(head);
-    expect(await exists(dirname(folder))).toBe(false);
+    expect(await exists(folder)).toBe(false);
     expect(fixture.volumes.size).toBe(0);
     expect(fixture.appliedPlans).toEqual([]);
     expect(await row()).toBeUndefined();
@@ -337,35 +337,16 @@ test("a folder that is not the workspace's is left alone, and the person is told
 test("a link in the folder's place is moved away, and what it leads to is kept", () =>
   withWorkspace({}, async ({ fixture, folder, refused, removed, paste }) => {
     const elsewhere = join(fixture.parent, "elsewhere");
-    await rename(dirname(folder), elsewhere);
-    await symlink(elsewhere, dirname(folder));
+    await rename(folder, elsewhere);
+    await symlink(elsewhere, folder);
     const refusal = await refused();
-    expect(refusal).toMatchObject({ reason: "replaced", message: expect.stringContaining(dirname(folder)) });
+    expect(refusal).toMatchObject({
+      reason: "replaced",
+      message: expect.stringContaining(`${folder} is a link now`),
+    });
     paste(refusal.remediation);
     await removed();
-    expect(await exists(join(elsewhere, folder.split("/").at(-1) ?? "", ".lando.yml"))).toBe(true);
-  }));
-
-test("a workspace made through a link to another disk is removed there", () =>
-  withLocalFixture({ services: "  web:\n    type: nginx\n", routes: false }, async (fixture) => {
-    const disk = join(fixture.parent, "disk");
-    await mkdir(disk);
-    await symlink(disk, `${fixture.projectRoot}.workspaces`);
-    const { receipt } = await Effect.runPromise(
-      fixture.provide(
-        Effect.gen(function* () {
-          const local = yield* openLocalWorkspaces(yield* whereAmI(fixture.projectRoot));
-          const created = yield* local.create({ name: workspace, ...claim });
-          yield* local.stop({ workspace });
-          return created;
-        }),
-      ),
-    );
-    const folder = receipt.workspace?.directory ?? "";
-    expect(folder).toStartWith(disk);
-    const { removed } = removalContext(fixture, folder);
-    expect((await removed()).result.removed).toContain(folder);
-    expect(await exists(folder)).toBe(false);
+    expect(await exists(join(elsewhere, ".lando.yml"))).toBe(true);
   }));
 
 test("a stash made while the commits come home stops the removal before anything is deleted", () =>

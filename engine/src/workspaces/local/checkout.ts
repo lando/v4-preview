@@ -2,11 +2,9 @@ import type { InertGitHost } from "@lando/git/inert-git";
 import { GitRepositoryError, repositoryError } from "@lando/git/repository-error";
 import { createWorkspaceRepository, findWorkspaceRepository } from "@lando/git/workspace-repository";
 import { type GitWorktreePin, recheckGitWorktreePin } from "@lando/git/worktree-pin";
-import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { WorkspaceRequestError, WorkspaceSourceError } from "@lando/sdk/errors";
 import { AbsolutePath, type AppPlan } from "@lando/sdk/schema";
-import { FileSystem } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { resolveDesiredAppTargetReadOnlyAtRoot } from "../../landofile/app-resolution.ts";
 import { prepareWorktreeLocal } from "../../operations/worktree-local.ts";
@@ -15,7 +13,7 @@ import { worktreeIsolation } from "../../planner/worktree-isolation.ts";
 import { planExposureGrants } from "../../project-approval/exposure.ts";
 import { reusableAccess } from "../../project-approval/workspace-access.ts";
 import type { CompletedStep, StepCommand, StepEvidence, WorkspaceCapabilityError } from "../capabilities.ts";
-import { isolationSlug, workspaceFolder, workspacesFolder } from "../folder.ts";
+import { isolationSlug, workspaceFolder } from "../folder.ts";
 import type { TargetWorkspace } from "../state.ts";
 import { remediationOr } from "./errors.ts";
 
@@ -43,20 +41,11 @@ const planFailure = (error: Effect.Error<ReturnType<typeof readProjectPlan>>): W
   }
 };
 
-/** `<project>.workspaces` may link to a folder elsewhere, but containers can write everything in the project. */
-export const linksIntoProject = (folder: string) =>
-  new GitRepositoryError({
-    reason: "git-failed",
-    message: `${folder} is a link into the project, but a workspace needs a folder outside the project.`,
-    remediation: `Remove the link at ${folder} or point it to a folder elsewhere, then run the command again.`,
-    paths: [folder],
-  });
-
 const nameInUse = (message: string, path: string) =>
   new WorkspaceRequestError({
     reason: "name-in-use",
     message: `${message} (${path})`,
-    remediation: "Move that folder away on the host, then create the workspace again.",
+    remediation: "Move that folder or link away on the host, then create the workspace again.",
   });
 
 /** Only a local workspace may use its project's access, so only that one records it. */
@@ -91,14 +80,6 @@ export const performCheckout = Effect.fnUntraced(function* (
     "x-lando-worktree": { ...worktreeIsolation(plan, slug), workspace: workspace.id },
   };
   const path = workspaceFolder(workspace.repository.root, workspace.name, workspace.id);
-  const parent = workspacesFolder(workspace.repository.root);
-  yield* (yield* FileSystem)
-    .mkdir(parent)
-    .pipe(
-      mapFailures((error) =>
-        repositoryError("git-failed", `Could not create ${parent}: ${error.message}`, [parent]),
-      ),
-    );
   const checkout = yield* createWorkspaceRepository({
     host,
     source: workspace.repository,
@@ -112,13 +93,11 @@ export const performCheckout = Effect.fnUntraced(function* (
         mapFailures((error) => repositoryError("git-failed", error.message)),
       ),
   }).pipe(
-    mapFailures((error) => {
-      if (!(error instanceof GitRepositoryError) || error.reason !== "path-conflict") return error;
-      const conflict = error.paths?.[0] ?? path;
-      return isPathWithin(projectRoot, conflict)
-        ? linksIntoProject(parent)
-        : nameInUse(error.message, conflict);
-    }),
+    mapFailures((error) =>
+      error instanceof GitRepositoryError && error.reason === "path-conflict"
+        ? nameInUse(error.message, error.paths?.[0] ?? path)
+        : error,
+    ),
   );
   return yield* completedCheckout(workspace, checkout, plan);
 });
@@ -144,6 +123,11 @@ export const checkoutEvidence = Effect.fnUntraced(function* (
     }
     case "absent":
       return { outcome: "not-applied" } satisfies StepEvidence;
+    case "linked":
+      return yield* nameInUse(
+        "A link is at the workspace's path, and Lando does not use a folder through one, because a `../` path could lead somewhere else from there.",
+        path,
+      );
     case "foreign":
       return yield* nameInUse("Another folder is at the workspace's path.", path);
     default:

@@ -11,7 +11,7 @@ const mounted = (root: string) => Effect.runPromise(mountedFolders(root));
 
 describe.skipIf(process.platform === "win32")("file systems mounted in a folder", () => {
   test("are read from the kernel's list, the deepest first", async () => {
-    const root = "/home/me/shop.workspaces/fix-cart";
+    const root = "/home/me/shop.fix-cart-3f2a9c1e";
     const inside = [`${root}/data`, `${root}/data/my remote\\files`, `${root}/a/b/c`];
     await withMounts([...inside, `${root}-2/data`, "/home/me"], async () => {
       expect(await mounted(root)).toEqual([`${root}/a/b/c`, `${root}/data/my remote\\files`, `${root}/data`]);

@@ -186,7 +186,7 @@ test("a resumed create names the folder in its way before it asks for an upload"
         failure: {
           _tag: "WorkspaceRequestError",
           reason: "name-in-use",
-          remediation: expect.stringContaining("Move that folder away"),
+          remediation: expect.stringContaining("Move that folder or link away"),
           context: { receipt: { delivery: "unfinished", next: [{ kind: "inspect" }, { kind: "resume" }] } },
         },
       });

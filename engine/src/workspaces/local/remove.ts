@@ -1,4 +1,3 @@
-import { rmdir } from "node:fs/promises";
 import {
   discardUnfinishedWorkspace,
   hiddenWorkspaceFolders,
@@ -19,7 +18,6 @@ import type {
   StepEvidence,
   WorkspaceLifecycleCapability,
 } from "../capabilities.ts";
-import { workspacesFolder } from "../folder.ts";
 import type { TargetWorkspace } from "../state.ts";
 import { type WorkspaceInventory, holderProviders, silentProviders, workspaceRuntime } from "./observe.ts";
 import {
@@ -176,7 +174,7 @@ export const performDestroy = Effect.fnUntraced(function* (
   command: StepCommand<"destroy">,
 ) {
   const { workspace } = command;
-  const root = yield* removalRoot(workspace);
+  const root = removalRoot(workspace);
   yield* locked(
     root,
     Effect.gen(function* () {
@@ -210,13 +208,9 @@ export const performDestroy = Effect.fnUntraced(function* (
   return { step: "destroy" } satisfies CompletedStep;
 });
 
-/** Other workspaces, or what the person saved from this one, keep the folder. */
-const removeEmptyParent = ({ repository }: TargetWorkspace) =>
-  Effect.promise(() => rmdir(workspacesFolder(repository.root)).catch(() => undefined));
-
 export const performPrune = Effect.fnUntraced(function* (removal: Removal, command: StepCommand<"prune">) {
   const { workspace } = command;
-  const root = yield* removalRoot(workspace);
+  const root = removalRoot(workspace);
   yield* locked(
     root,
     Effect.gen(function* () {
@@ -237,7 +231,6 @@ export const performPrune = Effect.fnUntraced(function* (removal: Removal, comma
             deleted,
           )
         : deleted;
-      yield* removeEmptyParent(workspace);
     }),
   );
   return { step: "prune" } satisfies CompletedStep;
@@ -248,7 +241,7 @@ export const destroyEvidence = Effect.fnUntraced(function* (
   { progress }: Removal,
   { workspace }: StepCommand<"destroy">,
 ) {
-  const root = yield* removalRoot(workspace);
+  const root = removalRoot(workspace);
   return yield* locked(
     root,
     Effect.map(
@@ -263,14 +256,13 @@ export const pruneEvidence = Effect.fnUntraced(function* (
   removal: Removal,
   { workspace }: StepCommand<"prune">,
 ) {
-  const root = yield* removalRoot(workspace);
+  const root = removalRoot(workspace);
   return yield* locked(
     root,
     Effect.gen(function* () {
       const { folder } = yield* locateRemoval(removal, workspace);
       const hidden = yield* hiddenWorkspaceFolders({ path: root, token: workspace.id });
       const complete = folder.state !== "created" && !hidden.removal && !hidden.disposable;
-      if (complete) yield* removeEmptyParent(workspace);
       return (
         complete
           ? { outcome: "complete", completed: { step: "prune" } }

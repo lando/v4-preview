@@ -1,5 +1,5 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { appendFile, chmod, readFile, stat, symlink, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { openLocalWorkspaces, whereAmI } from "../../src/workspaces/local.ts";
@@ -69,6 +69,48 @@ test.skipIf(process.platform !== "linux")(
       expect(git(restored, "ls-files", "--stage", "link", "script")).toMatch(
         /^120000 .*\tlink\n100755 .*\tscript$/u,
       );
+    }),
+);
+
+test.skipIf(process.platform !== "linux")(
+  "refuses a destination in any workspace, or where Lando can leave one, and names the folder",
+  () =>
+    withLocalFixture(options, async (fixture) => {
+      const { parent, provide, projectRoot } = fixture;
+      const { folder, stop, save, refuse } = await setup(fixture);
+      await stop();
+      const other = await Effect.runPromise(
+        provide(
+          Effect.flatMap(Effect.flatMap(whereAmI(projectRoot), openLocalWorkspaces), (local) =>
+            local.create({ name: "other", cpus: 0.125, memoryBytes: 256 * 1024 ** 2 }),
+          ),
+        ),
+      );
+      const otherFolder = other.receipt.workspace?.directory ?? "";
+      const token = other.receipt.workspaceId;
+      const hidden = [JSON.stringify(["removal", token]), token].map((identity) =>
+        join(parent, `.lando-${new Bun.CryptoHasher("sha256").update(identity).digest("hex").slice(0, 12)}`),
+      );
+      for (const path of hidden) await mkdir(path);
+      for (const [path, name] of [
+        [folder, fixture.workspaceName],
+        [otherFolder, "other"],
+        ...hidden.map((path) => [path, "other"] as const),
+      ] as const)
+        expect(await refuse(join(path, "saved.patch"))).toMatchObject({
+          reason: "output-unsafe",
+          message: `The patch destination is in ${path}, where Lando keeps workspace ${name} of ${projectRoot}.`,
+        });
+      expect(await refuse(join(otherFolder, ".git", "saved.patch"))).toMatchObject({
+        reason: "output-unsafe",
+        message: expect.stringContaining(`in ${otherFolder}, where Lando keeps workspace other`),
+      });
+      expect(await refuse(join(projectRoot, ".git", "saved.patch"))).toMatchObject({
+        reason: "output-unsafe",
+        message: "The patch destination must be outside Git metadata.",
+      });
+      const beside = `${folder}.patch`;
+      expect((await save(beside)).path).toBe(beside);
     }),
 );
 

@@ -1,22 +1,19 @@
 import { constants } from "node:fs";
-import { access, lstat, realpath, stat } from "node:fs/promises";
-import { dirname } from "node:path";
+import { access } from "node:fs/promises";
+import { basename, dirname } from "node:path";
 import { commitContainsPath, resolveGitCommit } from "@lando/git/commits";
 import type { InertGitHost } from "@lando/git/inert-git";
 import { GitRepositoryError } from "@lando/git/repository-error";
 import { type GitWorktreePin, pinGitWorktree } from "@lando/git/worktree-pin";
 import { gitHeadInfo } from "@lando/git/worktrees";
 import { findAppRoot } from "@lando/landofile/discovery";
-import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
-import { CommandInputValidationError, WorkspaceSourceError, errnoCode } from "@lando/sdk/errors";
+import { CommandInputValidationError, WorkspaceSourceError } from "@lando/sdk/errors";
 import type { AbsolutePath } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
-import { normalizeWorktreeSlug } from "../../operations/worktree-request.ts";
-import { workspacesFolder } from "../folder.ts";
-import { WorkspaceSlug } from "../intent.ts";
+import { Effect } from "effect";
+import { WORKSPACE_NAME_MAX_LENGTH, isWorkspaceName, workspaceFolder } from "../folder.ts";
 import { admitTypeScriptLayers } from "./activate.ts";
-import { linksIntoProject, readProjectPlan } from "./checkout.ts";
+import { readProjectPlan } from "./checkout.ts";
 import { appPluginsError } from "./git.ts";
 
 const invalidName = (name: string) =>
@@ -26,16 +23,11 @@ const invalidName = (name: string) =>
     kind: "arg",
     reason: "invalid",
     message: `The workspace name ${JSON.stringify(name)} is not valid.`,
-    remediation:
-      "Use lowercase letters and digits, with single hyphens only between them, at most 46 characters.",
+    remediation: `Use lowercase letters and digits, with single hyphens only between them, at most ${WORKSPACE_NAME_MAX_LENGTH} characters.`,
   });
 
-export const validateWorkspaceName = (name: string) => {
-  const slug = `${name}-00000000`;
-  return Schema.is(WorkspaceSlug)(name) && normalizeWorktreeSlug(slug) === slug
-    ? Effect.void
-    : Effect.fail(invalidName(name));
-};
+export const validateWorkspaceName = (name: string) =>
+  isWorkspaceName(name) ? Effect.void : Effect.fail(invalidName(name));
 
 const sourceDirty = () =>
   new WorkspaceSourceError({
@@ -75,71 +67,57 @@ const resolveCommitOrMissing = (host: InertGitHost, pin: GitWorktreePin, ref: st
     ),
   );
 
-const writeRefusal = (path: string) =>
-  access(path, constants.W_OK).then(
-    () => undefined,
-    (cause: unknown) => errnoCode(cause) ?? "unknown",
-  );
+/** What most file systems allow for one name. */
+const NAME_MAX_BYTES = 255;
+/** The room left for the ending that a printed command gives the folder when it keeps or saves something. */
+const SUFFIX_ROOM = ".saved-99";
 
-const inspectDestination = async (root: string, folder: string) => {
-  try {
-    if (!(await stat(folder)).isDirectory()) return "file";
-    return isPathWithin(root, await realpath(folder)) ? "inside-project" : "folder";
-  } catch (error) {
-    if (["EACCES", "EPERM"].includes(errnoCode(error) ?? "")) return "unreadable";
-    return lstat(folder).then(
-      (entry) => (entry.isSymbolicLink() ? "broken-link" : "unreadable"),
-      () => (errnoCode(error) === "ENOENT" ? "missing" : "unreadable"),
-    );
-  }
-};
-
-/** Refuse a workspaces folder that `checkout` could not use, while nothing is stored yet. */
-const requireWritableFolder = Effect.fnUntraced(function* (root: string) {
-  const folder = workspacesFolder(root);
-  const refuse = (message: string, remediation: string, path = folder) =>
+/** Refuse a project that `checkout` could put no folder beside, while nothing is stored yet. */
+export const requireRoomBeside = Effect.fnUntraced(function* (root: string, name: string) {
+  const parent = dirname(root);
+  const refuse = (message: string, remediation: string, path: string) =>
     new GitRepositoryError({ reason: "git-failed", message, remediation, paths: [path] });
-  const destination = yield* Effect.promise(() => inspectDestination(root, folder));
-  switch (destination) {
-    case "file":
-      return yield* refuse(
-        `${folder} is a file, but Lando keeps this project's workspaces in a folder there.`,
-        `Move or rename ${folder}, then create the workspace again.`,
-      );
-    case "broken-link":
-      return yield* refuse(
-        `${folder} is a link that doesn't lead to a folder.`,
-        "Bring back the folder it links to, or remove the link, then create the workspace again.",
-      );
-    case "inside-project":
-      return yield* linksIntoProject(folder);
-    case "folder":
-    case "missing":
-    case "unreadable": {
-      const path = destination === "missing" ? dirname(root) : folder;
-      if (destination === "unreadable" || (yield* Effect.promise(() => writeRefusal(path))) !== undefined)
-        return yield* refuse(
-          `Lando puts this project's workspaces in ${folder}, but you cannot write to ${path}.`,
-          `Make ${path} writable for your user, then create the workspace again.`,
-          path,
-        );
-      return;
-    }
-    default:
-      return destination satisfies never;
-  }
+  if (parent === root)
+    return yield* refuse(
+      `Lando puts a workspace beside its project, but ${root} is the root of a file system, so nothing can be beside it.`,
+      "Move the project into a folder, then create the workspace there.",
+      root,
+    );
+  const withoutName = basename(workspaceFolder(root, "", "ws_00000000"));
+  const left = NAME_MAX_BYTES - Buffer.byteLength(`${withoutName}${SUFFIX_ROOM}`);
+  if (name.length > left)
+    return yield* refuse(
+      `The folder of workspace ${name} gets the name of the project's folder and its own, which together are too long for a file system.`,
+      left < 1
+        ? `Give ${root} a shorter name, then create the workspace again.`
+        : `Use a workspace name of at most ${left} characters, or give ${root} a shorter name.`,
+      root,
+    );
+  const usable = yield* Effect.promise(() =>
+    access(parent, constants.R_OK | constants.W_OK | constants.X_OK).then(
+      () => true,
+      () => false,
+    ),
+  );
+  if (!usable)
+    return yield* refuse(
+      `Lando puts a workspace beside its project, but you cannot both read and write ${parent}.`,
+      `Make ${parent} readable and writable for your user, or move the project to a folder of your own, then create the workspace again.`,
+      parent,
+    );
 });
 
 /**
- * Git-only source verification: pins the repository, resolves `--ref` or clean `HEAD`, and checks
- * tracked local override and `.lando/plugins` rules without reading any project configuration.
+ * Source verification that reads no project configuration: pins the repository, resolves `--ref` or clean
+ * `HEAD`, checks tracked local override and `.lando/plugins` rules, and the room beside the project.
  */
 export const checkWorkspaceDryRunSource = Effect.fnUntraced(function* (input: {
   readonly host: InertGitHost;
   readonly root: AbsolutePath;
+  readonly name: string;
   readonly ref?: string;
 }) {
-  const { host, root, ref } = input;
+  const { host, root, name, ref } = input;
   const pin = yield* pinGitWorktree(host, root);
   const commit =
     ref === undefined
@@ -159,6 +137,7 @@ export const checkWorkspaceDryRunSource = Effect.fnUntraced(function* (input: {
     return yield* appPluginsError(
       "The selected commit contains .lando/plugins, which a workspace does not allow.",
     );
+  yield* requireRoomBeside(root, name);
   return { commit };
 });
 
@@ -169,21 +148,17 @@ export const checkWorkspaceDryRunSource = Effect.fnUntraced(function* (input: {
 export const checkWorkspaceSource = Effect.fnUntraced(function* (input: {
   readonly host: InertGitHost;
   readonly root: AbsolutePath;
+  readonly name: string;
   readonly ref?: string;
 }) {
-  const { host, root, ref } = input;
+  const { root } = input;
   if ((yield* findAppRoot(root)) !== root)
     return yield* new WorkspaceSourceError({
       reason: "not-an-app",
       message: "The Git checkout is not a Lando app at its root.",
       remediation: "Add a Landofile at the checkout root, then create the workspace again.",
     });
-  const { commit } = yield* checkWorkspaceDryRunSource({
-    host,
-    root,
-    ...(ref === undefined ? {} : { ref }),
-  });
-  yield* requireWritableFolder(root);
+  const { commit } = yield* checkWorkspaceDryRunSource(input);
   yield* admitTypeScriptLayers(root);
   yield* Effect.asVoid(readProjectPlan(root));
   return { commit };

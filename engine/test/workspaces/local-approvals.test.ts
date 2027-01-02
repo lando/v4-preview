@@ -1,6 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { cp, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { cp, mkdir, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { ProcessRunner, StateStore } from "@lando/sdk/services";
@@ -191,6 +191,23 @@ test("a workspace and every later command in its folder use what the project alr
     );
   }));
 
+test("a path that leaves the project with ../ is the same approved folder in a workspace", () =>
+  withLocalFixture({ services, routes: false }, async (fixture) => {
+    const shared = await outsideFolder(fixture);
+    await approveProject(fixture, landofile(mounts(["../shared", "/shared"])));
+    const before = await readdir(fixture.parent);
+    const created = await Effect.runPromise(create(fixture));
+    const folder = folderOf(created);
+    expect(created.receipt.workspace).toMatchObject({ state: "running", trust: "inherited" });
+    expect(fixture.interaction.confirmCalls).toEqual([]);
+    const plan = fixture.appliedPlans.find(({ root }) => root === folder);
+    expect(Object.values(plan?.services ?? {}).flatMap((service) => service.mounts)).toContainEqual(
+      expect.objectContaining({ type: "bind", source: shared, target: "/shared" }),
+    );
+    const added = (await readdir(fixture.parent)).filter((name) => !before.includes(name));
+    expect(added.filter((name) => name !== "runtime.json")).toEqual([basename(folder)]);
+  }));
+
 test("revoking in the project ends it at the next check, and approving in a terminal brings it back", () =>
   withSharedMount(async (fixture, folder) => {
     await revoke(fixture, fixture.projectRoot);
@@ -374,7 +391,7 @@ test.each(["readable", "broken", "replaced"] as const)(
                 ...runner,
                 run: (options) =>
                   // The first Git command in the final checkout runs before the pin is saved.
-                  options.env?.GIT_WORK_TREE?.startsWith(`${fixture.projectRoot}.workspaces${sep}`) === true
+                  options.env?.GIT_WORK_TREE?.startsWith(`${fixture.projectRoot}.`) === true
                     ? Deferred.succeed(published, undefined).pipe(Effect.andThen(Effect.never))
                     : runner.run(options),
               }),

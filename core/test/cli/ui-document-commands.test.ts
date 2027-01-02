@@ -290,7 +290,7 @@ const surfaces: ReadonlyArray<{
               expired: false,
               fresh: false,
               observedAt: "2026-12-29T10:00:00.000Z",
-              directory: "/tmp/shop.workspaces/fix-cart-3f2a9c1e",
+              directory: "/tmp/shop.fix-cart-3f2a9c1e",
             },
             completed:
               method === "create" ? ["checkout", "activate"] : [method === "stop" ? "stop" : "activate"],
@@ -311,7 +311,7 @@ const surfaces: ReadonlyArray<{
             workspaceId: "ws_1",
             ref: "refs/lando/workspaces/fix-cart-3f2a9c1e",
             kept: [],
-            removed: ["/tmp/shop.workspaces/fix-cart-3f2a9c1e", "volume shop_database"],
+            removed: ["/tmp/shop.fix-cart-3f2a9c1e", "volume shop_database"],
           },
           undefined,
           ctx,
@@ -417,7 +417,7 @@ const surfaces: ReadonlyArray<{
               fresh: true,
               observedAt: "2026-12-29T10:00:00.000Z",
               expired: false,
-              directory: "/tmp/shop.workspaces/fix-cart-3f2a9c1e",
+              directory: "/tmp/shop.fix-cart-3f2a9c1e",
             },
             next: [
               {

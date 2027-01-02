@@ -37,6 +37,7 @@ import {
 import { runtimeWorktrees } from "./git-worktrees-runtime-case-support.ts";
 import { checkpointExperiments, seededWorktrees } from "./git-worktrees-seeded-case-support.ts";
 import {
+  registerWorkspaceCleanup,
   smallWorkspaceClaim,
   workspaceApprovalRequired,
   workspaceBudgetAndDryRun,
@@ -44,6 +45,7 @@ import {
   workspaceFetchCommits,
   workspaceFetchShallow,
   workspaceList,
+  workspaceParentFolderMount,
   workspaceProjectAccess,
   workspaceReceipt,
   workspaceRefuse,
@@ -56,20 +58,6 @@ import {
   workspaceTrustProject,
   workspaceTtlAndWait,
 } from "./git-worktrees-workspace-case-support.ts";
-
-type CaseContext = Parameters<GuideCase["run"]>[0];
-
-const registerWorkspaceCleanup = (context: CaseContext, folder: string) =>
-  Effect.addFinalizer(() =>
-    Effect.gen(function* () {
-      if (!existsSync(join(folder, ".lando.local.yml"))) return;
-      const run = yield* context.runCli(["lando", "destroy", "--purge", "--yes", "--format=json"], {
-        cwd: folder,
-        timeoutMs: 90_000,
-      });
-      expect(run.exitCode, run.stdout + run.stderr).toBe(0);
-    }).pipe(Effect.orDie),
-  );
 
 export const cases: readonly GuideCase[] = [
   {
@@ -809,6 +797,15 @@ export const cases: readonly GuideCase[] = [
         yield* succeed(context, shop, ["start"]);
         yield* check(shop, "command -v lando");
       }),
+  },
+  {
+    id: "workspace-parent-folder-mount",
+    reason:
+      "A mount of ../shared that the project has approved reaches the same files in a workspace, without another question",
+    tags: ["workspace", "git", "landofile"],
+    layer: "e2e",
+    timeout: 600_000,
+    run: workspaceParentFolderMount,
   },
   {
     id: "workspace-create-approval-required",

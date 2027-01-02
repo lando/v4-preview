@@ -7,17 +7,27 @@ import { effectiveLimits } from "./capacity.ts";
 import { hasWorkspaceFolderName } from "./folder.ts";
 import { openWorkspaceTarget } from "./state.ts";
 
+/** The workspaces recorded at exactly one of `folders`, in that order. */
 const recordedAt = Effect.fnUntraced(function* (folders: readonly string[]) {
   // Every plan of every project asks, and reading the ledger costs more as its history grows.
   const candidates = folders.filter(hasWorkspaceFolderName);
-  if (candidates.length === 0) return undefined;
+  if (candidates.length === 0) return [];
   const state = yield* (yield* openWorkspaceTarget).get;
-  for (const folder of candidates) {
+  return candidates.flatMap((folder) => {
     const workspace = state?.workspaces.find(({ checkout }) => checkout?.root === folder);
-    if (workspace?.checkout !== undefined) return { ...workspace, checkout: workspace.checkout };
-  }
-  return undefined;
+    return workspace?.checkout === undefined ? [] : [{ ...workspace, checkout: workspace.checkout }];
+  });
 });
+
+/**
+ * Those of `folders`, physical paths, that this installation recorded as a workspace's, whether or not they
+ * are still there. Only for what Lando tells a person: a record that can't be read names none.
+ */
+export const recordedWorkspaceFolders = (folders: readonly string[]) =>
+  recordedAt(folders).pipe(
+    Effect.map((workspaces): ReadonlySet<string> => new Set(workspaces.map(({ checkout }) => checkout.root))),
+    Effect.orElseSucceed((): ReadonlySet<string> => new Set()),
+  );
 
 /**
  * The workspace that this installation created at exactly `root`, a physical path. Containers can write
@@ -26,7 +36,7 @@ const recordedAt = Effect.fnUntraced(function* (folders: readonly string[]) {
  */
 export const workspaceAtRoot = Effect.fnUntraced(
   function* (root: string) {
-    const workspace = yield* recordedAt([root]);
+    const [workspace] = yield* recordedAt([root]);
     if (workspace === undefined) return undefined;
     yield* recheckGitWorktreePin(workspace.checkout);
     return workspace;
@@ -48,7 +58,7 @@ const upward = (folder: string): readonly string[] => {
  * Fails when one of them has such a name and the record can't be read: nobody knows then what it is.
  */
 export const workspaceAround = Effect.fnUntraced(function* (root: string) {
-  const workspace = yield* recordedAt(upward(root));
+  const [workspace] = yield* recordedAt(upward(root));
   if (workspace === undefined) return undefined;
   const { root: folder, rootIdentity } = workspace.checkout;
   const replaced = yield* Effect.tryPromise(() => lstat(folder, { bigint: true })).pipe(

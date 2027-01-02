@@ -30,7 +30,7 @@ const createWorkspace = async (fixture: LocalFixture) => {
   const { receipt } = await run(fixture.provide(local.create({ name: workspace, ...claim })));
   const folder = receipt.workspace?.directory;
   if (folder === undefined) throw new Error("The workspace has no folder.");
-  const slug = folder.split(/[\\/]/u).at(-1);
+  const slug = folder.split(".").at(-1);
   const ref = `refs/lando/workspaces/${slug}`;
   const commit = async (content: string) => {
     await writeFile(join(folder, "work"), content);
