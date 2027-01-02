@@ -9,10 +9,153 @@ import { WorkspaceIntent } from "./intent.ts";
 import { failureError, unavailable } from "./receipts.ts";
 import { probeWorkspace } from "./reconcile.ts";
 import { guardRemovalAuthority } from "./removal-authority.ts";
-import { currentRequestIn } from "./selectors.ts";
+import { currentRequestIn, workspaceIn } from "./selectors.ts";
 import { observedReconciliation, quiesced } from "./settlement.ts";
-import { type TargetWorkspace, initialTargetState } from "./state.ts";
+import { type TargetState, type TargetWorkspace, initialTargetState } from "./state.ts";
 import type { TargetContext } from "./target-reads.ts";
+
+/** Soonest future expiry timestamp (ms) among held running workspaces in `state`, excluding `excludeId`. */
+export const soonestExpiryMs = (
+  state: TargetState | null,
+  now: number,
+  excludeId?: string,
+): number | undefined => {
+  if (state === null) return undefined;
+  let soonest: number | undefined;
+  for (const workspace of state.workspaces) {
+    if (workspace.id === excludeId || !workspace.held || workspace.state !== "running") continue;
+    const expiresAtMs = workspace.expiresAtMs;
+    if (expiresAtMs === undefined || expiresAtMs <= now) continue;
+    if (soonest === undefined || expiresAtMs < soonest) soonest = expiresAtMs;
+  }
+  return soonest;
+};
+
+const simulateSiblingReconciliation = Effect.fnUntraced(function* (
+  context: TargetContext,
+  state: TargetState,
+  excludeId: string,
+  now: number,
+) {
+  const lifecycle = context.capabilities.lifecycle;
+  if (lifecycle === undefined) return yield* unavailable();
+  const adjustments = yield* Effect.forEach(state.workspaces, (workspace) =>
+    Effect.gen(function* () {
+      const unchanged = { current: workspace, released: false, expiresRunning: false };
+      if (workspace.id === excludeId) return unchanged;
+      const uses = yield* context.locks.transients.counts(workspace.id);
+      if (Object.values(uses).some((count) => typeof count === "number" && count > 0)) return unchanged;
+      if (yield* context.locks.reconciliationContended(workspace.id)) return unchanged;
+      const { observation } = yield* probeWorkspace(lifecycle, workspace, "bounded").pipe(
+        guardRemovalAuthority,
+      );
+      const { held, operation } = observedReconciliation(
+        workspace,
+        observation,
+        currentRequestIn(state, workspace),
+      );
+      const expiryRequired = expiryDue(workspace, now);
+      const expiryStop = workspace.expiryStop;
+      const expiresRunning = expiryRequired && expiryStop === undefined && observation.runtime === "running";
+      // An outstanding token needs owner evidence, which a quote never asks for.
+      const releasesExpiry = expiryStop?.phase !== "pending" && quiesced(observation);
+      const released = workspace.held && (expiryRequired ? expiresRunning || releasesExpiry : !held);
+      const adopted = !workspace.held && held;
+      const abandonedWithClaim = operation === "abandon" && held;
+      if (
+        (!adopted && !released && !abandonedWithClaim) ||
+        (yield* context.locks.reconciliationContended(workspace.id))
+      ) {
+        return unchanged;
+      }
+      const current: TargetWorkspace =
+        adopted || abandonedWithClaim
+          ? {
+              ...workspace,
+              held: true,
+              state: operation === "adopt" ? "running" : "partial",
+            }
+          : workspace;
+      return { current, released, expiresRunning };
+    }),
+  );
+  return {
+    adjustments,
+    nextExpiryMs: soonestExpiryMs(state, now, excludeId),
+  };
+});
+
+export type StartCapacityQuote =
+  | { readonly ready: true }
+  | {
+      readonly ready: false;
+      readonly reason: "over-budget" | "host-pressure";
+      readonly nextExpiryMs?: number;
+    };
+
+/**
+ * Read-only capacity and headroom probe for starting an existing workspace, sharing the exact
+ * sibling-reconciliation simulation used by `target.quote`.
+ */
+export const makeTargetQuoteStart =
+  (context: TargetContext) =>
+  (workspaceId: string): Effect.Effect<StartCapacityQuote, never, never> =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const state = yield* context.bucket.get;
+        if (state === null) return { ready: true } as const;
+        const subject = workspaceIn(state, workspaceId);
+        if (
+          subject === undefined ||
+          subject.held ||
+          subject.state === "running" ||
+          (subject.state !== "stopped" && subject.state !== "partial")
+        )
+          return { ready: true } as const;
+        const { sampleHeadroom, lifecycle } = context.capabilities;
+        if (sampleHeadroom === undefined || lifecycle === undefined) return { ready: true } as const;
+        const sample = yield* sampleHeadroom.pipe(guardRemovalAuthority);
+        const budget = budgetFor(state, sample);
+        if (budget === undefined) return { ready: true } as const;
+        const now = yield* Clock.currentTimeMillis;
+        const { adjustments, nextExpiryMs } = yield* simulateSiblingReconciliation(
+          context,
+          state,
+          subject.id,
+          now,
+        );
+        const others = adjustments.filter(({ current }) => current.id !== subject.id);
+        const remaining = others.map(({ current, released }) =>
+          released ? { ...current, held: false } : current,
+        );
+        const reclaimedRunning = claimed(
+          adjustments.filter((row) => row.released && row.expiresRunning).map(({ current }) => current),
+        );
+        const overBudget = exceedsBudget(remaining, budget, subject.claim);
+        if (overBudget) {
+          return {
+            ready: false,
+            reason: "over-budget",
+            ...(nextExpiryMs === undefined ? {} : { nextExpiryMs }),
+          } as const;
+        }
+        const afterReconcile = effectiveAvailableMemory(remaining, sample);
+        if (
+          afterReconcile !== undefined &&
+          afterReconcile + reclaimedRunning.memoryBytes < subject.claim.memoryBytes
+        ) {
+          return {
+            ready: false,
+            reason: "host-pressure",
+            ...(nextExpiryMs === undefined ? {} : { nextExpiryMs }),
+          } as const;
+        }
+        return { ready: true } as const;
+      }),
+    ).pipe(
+      // On any read/probe error, dispatch so the real mutation reports the authoritative error.
+      Effect.catch(() => Effect.succeed({ ready: true } as const)),
+    );
 
 export const makeTargetQuote =
   (context: TargetContext) => (input: { readonly origin: WorkspaceOrigin; readonly intent: unknown }) =>
@@ -58,47 +201,7 @@ export const makeTargetQuote =
           return placement;
         }
         const now = yield* Clock.currentTimeMillis;
-        const adjustments = yield* Effect.forEach(state.workspaces, (workspace) =>
-          Effect.gen(function* () {
-            const unchanged = { current: workspace, released: false, expiresRunning: false };
-            if (workspace.id === intent.workspaceId) return unchanged;
-            const uses = yield* context.locks.transients.counts(workspace.id);
-            if (Object.values(uses).some((count) => typeof count === "number" && count > 0)) return unchanged;
-            if (yield* context.locks.reconciliationContended(workspace.id)) return unchanged;
-            const { observation } = yield* probeWorkspace(lifecycle, workspace, "bounded").pipe(
-              guardRemovalAuthority,
-            );
-            const { held, operation } = observedReconciliation(
-              workspace,
-              observation,
-              currentRequestIn(state, workspace),
-            );
-            const expiryRequired = expiryDue(workspace, now);
-            const expiryStop = workspace.expiryStop;
-            const expiresRunning =
-              expiryRequired && expiryStop === undefined && observation.runtime === "running";
-            // An outstanding token needs owner evidence, which a quote never asks for.
-            const releasesExpiry = expiryStop?.phase !== "pending" && quiesced(observation);
-            const released = workspace.held && (expiryRequired ? expiresRunning || releasesExpiry : !held);
-            const adopted = !workspace.held && held;
-            const abandonedWithClaim = operation === "abandon" && held;
-            if (
-              (!adopted && !released && !abandonedWithClaim) ||
-              (yield* context.locks.reconciliationContended(workspace.id))
-            ) {
-              return unchanged;
-            }
-            const current: TargetWorkspace =
-              adopted || abandonedWithClaim
-                ? {
-                    ...workspace,
-                    held: true,
-                    state: operation === "adopt" ? "running" : "partial",
-                  }
-                : workspace;
-            return { current, released, expiresRunning };
-          }),
-        );
+        const { adjustments } = yield* simulateSiblingReconciliation(context, state, intent.workspaceId, now);
         const current = { ...state, workspaces: adjustments.map((row) => row.current) };
         const currentFailure = precheck(current, command, found, sample, "admit");
         const reclaim = adjustments.filter((row) => row.released);

@@ -302,7 +302,7 @@ const failureGuidance = (failure: TargetFailure, receipt?: WorkspaceReceipt): re
       if (failure.reason === "budget-unknown" && receipt?.machine?.alias === "local")
         return [
           admissionGuidance["budget-unknown"][0],
-          "Check that the host reports its CPU count and has at least 512MiB of physical memory, then retry.",
+          "Check that the host reports its CPU count and has at least 512MiB of physical memory, or set a budget with `lando workspace:budget --cpus <n> --memory <size>`, then retry.",
         ];
       if (receipt?.machine?.alias === "local" && receipt.method === "start") {
         if (failure.reason === "over-budget")
