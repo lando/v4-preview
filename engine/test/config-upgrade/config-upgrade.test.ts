@@ -243,7 +243,15 @@ services:
   const setA = [upgrade("example.a", [set("environment.A", "1")])];
   const unsetOld = [upgrade("example.old", [unset("environment.OLD", "1")])];
   const old = `services:\n  web:\n${environment('OLD: "1"')}`;
-  test.each([
+  interface BlockedCase {
+    readonly name: string;
+    readonly entries: readonly Entry[];
+    readonly base?: string;
+    readonly local?: string;
+    readonly dist?: string;
+    readonly remediation: string;
+  }
+  test.each<BlockedCase>([
     ...[
       ["resets the parent", "    environment: !reset null\n"],
       ["replaces the parent", "    environment: !override\n      B: '1'\n"],
