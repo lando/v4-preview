@@ -125,6 +125,7 @@ Library runtimes discover no plugins by default. Hosts explicitly contribute dir
 - All sources form one contribution graph under §4.3 precedence and §9 conflict rules.
 - Direct Layers and manifests MAY be mixed; manifest contributions outrank raw Layers only through declared selection metadata.
 - Bundled discovery uses statically included modules. System, user, and app discovery use validated external imports and require external imports to be enabled.
+- App discovery selects an app-local plugin only with the approval of §9.3. An embedder answers through `projectHostApproval` (§16.2), separately from the TypeScript layers; without it, or with any answer but `true`, construction fails with `HostApprovalRequiredError` and the plugin is not imported.
 - `disable` applies last and removes a plugin regardless of source.
 - Requesting a provider without contributing or discovering one MUST fail with `NoProviderInstalledError`.
 - CLI mode enables bundled, system, user, and app discovery; library mode defaults each to false.

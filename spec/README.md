@@ -218,7 +218,7 @@ If you are looking for a public surface or policy:
 | Shared lexical and physical path containment, strict descendants, and native or explicit platform semantics | 07 | §7.5.1 |
 | Environment override naming and operation-lock timeout | 07 + 12 | §7.6 + §12.7.1 |
 | Includes, fragments, tooling include identity across layers, lockfile, cache, and security | 07 | §7.7 |
-| Project host approval for host code, mounts and other files outside the project, host environment variables, secret references, and container settings; approval of forks | 07 + 19 | §7.9 + §21.4 |
+| Project host approval for host code, project plugins and their private copy, mounts and other files outside the project, host environment variables, secret references, and container settings; approval of forks | 07 + 10 + 19 | §7.9 + §9.3 + §21.4 |
 | Include-entry failure paths and declaring-file attribution | 07 | §7.7.2 |
 | Schema and generated-reference publication, build and environment input parity, encoded decoding-default metadata, indexed endpoint diagnostics, resolved `kind` encoding, and shared provider-free route listener derivation | 07 | §7.8 |
 | Shared Landofile and SDK layer validation, `ValidationIssue` kinds (including `key-name` in global service defaults), open diagnostic reasons, env/build repairs, and the generated lint rule reference | 07 + 08 | §7.3.1 + §7.5 + §7.8 + §8.2.1 + §8.11.1 |
@@ -283,7 +283,7 @@ If you are looking for a public surface or policy:
 | Library compatibility and non-goals | 09 | §16.9 + §16.10 |
 | Plugin identity, discovery, and manifest schema | 10 | §9.1 + §9.4 |
 | Plugin contribution surfaces | 10 | §9.5 |
-| Plugin install, loading, trust (`trustSource`, `trustScope`, `trustStatus`, `meta:plugin:remove --revoke-trust`), Git commit pins, and source-preserving updates | 10 | §9.6 + §9.7 |
+| Plugin install, loading, trust (`trustSource`, `trustScope`, `trustStatus`, `meta:plugin:remove --revoke-trust`), approval of project plugins and their private copy, Git commit pins, and source-preserving updates | 10 | §9.3 + §9.6 + §9.7 |
 | Installed plugin command input projection (`plugin-command-inputs`): freshness, writers, and readers | 07 + 08 + 10 + 12 | §7.8 + §8.11.3 + §9.7 + §12.1 |
 | `LandoPluginContext` capabilities, `PluginState` command service, and shared/exclusive plugin operation locks | 08 + 10 | §8.3 + §9.8 |
 | Durable `lando` grants, scope-local `lando-session`, and 1Password references | 10 | §9.5.1 |
