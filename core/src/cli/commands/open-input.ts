@@ -42,7 +42,7 @@ const conflict = (target: "page" | "page or hostname", flag: "service" | "all" |
     remediation: `Pass the ${target} alone, or drop it and use --${flag}.`,
   });
 
-/** A page already says which path to open. Only the Landofile can tell a page from a hostname. */
+/** A page already says which path to open. Only the plan can tell a page from a hostname. */
 export const pagePathConflict = (): CommandInputValidationError => conflict("page", "path");
 
 export const validateOpenSelection = (options: OpenAppOptions): CommandInputValidationError | undefined => {
