@@ -253,7 +253,8 @@ export const activateEvidence = Effect.fnUntraced(
       Effect.gen(function* (): Effect.fn.Return<StepEvidence, GitRepositoryError> {
         const pinned = yield* Effect.serviceOption(PinnedAppRoot);
         if (Option.isNone(pinned) || pinned.value.canonicalRoot !== root) return unknown;
-        return (yield* inspectWorkspaceFolder(checkout, workspace.id)) === "present"
+        const checked = yield* recheckGitWorktreePin(checkout);
+        return (yield* inspectWorkspaceFolder(checked, workspace.id)) === "present"
           ? { outcome: "incomplete", step: "activate" }
           : unknown;
       }),

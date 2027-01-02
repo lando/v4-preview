@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { LandoEvent } from "@lando/sdk/services";
 import { Deferred, Effect, Fiber } from "effect";
@@ -104,7 +104,14 @@ test.skipIf(process.platform === "win32").each([
   40_000,
 );
 
-test.skipIf(process.platform === "win32").each(["missing", "replaced", "changed while waiting"] as const)(
+test
+  .skipIf(process.platform === "win32")
+  .each([
+    "missing",
+    "replaced",
+    "missing its creation marker after waiting",
+    "redirected by .git/commondir while waiting",
+  ] as const)(
   "resuming a killed create does not start a checkout that is %s",
   (problem) =>
     withLocalFixture({ services, routes: false }, async (fixture) => {
@@ -134,7 +141,7 @@ test.skipIf(process.platform === "win32").each(["missing", "replaced", "changed 
                 if (root === undefined || requestId === undefined)
                   throw new Error("Expected an interrupted create.");
                 const resume = Effect.flip(local.create({ requestId }));
-                if (problem !== "changed while waiting") {
+                if (problem === "missing" || problem === "replaced") {
                   yield* Effect.promise(() => rename(root, `${root}-moved`));
                   if (problem === "replaced") yield* Effect.promise(() => mkdir(root));
                   expect(yield* resume).toMatchObject({ _tag: "GitRepositoryError" });
@@ -153,7 +160,11 @@ test.skipIf(process.platform === "win32").each(["missing", "replaced", "changed 
                     Deferred.await(waiting),
                     Fiber.join(retry).pipe(Effect.andThen(Effect.die(new Error("Retry did not wait.")))),
                   ).pipe(Effect.timeout("5 seconds"));
-                  yield* Effect.promise(() => rm(join(root, ".git", "lando-workspace")));
+                  yield* Effect.promise(() =>
+                    problem === "missing its creation marker after waiting"
+                      ? rm(join(root, ".git", "lando-workspace"))
+                      : writeFile(join(root, ".git", "commondir"), "../other\n"),
+                  );
                   yield* Fiber.interrupt(holder);
                   expect(yield* Fiber.join(retry)).toMatchObject({
                     _tag: "WorkspaceUncertainError",

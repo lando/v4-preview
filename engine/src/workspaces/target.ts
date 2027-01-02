@@ -48,6 +48,7 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
     const input = makeInput(dispatch.origin, intent, dispatch.confirmedIgnored);
     if (input.digest !== dispatch.digest)
       return yield* failureError({ tag: "request", reason: "intent-changed" });
+    const explicitResume = dispatch.resume === true;
     let preflight: PreflightEvidence = "unread";
     let preflightWarnings: readonly string[] = [];
     let enteredOwnerScope = false;
@@ -100,7 +101,7 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
             const expiryPending =
               visit?.outcome === "expiry-pending" ||
               (visit?.outcome === "expiry-unobserved" && intent.method !== "stop");
-            const removalResume = dispatch.resume === true ? removalCheckpoint(input, found) : undefined;
+            const removalResume = explicitResume ? removalCheckpoint(input, found) : undefined;
             const phase = removalResume && !expiryPending ? "quiesce-removal" : "transfer";
             const eligibility = precheckEligibility(before, input, { found, phase });
             if (
@@ -194,6 +195,7 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
                 bucket,
                 lifecycle,
                 input,
+                explicitResume,
                 ...policy,
                 warnings: result.warnings,
                 ...(preparation === undefined ? {} : { preparation }),
