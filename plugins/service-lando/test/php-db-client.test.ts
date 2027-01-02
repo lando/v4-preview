@@ -483,7 +483,7 @@ describe("PHP dbClient option", () => {
       "Given mariadb:%s, when its client installs, then apt prefers MariaDB's packages over Debian's",
       async (version) => {
         const { during, left } = await install("mariadb", version);
-        // Only a priority above 1000 lets apt take a lower version than Debian's.
+        // A priority of 1001 lets apt take MariaDB's packages even over a newer installed Debian build.
         expect(during).toBe("Package: *\nPin: origin deb.mariadb.org\nPin-Priority: 1001\n");
         expect(left).toEqual([]);
       },

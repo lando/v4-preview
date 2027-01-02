@@ -27,7 +27,7 @@ type AptInstall = {
   readonly key: AptSigningKey;
   readonly packageName: string;
   readonly packageSpec?: string;
-  /** Host whose packages apt takes even when Debian has a newer version. */
+  /** Host whose packages apt prefers over Debian's, even when Debian has a newer version. */
   readonly preferredHost?: string;
 };
 
@@ -63,7 +63,7 @@ const mysqlComponent = (version: string): string => {
   }
 };
 
-/** Releases whose vendor publishes no trixie packages. Its bookworm packages install on trixie. */
+/** Releases whose vendor publishes no trixie packages; their bookworm packages install on trixie. */
 const BOOKWORM_ONLY: ReadonlySet<string> = new Set(["mysql:8.0", "mariadb:10.11", "mariadb:11.4"]);
 
 const vendorAptSuite = (family: PhpDbClientFamily, version: string): string =>

@@ -8,8 +8,10 @@ import { PHP_IMAP_LIBC_CLIENT_DEBS } from "./php-imap-libc-client.ts";
  */
 export interface PhpExtensionRecipe {
   readonly core?: ReadonlyArray<SupportedPhpVersion>;
-  /** Debian packages with the headers and libraries it links against. Names only: Debian deletes old versions.
-   *  A path names a package file the build downloads first. */
+  /**
+   * Debian packages with the headers and libraries it links against. Names only: Debian deletes old
+   * versions. A path names a package file the build downloads first.
+   */
   readonly apt?: ReadonlyArray<string>;
   /** `./configure` arguments, as shell text. The official image's helper refuses one PHP doesn't know. */
   readonly configure?: (version: SupportedPhpVersion) => ReadonlyArray<string>;

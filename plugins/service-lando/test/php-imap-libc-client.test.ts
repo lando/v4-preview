@@ -17,7 +17,7 @@ describe("PHP imap's libc-client files", () => {
   });
 
   describe.skipIf(process.platform === "win32")("installing imap", () => {
-    /** Runs the step with the image's tools replaced, and returns the apt-get calls it made. */
+    /** Runs the step with the image's tools replaced, and returns the packages apt-get installed. */
     const install = async (architecture: string, tools: Readonly<Record<string, string>>) => {
       const root = await mkdtemp(join(tmpdir(), "lando-php-imap-"));
       try {
