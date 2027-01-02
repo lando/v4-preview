@@ -73,6 +73,7 @@ type Exec = (args: ReadonlyArray<string>) => Promise<ProcessResult>;
 
 // The host-side writer gives certutil a private view. Recreate only those two links in the
 // container, where the database and root are bind-mounted at the same absolute paths.
+// A foreground timeout lets certutil reach the TTY rather than stopping on SIGTTIN.
 const containerWriter = (exec: Exec): Context.Service.Shape<typeof ProcessRunner> => ({
   run: ({ args, env }: ProcessSpawnOptions) =>
     Effect.promise(async () => {
@@ -82,7 +83,7 @@ const containerWriter = (exec: Exec): Context.Service.Shape<typeof ProcessRunner
         "-ec",
         `db=$(mktemp -d); trap 'rm -r "$db"' EXIT
        ln -s "$1" "$db/cert9.db"; ln -s "$2" "$db/key4.db"; shift 2
-       cmd=$1; shift; timeout 5s certutil "$cmd" -d "sql:$db" "$@"`,
+       cmd=$1; shift; timeout --foreground --kill-after=1s 5s certutil "$cmd" -d "sql:$db" "$@"`,
         "sh",
         await readlink(join(dir, "cert9.db")),
         await readlink(join(dir, "key4.db")),
