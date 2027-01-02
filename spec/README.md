@@ -385,6 +385,7 @@ If you are looking for a public surface or policy:
 | Private local artifact retention and fresh-runtime access | 20 | §22.8 |
 | Effect composition and future integration boundary | 20 | §22.9 |
 | Local-development UX/performance and execution acceptance | 20 | §22.10 + §22.12 |
+| Proposed private App origin boundary (pending review) | [Trusted runtime composition](trusted-runtime-composition-proposal.md) | §22.12.2 |
 | Execution tagged errors | 20 | §22.11 |
 | Templates versus recipes, and the `@lando/scaffold` seam | 21 | §23.1 |
 | `apps:create`, its initial files-only Git scope, `--add`, and the `meta:templates:*` commands (including native-CLI-only `meta:templates:trust`) | 08 + 09 + 11 + 21 | §8.2 + §10.14 + §16.7 + §23.2 |
