@@ -8,7 +8,7 @@ import { RedactionService } from "@lando/redaction/service";
 import { RendererHost } from "@lando/renderer/io";
 import { Renderer, StreamFrameSink, type StreamFrameSinkShape } from "@lando/sdk/services";
 import { redactUiDocument } from "@lando/sdk/ui";
-import { Context, Effect, Fiber, Scope, Semaphore } from "effect";
+import { Context, Effect, Exit, Fiber, Scope, Semaphore } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 import { PromptDelivery, makePromptDelivery } from "./prompt-delivery";
 import {
@@ -26,6 +26,12 @@ type Run = {
   readonly source: Source;
   readonly parts: [Uint8Array, ...Uint8Array[]];
   heldSince: number | undefined;
+  /**
+   * The downstream destination already consumed these bytes (its matcher
+   * advanced) but refused the write, so a retry must drain downstream
+   * instead of feeding the same bytes through it a second time.
+   */
+  handedOff: boolean;
 };
 
 /** Clock and hold-change hooks the owner shares with every masking layer. */
@@ -33,6 +39,8 @@ interface MaskingHooks {
   /** Absent on machine routes: their holds never expire. */
   readonly timeBound: LineStreamTimeBound | undefined;
   readonly refreshNow: Effect.Effect<void>;
+  /** The shared clock snapshot `refreshNow` maintains. */
+  readonly now: () => number;
   readonly onHoldChange: () => Effect.Effect<void>;
 }
 
@@ -72,31 +80,58 @@ const withPayloadMasking = (
     // Merge only runs that arrived together: merging a fresh tail into an
     // older run would date it from the older bytes, and a downstream hold
     // on the tail could then expire with no quiet period of its own.
-    if (last?.source === source && last.heldSince === heldSince) last.parts.push(bytes);
-    else runs.push({ source, parts: [bytes], heldSince });
+    if (last?.source === source && last.heldSince === heldSince && !last.handedOff) last.parts.push(bytes);
+    else runs.push({ source, parts: [bytes], heldSince, handedOff: false });
   };
   const payloadOptions = hooks.timeBound === undefined ? {} : { timeBound: hooks.timeBound };
   const stdout = createAttributedPayload(values, onRelease, payloadOptions);
   const stderr = mode === "merged" ? stdout : createAttributedPayload(values, onRelease, payloadOptions);
   const streams = { stdout, stderr };
+  // When runs a write refused may be presented again. Their hold already
+  // committed, so without this deadline the owner's timer would never
+  // retry them during a quiet wait.
+  let deliveryRetryAt: number | undefined;
   // A failing delivery leaves its run and the rest queued for the next
-  // drain, in order, instead of dropping everything after it.
-  const deliver: Effect.Effect<void> = Effect.suspend(() => {
+  // drain, in order, instead of dropping everything after it. A run the
+  // downstream destination consumed before refusing is retried through
+  // its `retry` drain, never fed through its matcher a second time.
+  const drainRuns: Effect.Effect<void> = Effect.suspend(() => {
     const next = runs[0];
     if (next === undefined) return Effect.void;
-    return destination.payload(next.source, joinedBytes(next.parts), next.heldSince).pipe(
+    const attempt =
+      next.handedOff && destination.retry !== undefined
+        ? destination.retry(next.source.channel)
+        : destination.payload(next.source, joinedBytes(next.parts), next.heldSince);
+    // A destination with `retry` consumes before it can fail, so the
+    // hand-off is recorded before the attempt, whatever its outcome.
+    if (destination.retry !== undefined) next.handedOff = true;
+    return attempt.pipe(
       Effect.tap(() =>
         Effect.sync(() => {
           runs.shift();
         }),
       ),
-      Effect.andThen(deliver),
+      Effect.andThen(drainRuns),
     );
   });
+  const deliver: Effect.Effect<void> = drainRuns.pipe(
+    Effect.onExit((exit) =>
+      Effect.sync(() => {
+        if (Exit.isFailure(exit) && runs.length > 0) {
+          deliveryRetryAt = hooks.now() + LIVE_PAYLOAD_HOLD_MILLIS;
+        } else if (runs.length === 0) {
+          deliveryRetryAt = undefined;
+        }
+      }),
+    ),
+  );
   const deadline = (): number | undefined => {
     const out = stdout.deadline();
     const err = stderr === stdout ? undefined : stderr.deadline();
-    return out === undefined ? err : err === undefined ? out : Math.min(out, err);
+    const holdDeadline = out === undefined ? err : err === undefined ? out : Math.min(out, err);
+    const retryDeadline = runs.length === 0 ? undefined : (deliveryRetryAt ?? hooks.now());
+    if (holdDeadline === undefined) return retryDeadline;
+    return retryDeadline === undefined ? holdDeadline : Math.min(holdDeadline, retryDeadline);
   };
   // Only a deadline change can move the owner's timer, so steady streaming
   // without a hold never touches it.
@@ -126,6 +161,9 @@ const withPayloadMasking = (
           Effect.andThen(deliver),
           Effect.ensuring(notifyHoldChange),
         ),
+      // This layer consumed the bytes into its matcher before any write
+      // could fail, so its retry only drains the queued runs.
+      retry: () => deliver.pipe(Effect.ensuring(notifyHoldChange)),
       barrier: (channel) =>
         Effect.sync(() => streams[channel].barrier()).pipe(
           Effect.andThen(deliver),
@@ -207,6 +245,7 @@ const makeOwner = Effect.fnUntraced(function* (route: RunOutputRoute, native: Na
     // an outer expiry would only stack a second hold in front of it.
     timeBound: route.kind === "human" ? timeBound(LIVE_PAYLOAD_HOLD_MILLIS) : undefined,
     refreshNow,
+    now,
     onHoldChange: () => scheduleHoldExpiry,
   };
   const inner =

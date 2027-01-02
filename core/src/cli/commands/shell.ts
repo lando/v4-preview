@@ -309,33 +309,40 @@ export const shellApp = Effect.fn("ShellApp.shell")(function* (
         Effect.andThen(drainPending),
       );
     });
-    const scheduleExpiry = (delayMillis: number, callback: () => void): (() => void) => {
-      const timer = setTimeout(() => {
-        Effect.runPromise(
-          outputLock.withPermits(1)(
-            Effect.suspend(() => {
-              callback();
-              return drainPending;
-            }),
-          ),
-        ).then(
-          () => undefined,
-          // The timed payload rearms after a failed tick, and flush
-          // retries delivery, so a transient failure surfaces there.
-          () => undefined,
-        );
-      }, delayMillis);
-      timer.unref?.();
-      return () => clearTimeout(timer);
-    };
-    const makePayload = () =>
-      createTimedPayload<"stdout" | "stderr">({
+    const makePayload = () => {
+      // `emit` only queues bytes; the real write is the drain after the
+      // tick. A refused drain is invisible to the timed payload, so
+      // report it: the payload rearms a tick whose drain retries the
+      // queued tail instead of leaving it off-screen while the shell
+      // waits for input. The pending queue is shared, so either
+      // payload's retry tick drains whichever fd was refused.
+      let payload: ReturnType<typeof createTimedPayload<"stdout" | "stderr">> | undefined;
+      const scheduleExpiry = (delayMillis: number, callback: () => void): (() => void) => {
+        const timer = setTimeout(() => {
+          Effect.runPromise(
+            outputLock.withPermits(1)(
+              Effect.suspend(() => {
+                callback();
+                return drainPending;
+              }),
+            ),
+          ).then(
+            () => undefined,
+            () => payload?.deliveryFailed(),
+          );
+        }, delayMillis);
+        timer.unref?.();
+        return () => clearTimeout(timer);
+      };
+      payload = createTimedPayload<"stdout" | "stderr">({
         getValues: values,
         emit: (source, bytes) => {
           pending.push({ fd: source, bytes });
         },
         scheduleExpiry,
       });
+      return payload;
+    };
     const payloads = { stdout: makePayload(), stderr: makePayload() };
     const target: ExecTarget = {
       app: plan.id,

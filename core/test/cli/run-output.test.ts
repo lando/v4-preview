@@ -453,6 +453,103 @@ test("a throwing delivery still arms expiry for the held tail", async () => {
   expect(outcome).toBe("started");
 });
 
+test("a refused write on separate fds retries downstream without re-feeding the inner matcher", async () => {
+  let refuse = true;
+  const fixture = recordingRenderer({
+    stdoutIsTTY: false,
+    waitForWrite: (chunk) => {
+      if (refuse && chunk === "starte") {
+        refuse = false;
+        return Effect.die(new Error("terminal refused"));
+      }
+      return Effect.void;
+    },
+  });
+  const outcome = await Effect.runPromise(
+    Effect.gen(function* () {
+      const written = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const writes = Effect.gen(function* () {
+        const { output } = yield* Renderer;
+        yield* Effect.exit(output.stdout("started"));
+        yield* Deferred.succeed(written, undefined);
+        yield* Deferred.await(release);
+        yield* output.stdout("H-secret-value\n");
+      });
+      const running = yield* Effect.forkChild(
+        fixture.provide(withRunOutput(writes, { redactionTokens: ["dH-secret-value"] })),
+      );
+      yield* Deferred.await(written);
+      const afterRefusal = fixture.transcript.map(({ chunk }) => String(chunk)).join("");
+      yield* TestClock.adjust("500 millis");
+      yield* Effect.yieldNow;
+      const afterRetry = fixture.transcript.map(({ chunk }) => String(chunk)).join("");
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(running);
+      return {
+        afterRefusal,
+        afterRetry,
+        final: fixture.transcript.map(({ chunk }) => String(chunk)).join(""),
+      };
+    }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("2 seconds")),
+  );
+
+  expect(outcome.afterRefusal).toBe("");
+  // The visible prefix prints exactly once: the retry drains the inner
+  // layer's queued run instead of feeding "starte" through it again.
+  expect(outcome.afterRetry).toBe("started");
+  expect(outcome.final).toBe(`started${REDACTED}\n`);
+});
+
+test("a refused expiry tail on separate fds retries during the quiet wait", async () => {
+  let refuse = true;
+  const fixture = recordingRenderer({
+    stdoutIsTTY: false,
+    waitForWrite: (chunk) => {
+      if (refuse && chunk === "d") {
+        refuse = false;
+        return Effect.die(new Error("terminal refused"));
+      }
+      return Effect.void;
+    },
+  });
+  const outcome = await Effect.runPromise(
+    Effect.gen(function* () {
+      const written = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const writes = Effect.gen(function* () {
+        const { output } = yield* Renderer;
+        yield* output.stdout("started");
+        yield* Deferred.succeed(written, undefined);
+        yield* Deferred.await(release);
+        yield* output.stdout("H-secret-value\n");
+      });
+      const running = yield* Effect.forkChild(
+        fixture.provide(withRunOutput(writes, { redactionTokens: ["dH-secret-value"] })),
+      );
+      const text = () => fixture.transcript.map(({ chunk }) => String(chunk)).join("");
+      yield* Deferred.await(written);
+      yield* TestClock.adjust("500 millis");
+      yield* Effect.yieldNow;
+      const afterRefusal = text();
+      yield* TestClock.adjust("499 millis");
+      yield* Effect.yieldNow;
+      const beforeRetry = text();
+      yield* TestClock.adjust("1 millis");
+      yield* Effect.yieldNow;
+      const afterRetry = text();
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(running);
+      return { afterRefusal, beforeRetry, afterRetry, final: text() };
+    }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("2 seconds")),
+  );
+
+  expect(outcome.afterRefusal).toBe("starte");
+  expect(outcome.beforeRetry).toBe("starte");
+  expect(outcome.afterRetry).toBe("started");
+  expect(outcome.final).toBe(`started${REDACTED}\n`);
+});
+
 test("a fresh prompt tail on separate fds gets its own quiet period", async () => {
   const fixture = recordingRenderer({ stdoutIsTTY: false });
   const outcome = await Effect.runPromise(

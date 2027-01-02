@@ -9,11 +9,16 @@
  *
  * A raw bytes channel is the human interactive shape: value-only, byte
  * exact, and its `feed`, `barrier`, `expire`, and `end` return the bytes
- * to write now. With a `timeBound` its held possible-value prefix expires
- * at the deadline (a short prefix as written under the remaining-length
- * guard, anything else masked); without one nothing expires. A held
- * (non-raw) channel and a record channel expire fail-closed into the
- * queue instead, so machine surfaces never release a prefix as written.
+ * to write now. Returned bytes stay retained until the caller commits
+ * them after a successful write (`commitReturned`), exactly as queued
+ * chunks stay until `shift`: a refused write loses nothing, because the
+ * next return re-presents the retained bytes ahead of any new release
+ * and `deadline` reports when that retry is due. With a `timeBound` its
+ * held possible-value prefix expires at the deadline (a short prefix as
+ * written under the remaining-length guard, anything else masked);
+ * without one nothing expires. A held (non-raw) channel and a record
+ * channel expire fail-closed into the queue instead, so machine surfaces
+ * never release a prefix as written.
  */
 import type { Redactor, TieredRedactionValues } from "@lando/sdk/secrets";
 import { type LineStreamTimeBound, createOutputLineRedactor } from "./line-stream.ts";
@@ -64,11 +69,16 @@ export type LiveChannelOptions = LiveBytesChannelOptions | LiveRecordChannelOpti
 interface ChannelBase {
   /** End the stream, releasing everything still held. */
   readonly end: () => Uint8Array;
-  /** Earliest hold deadline of either layer, or `undefined` when nothing is held. */
+  /**
+   * Earliest deadline the sink must wake for: a hold expiry of either
+   * layer, or the redelivery of returned bytes not yet committed.
+   * `undefined` when nothing is held or awaiting redelivery.
+   */
   readonly deadline: () => number | undefined;
   /**
-   * Bytes retained for sink accounting: the value layer, the line hold, and
-   * chunks queued but not yet delivered because a write did not commit.
+   * Bytes retained for sink accounting: the value layer, the line hold,
+   * chunks queued but not yet delivered, and raw bytes returned but not
+   * yet committed because a write did not succeed.
    */
   readonly retainedBytes: () => number;
   readonly queue: readonly DeliveredChunk[];
@@ -82,16 +92,25 @@ export interface LiveBytesChannel extends ChannelBase {
   readonly barrier: () => Uint8Array;
   /**
    * Feed raw bytes. A raw channel returns bytes that must be written
-   * immediately; a live channel queues its delivered chunks and returns empty
-   * bytes.
+   * immediately and committed with {@link commitReturned}; a live channel
+   * queues its delivered chunks and returns empty bytes.
    */
   readonly feed: (bytes: Uint8Array) => Uint8Array;
   /**
    * Commit an expired hold. A raw channel returns the bytes to write now
-   * (empty before its deadline); a held channel releases fail-closed into
-   * the queue and returns empty bytes.
+   * (empty before its deadline, unless earlier returned bytes are still
+   * uncommitted, which it re-presents); a held channel releases
+   * fail-closed into the queue and returns empty bytes.
    */
   readonly expire: () => Uint8Array;
+  /**
+   * Acknowledge that the bytes a raw channel last returned were written.
+   * Until this runs they are retained and re-presented ahead of the next
+   * release, so a refused write is retried exactly once instead of
+   * losing the tail. A no-op for a held channel, whose queue `shift`
+   * already acknowledges delivery.
+   */
+  readonly commitReturned: () => void;
 }
 
 export interface LiveRecordChannel extends ChannelBase {

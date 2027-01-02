@@ -16,6 +16,14 @@ export interface RunOutputDestination {
     /** When these bytes first arrived, if an earlier masking layer held them. */
     heldSince?: number,
   ) => Effect.Effect<void>;
+  /**
+   * Present again whatever a refused `payload` write left queued, without
+   * feeding the same bytes through a matcher a second time. Present only
+   * when `payload` consumes its bytes before it can fail (a masking layer
+   * or a live channel); absent when a failure means nothing was consumed
+   * and the caller may re-present the bytes themselves.
+   */
+  readonly retry?: (channel: Channel) => Effect.Effect<void>;
   readonly barrier: (channel: Channel) => Effect.Effect<void>;
   readonly document: Render["output"]["document"];
   readonly end: Effect.Effect<void>;
@@ -37,7 +45,10 @@ export type RunOutputRoute =
     };
 
 interface RunFrameSinks {
-  readonly payload: StreamFrameSinkShape & { readonly barrier: (channel: Channel) => Effect.Effect<void> };
+  readonly payload: StreamFrameSinkShape & {
+    readonly barrier: (channel: Channel) => Effect.Effect<void>;
+    readonly retry?: (channel: Channel) => Effect.Effect<void>;
+  };
   readonly document: StreamFrameSinkShape;
 }
 
@@ -56,6 +67,7 @@ const frameRoute = (sinks: RunFrameSinks, masking: RunOutputMasking): RunOutputD
     chunk.length === 0 ? Effect.void : sink.emit({ _tag: channel, kind: "bytes", chunk });
   return {
     payload: ({ channel }, bytes) => emit(sinks.payload, channel, bytes),
+    ...(sinks.payload.retry === undefined ? {} : { retry: sinks.payload.retry }),
     barrier: sinks.payload.barrier,
     document: (doc, options) =>
       emit(
@@ -81,8 +93,15 @@ const collectRoute = (
       maxPieceBytes: pieceBytes,
     });
     const drain = () => {
-      for (const { chunk } of live.queue) collect(fd, chunk);
-      while (live.queue.length > 0) live.shift();
+      // Shift each chunk only after it collects, so a throwing collect
+      // leaves its chunk at the head for retry instead of duplicating
+      // the chunks before it.
+      while (live.queue.length > 0) {
+        const next = live.queue[0];
+        if (next === undefined) return;
+        collect(fd, next.chunk);
+        live.shift();
+      }
     };
     return {
       write: (bytes: Uint8Array) => {
@@ -99,6 +118,7 @@ const collectRoute = (
         live.barrier();
         drain();
       },
+      drain,
     };
   };
   const stdout = channel("stdout");
@@ -106,6 +126,7 @@ const collectRoute = (
   const streams = { stdout, stderr };
   return {
     payload: ({ channel }, bytes) => Effect.sync(() => streams[channel].write(bytes)),
+    retry: (channel) => Effect.sync(() => streams[channel].drain()),
     barrier: (channel) => Effect.sync(() => streams[channel].barrier()),
     document: (doc, options) =>
       Effect.sync(() => {

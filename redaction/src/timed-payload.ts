@@ -14,6 +14,13 @@
  * retried after a throwing delivery. A throwing `emit` never leaves a
  * hold timerless: writes and expiry reschedule in a finally, and a failed
  * expiry tick retries after one hold window instead of spinning.
+ *
+ * An `emit` that only queues bytes for a later asynchronous write must
+ * report a refused write through `deliveryFailed`: the expiry tick that
+ * queued the bytes cannot see that failure, so without the report the
+ * released prompt tail would sit in the caller's queue for the whole
+ * quiet wait. The report rearms one tick after a hold window; the
+ * caller's scheduler drains its queue after that tick, as after any tick.
  */
 import type { TieredRedactionValues } from "@lando/sdk/secrets";
 import { LIVE_PAYLOAD_HOLD_MILLIS, createAttributedPayload } from "./attributed-payload.ts";
@@ -33,7 +40,14 @@ export interface TimedPayload<Source> {
   readonly write: (source: Source, chunk: Uint8Array) => void;
   /** Release the held tail and end the stream. Terminal; see module docs. */
   readonly flush: () => void;
-  /** Deadline of the current hold, or `undefined` when nothing is held. */
+  /**
+   * Report that bytes `emit` queued were refused by the caller's later
+   * write. Rearms one expiry tick after a hold window so the caller's
+   * post-tick drain retries delivery; report again if that drain is
+   * refused too. A no-op once flushed, whose failure surfaces directly.
+   */
+  readonly deliveryFailed: () => void;
+  /** Earliest hold or redelivery deadline, or `undefined` when idle. */
   readonly deadline: () => number | undefined;
 }
 
@@ -48,6 +62,8 @@ export const createTimedPayload = <Source>(options: {
   const scheduleExpiry = options.scheduleExpiry ?? scheduleWithTimer;
   let cancelExpiry: (() => void) | undefined;
   let scheduledDeadline: number | undefined;
+  // When queued-but-refused bytes may be drained again; see module docs.
+  let deliveryRetryAt: number | undefined;
   let finished = false;
   let flushed = false;
 
@@ -55,11 +71,17 @@ export const createTimedPayload = <Source>(options: {
     timeBound: { maxHeldMillis: LIVE_PAYLOAD_HOLD_MILLIS, now },
   });
 
-  // Keep one timer for the current hold deadline. `retryDelayMillis`
+  const earliestDeadline = (): number | undefined => {
+    const payloadDeadline = payload.deadline();
+    if (payloadDeadline === undefined) return deliveryRetryAt;
+    return deliveryRetryAt === undefined ? payloadDeadline : Math.min(payloadDeadline, deliveryRetryAt);
+  };
+
+  // Keep one timer for the earliest deadline. `retryDelayMillis`
   // postpones a deadline already past after a failed tick, so a delivery
   // that keeps throwing retries once per hold window, never in a spin.
   const reschedule = (retryDelayMillis?: number): void => {
-    const deadline = finished ? undefined : payload.deadline();
+    const deadline = finished ? undefined : earliestDeadline();
     if (deadline === scheduledDeadline && retryDelayMillis === undefined) return;
     cancelExpiry?.();
     cancelExpiry = undefined;
@@ -71,6 +93,9 @@ export const createTimedPayload = <Source>(options: {
       cancelExpiry = undefined;
       scheduledDeadline = undefined;
       if (finished) return;
+      // This tick is the redelivery chance; a drain refused after it
+      // reports through `deliveryFailed` and rearms the next one.
+      deliveryRetryAt = undefined;
       let failed = false;
       try {
         payload.expire();
@@ -95,10 +120,16 @@ export const createTimedPayload = <Source>(options: {
     flush: () => {
       if (flushed) return;
       finished = true;
+      deliveryRetryAt = undefined;
       reschedule();
       payload.flush();
       flushed = true;
     },
-    deadline: () => payload.deadline(),
+    deliveryFailed: () => {
+      if (finished) return;
+      deliveryRetryAt = now() + LIVE_PAYLOAD_HOLD_MILLIS;
+      reschedule();
+    },
+    deadline: earliestDeadline,
   };
 };

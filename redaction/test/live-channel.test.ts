@@ -768,11 +768,13 @@ describe("raw live channel time bound", () => {
     const clock = liveClock();
     const channel = rawChannel(["dH-secret-value"], clock);
     expect(new TextDecoder().decode(channel.feed(encoder.encode("started")))).toBe("starte");
+    channel.commitReturned();
     expect(channel.deadline()).toBe(1_500);
     clock.advance(499);
     expect(channel.expire()).toEqual(new Uint8Array(0));
     clock.advance(1);
     expect(new TextDecoder().decode(channel.expire())).toBe("d");
+    channel.commitReturned();
     expect(channel.deadline()).toBeUndefined();
     // A completion after the raw release is masked from the completion on.
     expect(new TextDecoder().decode(channel.feed(encoder.encode("H-secret-value\n")))).toBe("[redacted]\n");
@@ -782,12 +784,14 @@ describe("raw live channel time bound", () => {
     const clock = liveClock();
     const long = rawChannel(["split-secret"], clock);
     long.feed(encoder.encode("value: split-"));
+    long.commitReturned();
     clock.advance(500);
     expect(new TextDecoder().decode(long.expire())).toBe("[redacted]");
 
     const shortClock = liveClock();
     const short = rawChannel(["abcdef"], shortClock);
     short.feed(encoder.encode("abcd"));
+    short.commitReturned();
     shortClock.advance(500);
     expect(new TextDecoder().decode(short.expire())).toBe("[redacted]");
   });
@@ -798,12 +802,51 @@ describe("raw live channel time bound", () => {
     // Invalid bytes flow through; the first byte of the value's UTF-8
     // spelling is held as a possible prefix.
     expect(channel.feed(new Uint8Array([0xff, 0x00, 0xc3]))).toEqual(new Uint8Array([0xff, 0x00]));
+    channel.commitReturned();
     clock.advance(500);
     expect(channel.expire()).toEqual(new Uint8Array([0xc3]));
+    channel.commitReturned();
     // The rest of the value completes after the release and stays masked.
     expect(
       new TextDecoder().decode(channel.feed(new Uint8Array([0xa9, ...encoder.encode("-secret-value\n")]))),
     ).toBe("[redacted]\n");
+  });
+
+  test("re-presents an expired tail whose write was refused, exactly once", () => {
+    const clock = liveClock();
+    const channel = rawChannel(["dH-secret-value"], clock);
+    expect(new TextDecoder().decode(channel.feed(encoder.encode("started")))).toBe("starte");
+    channel.commitReturned();
+    clock.advance(500);
+    // The expiry commits the hold and returns the tail; the terminal
+    // refuses the write, so the caller does not commit it.
+    expect(new TextDecoder().decode(channel.expire())).toBe("d");
+    // The tail is retained with a retry deadline instead of expiring
+    // empty on the next tick and vanishing for the quiet wait.
+    expect(channel.deadline()).toBe(2_000);
+    expect(channel.retainedBytes()).toBe(2);
+    clock.advance(500);
+    expect(new TextDecoder().decode(channel.expire())).toBe("d");
+    channel.commitReturned();
+    expect(channel.expire()).toEqual(new Uint8Array(0));
+    expect(channel.deadline()).toBeUndefined();
+    // A completion after the retried release is still masked, and the
+    // tail does not print a second time ahead of it.
+    expect(new TextDecoder().decode(channel.feed(encoder.encode("H-secret-value\n")))).toBe("[redacted]\n");
+    channel.commitReturned();
+
+    // New output before the retry carries the retained tail ahead of it,
+    // in order, rather than overtaking it.
+    const overtaken = rawChannel(["dH-secret-value"], clock);
+    overtaken.feed(encoder.encode("started"));
+    overtaken.commitReturned();
+    clock.advance(500);
+    expect(new TextDecoder().decode(overtaken.expire())).toBe("d");
+    expect(new TextDecoder().decode(overtaken.feed(encoder.encode("H-secret-value\n")))).toBe(
+      "d[redacted]\n",
+    );
+    overtaken.commitReturned();
+    expect(overtaken.expire()).toEqual(new Uint8Array(0));
   });
 
   test("without a time bound nothing expires", () => {
@@ -815,6 +858,7 @@ describe("raw live channel time bound", () => {
       payloadValues: () => values,
     });
     channel.feed(encoder.encode("started"));
+    channel.commitReturned();
     expect(channel.deadline()).toBeUndefined();
     expect(channel.expire()).toEqual(new Uint8Array(0));
     expect(new TextDecoder().decode(channel.end())).toBe("d");

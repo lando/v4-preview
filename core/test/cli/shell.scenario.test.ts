@@ -669,6 +669,58 @@ describe("shellApp — shell modes", () => {
     expect(stdout).toBe("started[redacted]\n");
   });
 
+  test("service mode retries a prompt tail whose expiry write was refused", async () => {
+    // Given the same prompt, but the terminal refuses the expired tail
+    // once: the queued tail must retry during the quiet wait instead of
+    // staying off-screen until the next output or flush.
+    const secret = "dH-secret-value";
+    let stdout = "";
+    let stdoutAtCompletion = "";
+    let refuseTail = true;
+    const encoder = new TextEncoder();
+    const provider = fakeProvider({
+      readContainerSecrets: () => Effect.succeed(containerHolding([secret])),
+      execStream: () =>
+        Stream.concat(
+          Stream.make({ kind: "stdout" as const, chunk: encoder.encode("started") }),
+          Stream.concat(
+            Stream.fromEffect(
+              Effect.sleep("1400 millis").pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    stdoutAtCompletion = stdout;
+                  }),
+                ),
+                Effect.as({ kind: "stdout" as const, chunk: encoder.encode("H-secret-value\n") }),
+              ),
+            ),
+            Stream.make({ exitCode: 0 }),
+          ),
+        ),
+    });
+    const redaction = makeRedactionService();
+
+    await Effect.runPromise(
+      shellApp({
+        service: "web",
+        io: {
+          writeStdout: (chunk) => {
+            const text = typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
+            if (refuseTail && text === "d") {
+              refuseTail = false;
+              throw new Error("terminal refused");
+            }
+            stdout += text;
+          },
+          writeStderr: () => {},
+        },
+      }).pipe(Effect.provide(layer(undefined, provider)), Effect.provideService(RedactionService, redaction)),
+    );
+
+    expect(stdoutAtCompletion).toBe("started");
+    expect(stdout).toBe("started[redacted]\n");
+  });
+
   test("service mode enables raw stdin for interactive TTY and restores it on exit", async () => {
     let raw = false;
     let paused = true;

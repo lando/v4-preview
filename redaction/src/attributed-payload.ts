@@ -65,13 +65,19 @@ export interface AttributedPayload<Source> {
    * whole-token value may start right after it. Nothing held is released raw.
    */
   readonly barrier: () => void;
-  /** Deadline of the current hold, or `undefined` when nothing is held. */
+  /**
+   * Earliest deadline the caller must wake for: the current hold's expiry,
+   * or the retry of a delivery `emit` refused, whichever comes first.
+   * `undefined` when nothing is held and nothing awaits redelivery.
+   */
   readonly deadline: () => number | undefined;
   /**
    * Commit a hold whose deadline has passed: a prefix of at most
    * {@link LIVE_PAYLOAD_RAW_PREFIX_BYTES} bytes is released as written, a
-   * longer one is masked, and the matcher state is kept either way. A no-op
-   * before the deadline and without a `timeBound`.
+   * longer one is masked, and the matcher state is kept either way. Also
+   * retries a refused delivery once its retry deadline passes, so bytes
+   * `emit` threw on are presented again exactly once instead of being
+   * lost. A no-op before either deadline and without a `timeBound`.
    */
   readonly expire: () => void;
 }
@@ -141,6 +147,10 @@ export const createAttributedPayload = <Source>(
     readonly bytes: Uint8Array;
     readonly since: number | undefined;
   }> = [];
+  // When a refused delivery may be presented again: one hold window after
+  // the failure, so a terminal that keeps refusing is retried on the same
+  // cadence as a failed expiry tick, never in a spin.
+  let deliveryRetryAt: number | undefined;
 
   const drain = (): void => {
     let segmentIndex = 0;
@@ -165,12 +175,18 @@ export const createAttributedPayload = <Source>(
       }
     }
     spans.length = 0;
-    while (pendingEmits.length > 0) {
-      const next = pendingEmits[0];
-      if (next === undefined) break;
-      emit(next.source, next.bytes, next.since);
-      pendingEmits.shift();
+    try {
+      while (pendingEmits.length > 0) {
+        const next = pendingEmits[0];
+        if (next === undefined) break;
+        emit(next.source, next.bytes, next.since);
+        pendingEmits.shift();
+      }
+    } catch (error) {
+      if (timeBound !== undefined) deliveryRetryAt = timeBound.now() + timeBound.maxHeldMillis;
+      throw error;
     }
+    deliveryRetryAt = undefined;
   };
 
   const retire = (): void => {
@@ -191,8 +207,13 @@ export const createAttributedPayload = <Source>(
     }
   };
 
-  const deadline = (): number | undefined =>
-    holdStart === undefined || timeBound === undefined ? undefined : holdStart + timeBound.maxHeldMillis;
+  const deadline = (): number | undefined => {
+    if (timeBound === undefined) return undefined;
+    const holdDeadline = holdStart === undefined ? undefined : holdStart + timeBound.maxHeldMillis;
+    const retryDeadline = pendingEmits.length === 0 ? undefined : deliveryRetryAt;
+    if (holdDeadline === undefined) return retryDeadline;
+    return retryDeadline === undefined ? holdDeadline : Math.min(holdDeadline, retryDeadline);
+  };
 
   return {
     write: (source, chunk, writeOptions) => {
@@ -225,31 +246,51 @@ export const createAttributedPayload = <Source>(
     },
     flush: () => {
       payload.flush();
-      drain();
-      retire();
-      holdStart = undefined;
-      holdCommitted = false;
+      try {
+        drain();
+      } finally {
+        // Settle even when delivery throws: the matcher already committed,
+        // so a retried flush only re-presents the refused bytes.
+        retire();
+        holdStart = undefined;
+        holdCommitted = false;
+      }
     },
     barrier: () => {
       payload.expire();
       payload.boundary();
-      drain();
-      retire();
-      holdStart = undefined;
-      holdCommitted = true;
+      try {
+        drain();
+      } finally {
+        retire();
+        holdStart = undefined;
+        holdCommitted = true;
+      }
     },
     deadline,
     expire: () => {
-      const due = deadline();
-      if (due === undefined || timeBound === undefined || timeBound.now() < due) return;
-      payload.expire({
-        rawPrefixUpToBytes: LIVE_PAYLOAD_RAW_PREFIX_BYTES,
-        rawPrefixMinRemainingBytes: LIVE_PAYLOAD_RAW_MIN_REMAINING_BYTES,
-      });
-      drain();
-      retire();
-      holdStart = undefined;
-      holdCommitted = true;
+      if (timeBound === undefined) return;
+      const now = timeBound.now();
+      const holdDue = holdStart !== undefined && now >= holdStart + timeBound.maxHeldMillis;
+      const retryDue = pendingEmits.length > 0 && deliveryRetryAt !== undefined && now >= deliveryRetryAt;
+      if (!holdDue && !retryDue) return;
+      try {
+        if (holdDue) {
+          payload.expire({
+            rawPrefixUpToBytes: LIVE_PAYLOAD_RAW_PREFIX_BYTES,
+            rawPrefixMinRemainingBytes: LIVE_PAYLOAD_RAW_MIN_REMAINING_BYTES,
+          });
+        }
+        // Pending refused bytes precede anything the expiry just released;
+        // drain presents them first, in order, exactly once.
+        drain();
+      } finally {
+        retire();
+        if (holdDue) {
+          holdStart = undefined;
+          holdCommitted = true;
+        }
+      }
     },
   };
 };
