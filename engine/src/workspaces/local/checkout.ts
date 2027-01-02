@@ -1,7 +1,7 @@
 import type { InertGitHost } from "@lando/git/inert-git";
 import { GitRepositoryError, repositoryError } from "@lando/git/repository-error";
 import { createWorkspaceRepository, findWorkspaceRepository } from "@lando/git/workspace-repository";
-import type { GitWorktreePin } from "@lando/git/worktree-pin";
+import { type GitWorktreePin, recheckGitWorktreePin } from "@lando/git/worktree-pin";
 import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { WorkspaceRequestError, WorkspaceSourceError } from "@lando/sdk/errors";
@@ -135,7 +135,8 @@ export const checkoutEvidence = Effect.fnUntraced(function* (
       const { pin } = found;
       return {
         outcome: "complete",
-        completed: yield* readProjectPlan(AbsolutePath.make(workspace.repository.root)).pipe(
+        completed: yield* recheckGitWorktreePin(workspace.repository).pipe(
+          Effect.andThen(readProjectPlan(AbsolutePath.make(workspace.repository.root))),
           Effect.flatMap(({ plan }) => completedCheckout(workspace, pin, plan)),
           Effect.orElseSucceed(() => ({ step: "checkout" as const, checkout: pin })),
         ),

@@ -349,7 +349,7 @@ test("app:trust in the folder saves approvals of its own", () =>
     expect(receipt.workspace).toMatchObject({ state: "running" });
   }));
 
-test.each(["readable", "broken"] as const)(
+test.each(["readable", "broken", "replaced"] as const)(
   "a create that died after its folder appeared goes on with a project that is %s",
   (project) =>
     withLocalFixture({ services, routes: false }, async (fixture) => {
@@ -395,6 +395,17 @@ test.each(["readable", "broken"] as const)(
       );
       if (project === "broken") {
         expect(asked(await refusal(resumed))).toEqual(["bind-mount services web mounts 0"]);
+        return;
+      }
+      if (project === "replaced") {
+        const original = `${fixture.projectRoot}.original`;
+        await rename(fixture.projectRoot, original);
+        await cp(original, fixture.projectRoot, { recursive: true });
+        await Effect.runPromise(Effect.flip(resumed));
+        await rm(fixture.projectRoot, { recursive: true });
+        await rename(original, fixture.projectRoot);
+        // What another folder at the project's path used doesn't count as the project's.
+        expect(asked(await refusal(start(fixture)))).toEqual(["bind-mount services web mounts 0"]);
         return;
       }
       const { receipt } = await Effect.runPromise(resumed);
