@@ -109,31 +109,49 @@ describe("resolveConfigSetValue", () => {
     }
   });
 
-  test.skipIf(!posix)("paths naming stdin itself read stdin, however spelled", async () => {
-    const aliases = [
-      "/dev/stdin",
-      "/dev/./stdin",
-      "//dev/stdin",
-      "/dev/fd/0",
-      "/proc/self/fd/0",
-      "/proc/thread-self/fd/0",
-    ].filter((alias) => existsSync(alias));
-    expect(aliases).toContain("/dev/stdin");
+  test.skipIf(!posix)("stdin aliases read injected input or refuse a terminal", async () => {
     await symlink("/dev/stdin", join(dir, "stdin-link"));
-    for (const alias of [...aliases, "stdin-link"]) {
-      const result = await resolveValue(
-        { valueFile: alias },
-        createBufferedRendererIO({ stdin: `via ${alias}\n` }),
-      );
-      expect(Result.isSuccess(result) && result.success.value, alias).toBe(`via ${alias}`);
-    }
-  });
-
-  test.skipIf(!posix)("a stdin alias refuses a terminal stdin", async () => {
-    await symlink("/dev/stdin", join(dir, "stdin-link"));
-    expectTerminalRefusal(
-      await resolveValue({ valueFile: "stdin-link" }, createBufferedRendererIO({ stdinIsTTY: true })),
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `
+          import { existsSync } from "node:fs";
+          import { createBufferedRendererIO } from "@lando/renderer/io";
+          import { Effect } from "effect";
+          import { resolveConfigSetValue } from "./core/src/cli/commands/config-value-file.ts";
+          import { CliInvocation } from "./core/src/runtime/invocation-context.ts";
+          const cwd = process.argv.at(-1);
+          const read = (valueFile, io) => Effect.runPromise(resolveConfigSetValue(
+            {},
+            { command: "app:config:set", label: "app:config", subcommand: "set", key: "name", valueFile },
+          ).pipe(Effect.provideService(CliInvocation, { cwd, env: {}, io, setExitCode: () => {} }), Effect.result));
+          const aliases = [
+            "/dev/stdin",
+            "/dev/./stdin",
+            "//dev/stdin",
+            "/dev/fd/0",
+            "/proc/self/fd/0",
+            "/proc/thread-self/fd/0",
+          ].filter((alias) => existsSync(alias));
+          const outcomes = [await read("stdin-link", createBufferedRendererIO({ stdinIsTTY: true }))];
+          for (const alias of [...aliases, "stdin-link"]) {
+            outcomes.push([alias, await read(alias, createBufferedRendererIO({ stdin: "via " + alias + "\\n" }))]);
+          }
+          console.log(JSON.stringify(outcomes));
+        `,
+        dir,
+      ],
+      { stdin: "ignore", stdout: "pipe", stderr: "inherit", signal: AbortSignal.timeout(5_000) },
     );
+    const stdout = await new Response(child.stdout).text();
+    expect(await child.exited).toBe(0);
+    const [terminal, ...aliases]: readonly [unknown, ...(readonly [string, unknown])[]] = JSON.parse(stdout);
+    expectTerminalRefusal(terminal);
+    expect(aliases.map(([alias]) => alias)).toEqual(expect.arrayContaining(["/dev/stdin", "stdin-link"]));
+    for (const [alias, result] of aliases) {
+      expect(result, alias).toMatchObject({ _tag: "Success", success: { value: `via ${alias}` } });
+    }
   });
 
   test.skipIf(!existsSync("/dev/zero"))("an endless device is refused at the cap", async () => {
