@@ -110,7 +110,7 @@ Command ids MUST be canonical and namespaced. Command descriptors carry no `name
 | `agentProviders` | Agent sandbox subsystem | Pure `resolveService` Effect producing provider-neutral sandbox `ServiceConfig`, isolated per-app state storage, and truthful capabilities (§24.3). |
 | `mailCaptureInspectors` | Observability subsystem | Read-only app-scoped captured-mail inspection over `HttpClient` (§24.10). |
 | `remoteSources`, `datasets` | Remote-sync subsystem | Implements the §10.12 contracts; core owns orchestration, `CodeSync`, setup, and tool execution. |
-| `certificateAuthorities` | Certs subsystem | Implements certificate authority contracts. |
+| `certificateAuthorities` | Certs subsystem | Maps ids to `{ make(ctx: LandoPluginContext) }` factories returning `CertificateAuthority` layers. The descriptor may supply the factory directly; otherwise its declared module exports the factory. Acquisition is lazy and uses the owning plugin's scoped state store. |
 | `loggers`, `renderers`, `rendererPanels` | Output services | Implements logging, rendering, or frozen panel contracts. |
 | `toolingEngines` | Tooling service | Executes compiled tooling graphs. |
 | `httpClients`, `downloaders` | Egress services | Preserves the HTTP/download chokepoints. |

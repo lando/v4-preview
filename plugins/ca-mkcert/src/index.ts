@@ -1,4 +1,4 @@
-import { definePlugin } from "@lando/sdk/plugins";
+import { type CertificateAuthorityContribution, definePlugin } from "@lando/sdk/plugins";
 import { PluginManifest } from "@lando/sdk/schema";
 import { CertificateAuthority, Downloader, PathsService, ProcessRunner } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
@@ -10,24 +10,26 @@ import { makeLocalCaHostMaintainer } from "./uninstall-trust.ts";
 
 export const PLUGIN_NAME = "@lando/ca-mkcert" as const;
 
-// The contribution layer receives no plugin context, so it acquires its own private-file access for
-// the root lock and temporary directories.
-export const layer = Layer.effect(
-  CertificateAuthority,
-  Effect.gen(function* () {
-    const paths = yield* PathsService;
-    const downloader = yield* Downloader;
-    const processRunner = yield* ProcessRunner;
-    const privateFileAccess = yield* PrivateFileAccessService;
-    return makeMkcertCertificateAuthority({
-      binDir: paths.binDir,
-      toolDownloadsDir: paths.toolDownloadsDir(CA_ID),
-      downloader,
-      processRunner,
-      privateFileAccess,
-    });
-  }),
-).pipe(Layer.provide(PrivateFileAccessService.layer));
+export const certificateAuthority: CertificateAuthorityContribution = {
+  make: (ctx) =>
+    Layer.effect(
+      CertificateAuthority,
+      Effect.gen(function* () {
+        const paths = yield* PathsService;
+        const downloader = yield* Downloader;
+        const processRunner = yield* ProcessRunner;
+        const privateFileAccess = yield* PrivateFileAccessService;
+        return makeMkcertCertificateAuthority({
+          binDir: paths.binDir,
+          toolDownloadsDir: paths.toolDownloadsDir(CA_ID),
+          downloader,
+          processRunner,
+          privateFileAccess,
+          stateStore: ctx.stateStore,
+        });
+      }),
+    ).pipe(Layer.provide(PrivateFileAccessService.layer)),
+};
 
 export const manifest = Schema.decodeSync(PluginManifest)({
   name: PLUGIN_NAME,
@@ -40,7 +42,7 @@ export const manifest = Schema.decodeSync(PluginManifest)({
     certificateAuthorities: [
       {
         id: CA_ID,
-        module: "./src/ca.ts",
+        module: "./src/index.ts",
         defaultFor: { platform: ["darwin", "linux", "win32"] },
         enabledByDefault: true,
         summary: "mkcert-backed local certificate authority",
@@ -53,7 +55,7 @@ export const manifest = Schema.decodeSync(PluginManifest)({
 export const plugin = definePlugin({
   name: manifest.name,
   manifest,
-  certificateAuthorities: new Map([[CA_ID, layer]]),
+  certificateAuthorities: new Map([[CA_ID, certificateAuthority]]),
   hostMaintainers: [makeLocalCaHostMaintainer()],
 });
 

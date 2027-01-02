@@ -73,6 +73,15 @@ export class CertificateAuthority extends Context.Service<
      * only when the authority or its root is unavailable; a store it cannot inspect is `unknown`.
      */
     readonly trustStores: Effect.Effect<ReadonlyArray<TrustStoreStatus>, CaError>;
+    /**
+     * Refresh browser trust for the existing, system-trusted root in existing user-writable
+     * stores. Runs only for local HTTPS activation, alongside scanning and within the caller's
+     * deadline. Must be interruptible; never prompts, elevates, downloads or installs tools,
+     * creates a root or browser store, or writes the system store. Report only stores that changed
+     * or whose updates failed. Leave unreadable stores and deliberate browser distrust alone.
+     * Absent means the authority does not support refresh.
+     */
+    readonly refreshTrust?: Effect.Effect<ReadonlyArray<TrustStoreChange>, CaError>;
     /** Issue fresh material. The authority maintains no persistent leaf store. */
     readonly issueCert: (spec: CertificateSpec) => Effect.Effect<IssuedCertificate, CaError>;
   }

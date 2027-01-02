@@ -111,6 +111,7 @@ export const makeFakeCertutil = (
   databases: Readonly<Record<string, ReadonlyArray<NssEntry>>> = {},
   options: {
     readonly addError?: string;
+    readonly exitAfterAdd?: "timeout" | "hang";
     readonly fallback?: Context.Service.Shape<typeof ProcessRunner>;
   } = {},
 ): FakeCertutil => {
@@ -169,6 +170,12 @@ export const makeFakeCertutil = (
           return options.fallback?.run(input) ?? Effect.die(new Error(`unexpected run: ${input.cmd}`));
         }
         if (input.timeoutMs === undefined) return Effect.die(new Error("certutil ran without a timeout"));
+        if (input.args[0] === "-A" && options.exitAfterAdd === "hang") return Effect.never;
+        if (input.args[0] === "-A" && options.exitAfterAdd === "timeout") {
+          return Effect.promise(() => answer(input)).pipe(
+            Effect.as({ exitCode: -1, stdout: "", stderr: "certutil did not exit before its deadline" }),
+          );
+        }
         return Effect.promise(() => answer(input));
       },
       stream: () => Stream.die(new Error("unused")),

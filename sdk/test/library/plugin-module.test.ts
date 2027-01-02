@@ -56,7 +56,7 @@ describe("definePlugin", () => {
     expect(missingProviderIds).toEqual(["manifest-provider"]);
   });
 
-  test("keeps typed certificate authority layers keyed by manifest id", () => {
+  test("keeps typed certificate authority factories keyed by manifest id", () => {
     const caManifest = Schema.decodeSync(PluginManifest)({
       name: "@lando/test-ca-module",
       version: "1.0.0",
@@ -76,13 +76,14 @@ describe("definePlugin", () => {
       }),
     );
 
+    const ca = { make: () => caLayer };
     const descriptor = definePlugin({
       name: caManifest.name,
       manifest: caManifest,
-      certificateAuthorities: new Map([["test-ca", caLayer]]),
+      certificateAuthorities: new Map([["test-ca", ca]]),
     });
 
-    expect(descriptor.certificateAuthorities?.get("test-ca")).toBe(caLayer);
+    expect(descriptor.certificateAuthorities?.get("test-ca")).toBe(ca);
   });
 });
 

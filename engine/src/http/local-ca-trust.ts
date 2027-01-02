@@ -3,8 +3,10 @@ import {
   LocalCaTrustSource,
   isLocalProbeHost,
 } from "@lando/http-client/local-ca-trust";
-import type { LandoCommandWarning } from "@lando/sdk/schema";
-import { Cause, Duration, Effect, Layer, Option } from "effect";
+import { MessageInfoEvent } from "@lando/sdk/events";
+import type { LandoCommandWarning, TrustStoreChange } from "@lando/sdk/schema";
+import type { EventServiceShape } from "@lando/sdk/services";
+import { Cause, DateTime, Duration, Effect, Layer, Option } from "effect";
 import { resolveRouterDefaultDomain } from "../config/router-default-domain.ts";
 import { CertificateAuthorityResolver } from "../plugins/certificate-authority-resolver.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -12,6 +14,20 @@ import { publishCommandWarnings } from "../services/command-warnings.ts";
 const ROOT_READ_BUDGET = Duration.seconds(2);
 
 export const LOCAL_CA_TRUST_REMEDIATION = "Run `lando setup` without `--skip-install-ca`.";
+
+/** Narrate each verified change, using the same message for setup and refresh. */
+export const publishTrustStoreChanges = Effect.fnUntraced(function* (
+  stores: readonly TrustStoreChange[],
+  events: Pick<EventServiceShape, "publish">,
+) {
+  for (const { name, location, detail } of stores.filter(({ changed }) => changed)) {
+    const where = location === undefined ? "" : ` (${location})`;
+    const body = `Trusted the local CA in ${name}${where}.${detail === undefined ? "" : ` ${detail}`}`;
+    yield* events
+      .publish(MessageInfoEvent.make({ body, timestamp: yield* DateTime.now }))
+      .pipe(Effect.ignore);
+  }
+});
 
 export const localCaUntrustedWarning = (): LandoCommandWarning => ({
   code: "LANDO_LOCAL_CA_UNTRUSTED",

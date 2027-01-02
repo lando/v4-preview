@@ -32,7 +32,7 @@ const resolvedManifest = (id: string, platforms?: ReadonlyArray<string>) => {
     entry: definePlugin({
       name: manifest.name,
       manifest,
-      certificateAuthorities: new Map([[id, authorityLayer(id)]]),
+      certificateAuthorities: new Map([[id, { make: () => authorityLayer(id) }]]),
     }),
   };
 };

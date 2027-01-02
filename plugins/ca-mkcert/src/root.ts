@@ -64,9 +64,9 @@ export const makeMkcertRoot = (
   };
 
   /** The root and its directory; fails when setup has not created the root yet. */
-  const currentRoot = Effect.gen(function* () {
+  const readCurrentRoot = Effect.fnUntraced(function* (location: Effect.Effect<string, CaError>) {
     yield* requireBinary;
-    const caroot = yield* caRoot;
+    const caroot = yield* location;
     const certificate = yield* readRoot(caroot);
     if (certificate === undefined) {
       return yield* Effect.fail(
@@ -75,6 +75,7 @@ export const makeMkcertRoot = (
     }
     return { caroot, root: { certificate, trusted: hostTrustsPem(certificate) } satisfies CaRootCertificate };
   });
+  const currentRoot = readCurrentRoot(caRoot);
 
   /** Create the shared root when `CAROOT` has none and return its PEM; an existing root is never replaced. */
   const ensureRoot = Effect.fn("Mkcert.ensureRoot")(function* (caroot: string) {
@@ -108,5 +109,5 @@ export const makeMkcertRoot = (
     );
   });
 
-  return { caRoot, currentRoot, ensureRoot, readRoot };
+  return { caRoot, currentRoot, readCurrentRoot, ensureRoot, readRoot };
 };

@@ -7,6 +7,7 @@
  * authority still issues certificates.
  */
 
+import { publishTrustStoreChanges } from "@lando/engine/http/local-ca-trust";
 import { CertificateAuthorityResolver } from "@lando/engine/plugins/certificate-authority-resolver";
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import { MessageInfoEvent } from "@lando/sdk/events";
@@ -146,11 +147,7 @@ export const runCaSetupStep = Effect.fn("SetupCommand.runCaSetupStep")(function*
       ...(skipTrustInstall ? { skipTrustInstall: true } : {}),
     })
     .pipe(Effect.tapError((cause) => recorder.recordFailure("ca", cause)));
-  for (const { name, location, detail } of trustStores.filter(({ changed }) => changed)) {
-    const where = location === undefined ? "" : ` (${trustStoreDisplayText(location)})`;
-    const body = `Trusted the local CA in ${trustStoreDisplayText(name)}${where}.${detail === undefined ? "" : ` ${detail}`}`;
-    yield* narrate(MessageInfoEvent.make({ body, timestamp: yield* DateTime.now }));
-  }
+  if (Option.isSome(events)) yield* publishTrustStoreChanges(trustStores, events.value);
   // Skipping trust installation leaves stores untrusted on purpose; only an installing run warns.
   const warnings = skipTrustInstall
     ? []

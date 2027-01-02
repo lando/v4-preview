@@ -9,6 +9,7 @@ import { Effect } from "effect";
 
 import { inventoryNssDatabases } from "../src/nss-databases.ts";
 import { makeNssTrust } from "../src/nss-trust.ts";
+import { browserTrustState } from "./support/browser-trust-state.ts";
 import { type FakeCertutil, makeFakeCertutil } from "./support/fake-certutil.ts";
 import { CHROMIUM_SANDBOXES, GECKO_FORKS } from "./support/nss-browser-paths.ts";
 
@@ -756,7 +757,12 @@ describe("NSS database discovery", () => {
 });
 
 const nss = (certutil: FakeCertutil, path: string) =>
-  makeNssTrust({ processRunner: certutil.service, env: { HOME: home, PATH: path }, platform: "linux" });
+  makeNssTrust({
+    processRunner: certutil.service,
+    stateStore: browserTrustState(home),
+    env: { HOME: home, PATH: path },
+    platform: "linux",
+  });
 
 const inspect = (certutil: FakeCertutil, path: string) =>
   Effect.runPromise(nss(certutil, path).inspect(rootA));

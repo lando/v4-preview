@@ -10,6 +10,7 @@ import { type Context, Effect, Stream } from "effect";
 
 import { makeNssTrust } from "../src/nss-trust.ts";
 import { makeLocalCaHostMaintainer } from "../src/uninstall-trust.ts";
+import { browserTrustState } from "./support/browser-trust-state.ts";
 
 const socket = process.env.LANDO_TEST_DOCKER_SOCKET;
 const docker = (args: readonly string[]): Promise<ProcessResult> => {
@@ -152,6 +153,7 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
           const trustFor = (home: string, path = "") =>
             makeNssTrust({
               processRunner: containerWriter(tty),
+              stateStore: browserTrustState(home),
               env: { HOME: home, PATH: path },
               platform: "linux",
             });

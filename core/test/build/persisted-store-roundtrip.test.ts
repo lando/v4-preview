@@ -57,6 +57,16 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
     },
   ],
   "host-approvals": [{ canonicalRoot: "/tmp/app", scope: "runtime", digest: SHA256_HEX }],
+  "browser-trust": {
+    additions: [
+      {
+        directory: "/tmp/home/.zen/custom",
+        cert9Identity: "75:1234",
+        rootSha256: SHA256_HEX,
+        addedAt: ISO_TIMESTAMP,
+      },
+    ],
+  },
   "runtime-shutdown": {
     generation: "gen-1",
     bootId: "boot-1",

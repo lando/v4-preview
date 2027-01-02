@@ -7,9 +7,11 @@ import { join } from "node:path";
 import { TEST_CERTIFICATES } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { readBrowserSqlite } from "../src/browser-sqlite.ts";
+import { browserTrustClock } from "../src/nss-changes.ts";
 import { inventoryNssDatabases } from "../src/nss-databases.ts";
 import { makeNssTrust } from "../src/nss-trust.ts";
-import { type NssEntry, makeFakeCertutil } from "./support/fake-certutil.ts";
+import { browserTrustState } from "./support/browser-trust-state.ts";
+import { type NssEntry, makeFakeCertutil, writeNssFixture } from "./support/fake-certutil.ts";
 
 const { rootA } = TEST_CERTIFICATES;
 let home: string;
@@ -27,13 +29,42 @@ beforeEach(async () => {
 });
 afterEach(() => rm(home, { recursive: true, force: true }));
 
-const fixture = (entries: readonly NssEntry[], options?: { readonly addError: string }) => {
+const fixture = (entries: readonly NssEntry[], options?: Parameters<typeof makeFakeCertutil>[1]) => {
   const fake = makeFakeCertutil({ [dir]: entries }, options);
   return {
     fake,
-    trust: makeNssTrust({ processRunner: fake.service, env: { HOME: home, PATH: bin }, platform: "linux" }),
+    trust: makeNssTrust({
+      processRunner: fake.service,
+      stateStore: browserTrustState(home),
+      env: { HOME: home, PATH: bin },
+      platform: "linux",
+    }),
   };
 };
+
+test("a certutil child that never settles returns a failed refresh row", async () => {
+  const { trust } = fixture([], { exitAfterAdd: "hang" });
+  const run = Effect.gen(function* () {
+    const deadlineMs = (yield* browserTrustClock) + 5_000;
+    return yield* trust.refresh({ caroot: home, root: rootA, deadlineMs });
+  });
+  expect(await Effect.runPromise(run.pipe(Effect.timeout("4 seconds")))).toMatchObject([
+    { changed: false, reason: "install-failed", location: dir },
+  ]);
+});
+
+test("refresh records a verified install even when the writer times out after committing", async () => {
+  const { trust, fake } = fixture([], { exitAfterAdd: "timeout" });
+  const refresh = Effect.gen(function* () {
+    const deadlineMs = (yield* browserTrustClock) + 5_000;
+    return yield* trust.refresh({ caroot: home, root: rootA, deadlineMs });
+  });
+  expect(await Effect.runPromise(refresh)).toMatchObject([{ changed: true, state: "trusted" }]);
+  writeNssFixture(dir);
+
+  expect(await Effect.runPromise(refresh)).toEqual([]);
+  expect(fake.calls()).toHaveLength(1);
+});
 
 const entry = (trust: string, trustRecord: "nss" | "pkcs11", unsigned = false): NssEntry => ({
   nickname: "My CA",

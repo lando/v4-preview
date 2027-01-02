@@ -31,6 +31,7 @@ import { existsSync } from "node:fs";
 
 import { mapFailures } from "@lando/sdk/command-result";
 import { CaError } from "@lando/sdk/errors";
+import type { PluginStateStore } from "@lando/sdk/plugins";
 import type { CaSetupOptions, CertificateAuthorityShape, ProcessRunner } from "@lando/sdk/services";
 import { CertificateAuthority, Downloader } from "@lando/sdk/services";
 import { type ToolError, resolveHostKey } from "@lando/sdk/tool-provisioning";
@@ -41,7 +42,8 @@ import { mkcertCaRoot } from "./caroot-location.ts";
 import type { HostEnv } from "./homebrew-trust.ts";
 import { hostTrustsPem } from "./host-trust.ts";
 import { makeIssueCert, makeIssueInto } from "./issuance.ts";
-import { CA_ID, type MkcertContext, caError, makeRunMkcert } from "./mkcert-command.ts";
+import { CA_ID, type MkcertContext, SETUP_REMEDIATION, caError, makeRunMkcert } from "./mkcert-command.ts";
+import { browserTrustClock } from "./nss-changes.ts";
 import { INSTALL_NSS_CERTUTIL } from "./nss-tool-change.ts";
 import { MKCERT_TOOL_VERSION, mkcertInstallPath, provisionMkcert } from "./provision.ts";
 import { makeMkcertRoot } from "./root.ts";
@@ -53,12 +55,15 @@ import { WSL_WINDOWS_TRUST_PATHS, type WindowsTrustPaths } from "./windows-trust
 
 export { CA_ID } from "./mkcert-command.ts";
 
+const BROWSER_REFRESH_WORK_MS = 5_500;
+
 export interface MkcertCertificateAuthorityOptions {
   readonly binDir: string;
   readonly toolDownloadsDir: string;
   readonly downloader: Context.Service.Shape<typeof Downloader>;
   readonly processRunner: Context.Service.Shape<typeof ProcessRunner>;
   readonly privateFileAccess: PrivateFileAccess;
+  readonly stateStore: PluginStateStore;
   readonly platform?: string | undefined;
   readonly arch?: string | undefined;
   /** Environment used to find Homebrew, browser databases and their tools; defaults to `process.env`. */
@@ -91,18 +96,20 @@ export const makeMkcertCertificateAuthority = (
   };
   const issueInto = makeIssueInto(context);
   const env = options.env ?? process.env;
+  const trusts = options.hostTrustsPem ?? hostTrustsPem;
   const stores = makeTrustStores({
     processRunner: options.processRunner,
+    stateStore: options.stateStore,
     env,
     platform,
     linuxSystemBundles: options.linuxSystemBundles,
     windowsPaths: options.windowsTrustPaths ?? WSL_WINDOWS_TRUST_PATHS,
     exists: options.exists,
   });
-  const { caRoot, currentRoot, ensureRoot, readRoot } = makeMkcertRoot(
+  const { caRoot, currentRoot, readCurrentRoot, ensureRoot, readRoot } = makeMkcertRoot(
     context,
     issueInto,
-    options.hostTrustsPem ?? hostTrustsPem,
+    trusts,
   );
 
   const provisionError = (cause: ToolError): CaError =>
@@ -160,11 +167,24 @@ export const makeMkcertCertificateAuthority = (
         );
 
   const issueCert = makeIssueCert(currentRoot, issueInto);
+  const linuxCaRoot = Effect.sync(() => mkcertCaRoot("linux", env));
   const plannedRoot = Effect.gen(function* () {
     if (platform !== "linux") return undefined;
-    const caroot = mkcertCaRoot(platform, env);
+    const caroot = yield* linuxCaRoot;
     return caroot === undefined ? undefined : yield* readRoot(caroot);
   });
+  const localRoot =
+    platform === "linux"
+      ? readCurrentRoot(
+          linuxCaRoot.pipe(
+            Effect.flatMap((dir) =>
+              dir === undefined
+                ? Effect.fail(caError("mkcert has no CA directory.", { remediation: SETUP_REMEDIATION }))
+                : Effect.succeed(dir),
+            ),
+          ),
+        )
+      : currentRoot;
 
   return CertificateAuthority.of({
     id: CA_ID,
@@ -204,7 +224,7 @@ export const makeMkcertCertificateAuthority = (
       }
       return { trustStores: yield* stores.repair(caroot, root, before) };
     }),
-    root: currentRoot.pipe(
+    root: localRoot.pipe(
       Effect.map(({ root }) => root),
       Effect.withSpan("CertificateAuthority.root"),
     ),
@@ -212,6 +232,18 @@ export const makeMkcertCertificateAuthority = (
       Effect.flatMap(({ caroot, root }) => stores.inspect(caroot, root.certificate)),
       Effect.withSpan("CertificateAuthority.trustStores"),
     ),
+    ...(platform === "linux"
+      ? {
+          refreshTrust: Effect.gen(function* () {
+            const deadlineMs = (yield* browserTrustClock) + BROWSER_REFRESH_WORK_MS;
+            const caroot = yield* linuxCaRoot;
+            if (caroot === undefined) return [];
+            const root = yield* readRoot(caroot);
+            if (root === undefined || !trusts(root)) return [];
+            return yield* stores.refreshBrowserTrust({ caroot, root, deadlineMs });
+          }).pipe(Effect.withSpan("CertificateAuthority.refreshTrust")),
+        }
+      : {}),
     issueCert,
   });
 };

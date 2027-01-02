@@ -83,6 +83,11 @@ import {
   batchJournalTransitions,
 } from "../../managed-file/src/batch-journal.ts";
 import {
+  BROWSER_TRUST_RECORD_VERSION,
+  BrowserTrustRecord,
+  browserTrustTransitions,
+} from "../../plugins/ca-mkcert/src/browser-trust-record.ts";
+import {
   SESSION_LEDGER_VERSION,
   SessionLedger,
   drainTransitions,
@@ -235,6 +240,14 @@ export const INTERNAL_PERSISTED_STORES = [
         notNeeded: "Workspaces retain their checkouts and recovery records independently of app GC.",
       },
     },
+  },
+  {
+    id: "browser-trust",
+    schema: BrowserTrustRecord,
+    version: BROWSER_TRUST_RECORD_VERSION,
+    source: { file: "plugins/ca-mkcert/src/browser-trust-record.ts", schema: "BrowserTrustRecord" },
+    lifecycle: { membership: { of: "additions", transitions: browserTrustTransitions } },
+    appOwnership: "not-per-app",
   },
   {
     id: "host-approvals",
