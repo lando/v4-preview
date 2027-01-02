@@ -48,7 +48,6 @@ const keep = (result: NssInspection): StateWrite<BrowserTrustRecord, NssInspecti
   _tag: "Keep",
   result,
 });
-const changeRow = ({ status, changed }: NssInspection): TrustStoreChange => ({ ...status, changed });
 const failed = (entry: NssInspection, reason: string, detail: string): NssInspection => ({
   ...entry,
   action: "leave",
@@ -73,7 +72,7 @@ export const makeNssChanges = ({
     input: NssImport,
     entry: NssInspection,
   ) {
-    if (entry.action === "leave" || (mode === "refresh" && entry.action !== "add")) return entry;
+    if (entry.action === "leave") return entry;
     const binary = findCertutil();
     if (binary === null && mode === "setup") {
       return {
@@ -144,22 +143,18 @@ export const makeNssChanges = ({
             ? SETUP_COMMAND_MS
             : Math.min(REFRESH_COMMAND_MS, Math.floor((remaining - REFRESH_FINISH_MS) / 2)),
       });
-      if (!result.changed) {
+      if (!result.changed && mode === "refresh" && result.status.reason === "missing") {
         return {
-          result:
-            mode === "refresh" && result.status.reason === "missing"
-              ? failed(result, "install-failed", "The database still does not include the local CA.")
-              : result,
+          result: failed(result, "install-failed", "The database still does not include the local CA."),
         };
       }
-      if (store.kind !== "absent") return { result };
+      if (!result.changed || store.kind !== "absent") return { result };
       if (!matches(store.files.cert9)) {
         return { result: failed(result, "database-replaced", "The browser database moved or was replaced.") };
       }
       return { result, addition: key };
     });
-    // Once a bounded browser write starts, an interrupt must wait for verification and recording.
-    // Otherwise an import could succeed just before the parent times out and never be recorded.
+    // An interrupt after import starts must wait for its receipt.
     const completed = yield* Ref.make<NssInspection | undefined>(undefined);
     return yield* Effect.uninterruptibleMask((restore) =>
       restore(openBrowserTrust(stateStore)).pipe(
@@ -201,7 +196,9 @@ export const makeNssChanges = ({
         rows.filter(({ action }) => action === "add"),
       ).pipe(
         Effect.map((rows) =>
-          rows.filter(({ changed, status }) => changed || status.reason !== "missing").map(changeRow),
+          rows
+            .filter(({ changed, status }) => changed || status.reason !== "missing")
+            .map(({ status, changed }): TrustStoreChange => ({ ...status, changed })),
         ),
       ),
   };
