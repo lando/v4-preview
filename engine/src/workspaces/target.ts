@@ -21,7 +21,7 @@ import {
   removalCheckpoint,
   restoreRemovalQuiescence,
 } from "./target-preflight.ts";
-import { makeTargetQuote } from "./target-quote.ts";
+import { makeTargetQuote, makeTargetQuoteStart } from "./target-quote.ts";
 import { makeTargetReads } from "./target-reads.ts";
 import { getState, respond, respondContended, storeRefusal } from "./target-response.ts";
 import { makeTargetUses } from "./target-uses.ts";
@@ -227,5 +227,6 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
     ...makeTargetUses({ bucket, locks, capabilities }),
     ...makeTargetAdministration(bucket),
     quote: makeTargetQuote({ bucket, locks, capabilities }),
+    quoteStart: makeTargetQuoteStart({ bucket, locks, capabilities }),
   };
 });

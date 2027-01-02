@@ -4,12 +4,12 @@ import type { SecretStoreError, ServiceExecError } from "@lando/sdk/errors";
 import type { AppPlanBase, BuildStep } from "@lando/sdk/schema";
 import type {
   EventService,
+  ExecExit,
   PathsService,
   ProviderError,
   RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
-import { requireObservedExit } from "@lando/sdk/services";
 import { Cause, type Context, Effect, Stream } from "effect";
 import { execExitUnobserved } from "../operations/exec-stream-drain.ts";
 import type { HostProbeRunners } from "../subsystems/healthcheck/attempt.ts";
@@ -28,7 +28,7 @@ export interface AppBuildInput {
 }
 
 type AppBuildStepCompletion =
-  | { readonly exitCode: number; readonly providerFailure?: never; readonly failureOrigin?: never }
+  | (ExecExit & { readonly providerFailure?: never; readonly failureOrigin?: never })
   | {
       readonly exitCode?: never;
       readonly providerFailure: ProviderError;
@@ -62,7 +62,7 @@ export const runAppBuildStep = Effect.fn("BuildOrchestrator.runAppBuildStep")(fu
 ): Effect.fn.Return<AppBuildStepResult, BuildStepOutputError | ProviderError> {
   const { command, step } = appStep;
   const started = performance.now();
-  let exitCode: number | undefined;
+  let exit: ExecExit | undefined;
   const sanitizeProviderCause = (cause: Cause.Cause<ProviderError>): Cause.Cause<ProviderError> =>
     mapDefectCause(
       mapFailureCause(cause, (failure) =>
@@ -85,7 +85,7 @@ export const runAppBuildStep = Effect.fn("BuildOrchestrator.runAppBuildStep")(fu
       Stream.runForEach((chunk) =>
         "exitCode" in chunk
           ? Effect.sync(() => {
-              exitCode = chunk.exitCode;
+              exit = chunk;
             })
           : output.write(chunk.kind, chunk.chunk),
       ),
@@ -104,16 +104,12 @@ export const runAppBuildStep = Effect.fn("BuildOrchestrator.runAppBuildStep")(fu
     );
   yield* output.end;
   const completion: AppBuildStepCompletion =
-    providerFailure === undefined
-      ? yield* requireObservedExit(exitCode, {
-          failure: () => execExitUnobserved(input.provider.id, step.service),
-        }).pipe(
-          Effect.match({
-            onFailure: (providerFailure) => ({ providerFailure, failureOrigin: "unobserved-exit" as const }),
-            onSuccess: (exitCode) => ({ exitCode }),
-          }),
-        )
-      : { providerFailure, failureOrigin: "provider" };
+    providerFailure !== undefined
+      ? { providerFailure, failureOrigin: "provider" }
+      : (exit ?? {
+          providerFailure: execExitUnobserved(input.provider.id, step.service),
+          failureOrigin: "unobserved-exit",
+        });
   if (completion.providerFailure !== undefined)
     yield* output.note(`Error: ${completion.providerFailure.message}`);
   else if (completion.exitCode !== 0)

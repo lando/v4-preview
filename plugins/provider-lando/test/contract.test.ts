@@ -33,7 +33,7 @@ import {
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { sha256Hex } from "@lando/sdk/digest";
 import { ProviderUnavailableError, ServiceCopyError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, PortablePath, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, PortablePath, ServiceName, type VolumeSnapshotRef } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import {
   runProviderContract,
@@ -1098,6 +1098,7 @@ describe("provider-lando RuntimeProvider contract", () => {
 
   test("runs the provider data-plane contract through the managed Podman API", async () => {
     const fake = makeDataPlaneFakeApi();
+    const probes: { ref: VolumeSnapshotRef; outcome: string }[] = [];
     await Effect.runPromise(
       runProviderDataPlaneContract({
         providerName: "lando",
@@ -1108,8 +1109,24 @@ describe("provider-lando RuntimeProvider contract", () => {
                 sanitizeAppliedPlan: stripHostProxyRunLando,
                 platform: "linux",
                 podmanApi: fake.api,
+                providerSocketPath: "/test/managed.sock",
               }),
             ),
+            Effect.map((provider) => {
+              const inspect = provider.inspectVolumeSnapshot;
+              if (!inspect) throw new Error("Missing managed snapshot inspector");
+              return RuntimeProvider.of({
+                ...provider,
+                inspectVolumeSnapshot: (ref) =>
+                  inspect.call(provider, ref).pipe(
+                    Effect.onExit((exit) =>
+                      Effect.sync(() => {
+                        probes.push({ ref, outcome: Exit.isSuccess(exit) ? exit.value.status : "refused" });
+                      }),
+                    ),
+                  ),
+              });
+            }),
           ),
         observations: {
           usedNativeVolumeSnapshot: () =>
@@ -1121,6 +1138,23 @@ describe("provider-lando RuntimeProvider contract", () => {
         },
       }),
     );
+    const original = probes[0]?.ref;
+    if (!original?.engine) throw new Error("Missing bound snapshot inspection");
+    const results = probes.map(({ ref, outcome }) => {
+      if (outcome !== "refused") return outcome;
+      if (ref.engine?.fingerprint !== original.engine?.fingerprint) return "foreign engine";
+      if (ref.digest !== original.digest) return "stale digest";
+      if (ref.sizeBytes !== original.sizeBytes) return "stale size";
+      return "unexpected refusal";
+    });
+    expect(results).toEqual([
+      "present",
+      "foreign engine",
+      "stale digest",
+      "stale size",
+      "absent",
+      "foreign engine",
+    ]);
   });
 
   test("emits ServiceCopyError for copyToService failures", async () => {

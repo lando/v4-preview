@@ -4,6 +4,7 @@ import { sha256Hex } from "@lando/sdk/digest";
 import { isErrnoCode } from "@lando/sdk/errors";
 import { Clock, Effect, Schema } from "effect";
 import { SourceAcquisitionError, acquisitionError, displaySource } from "./errors.ts";
+import { verifiedFileTreeDigest } from "./file-tree.ts";
 import { makeLeaseLifecycle } from "./lease-lifecycle.ts";
 import { ENTRY_FORMAT, EntryRecord } from "./records.ts";
 import { containedPath, realContainedPath, treeDigest } from "./tree.ts";
@@ -66,6 +67,13 @@ export const makeStorage = (
       .withLock(lockKey, effect)
       .pipe(mapFailures((error) => acquisitionError("cache", "source store", error)));
   const entryPath = (key: SourceKey) => containedPath(root, key.kind, keyId(key));
+  const snapshotRoot = (key: SourceKey, source: string) =>
+    io(source, async () => {
+      const path = containedPath(entryPath(key), "tree");
+      const canonical = await realpath(path);
+      if (key.kind === "file" && canonical !== path) throw new TypeError("Pinned file tree changed.");
+      return canonical;
+    });
   const stage = <A>(body: (directory: string) => Effect.Effect<A, SourceAcquisitionError>) =>
     Effect.acquireUseRelease(
       io("staging", async () => {
@@ -128,6 +136,8 @@ export const makeStorage = (
         const tree = containedPath(dir, "tree");
         if (!(await lstat(tree)).isDirectory() || (await lstat(tree)).isSymbolicLink()) return undefined;
         await realContainedPath(root, tree);
+        if (key.kind === "file" && (await verifiedFileTreeDigest(tree, key.sha256)) !== parsed.treeDigest)
+          return undefined;
         return parsed;
       } catch (cause) {
         if (isErrnoCode(cause, "ENOENT") || cause instanceof SyntaxError) return undefined;
@@ -147,8 +157,12 @@ export const makeStorage = (
     const record = yield* readEntry(key);
     if (record === undefined) return undefined;
     yield* options.onRead ?? Effect.void;
-    const tree = yield* io(keyId(key), () => realpath(containedPath(entryPath(key), "tree")));
-    if (options.verify === true && (yield* io(keyId(key), () => treeDigest(tree))) !== record.treeDigest)
+    const tree = yield* snapshotRoot(key, keyId(key));
+    if (
+      key.kind !== "file" &&
+      options.verify === true &&
+      (yield* io(keyId(key), () => treeDigest(tree))) !== record.treeDigest
+    )
       return undefined;
     return { key, pin, root: tree, treeDigest: record.treeDigest };
   });
@@ -160,7 +174,9 @@ export const makeStorage = (
     const body = readSnapshot(key, pin, { ...options, onRead: register(key) });
     return withLease(
       "use",
-      Effect.suspend(() => (keys.has(`${key.kind}/${keyId(key)}`) ? body : locked(body))),
+      Effect.suspend(() =>
+        key.kind !== "file" && keys.has(`${key.kind}/${keyId(key)}`) ? body : locked(body),
+      ),
     );
   };
   const publish = Effect.fn("SourceStore.publish")(function* <P extends SourcePin>(input: {
@@ -180,7 +196,18 @@ export const makeStorage = (
           remediation: "Use a source transport returning the requested full commit or digest.",
         }),
       );
-    const digest = yield* io(input.source, () => treeDigest(containedPath(stage, "tree")));
+    const stagedTree = containedPath(stage, "tree");
+    const digest = yield* io(input.source, () =>
+      key.kind === "file" ? verifiedFileTreeDigest(stagedTree, key.sha256) : treeDigest(stagedTree),
+    );
+    const invalidFile = () =>
+      new SourceAcquisitionError({
+        message: "The source store could not verify the pinned file.",
+        source: displaySource(input.source),
+        kind: "cache",
+        remediation: "Retry the acquisition on a filesystem with stable file identities.",
+      });
+    if (digest === undefined) return yield* invalidFile();
     const record: EntryRecord = {
       version: 1,
       format: ENTRY_FORMAT[key.kind],
@@ -196,10 +223,13 @@ export const makeStorage = (
       "use",
       locked(
         Effect.gen(function* () {
+          // A competing file publication must satisfy the pin even after a cold miss.
+          // readEntry treats a mismatched single-file tree as absent, without recursive repair.
           const existing = yield* readEntry(key);
           const target = entryPath(key);
           const replace =
             existing !== undefined &&
+            key.kind !== "file" &&
             input.repair &&
             (yield* io(input.source, () => treeDigest(containedPath(target, "tree")))) !== digest;
           if (existing === undefined || replace) {
@@ -224,11 +254,13 @@ export const makeStorage = (
               // leftovers after a crash. Publication only changes namespace membership.
             });
           }
+          if (key.kind === "file" && existing === undefined && (yield* readEntry(key))?.treeDigest !== digest)
+            return yield* invalidFile();
           yield* register(key);
           return {
             key,
             pin,
-            root: yield* io(input.source, () => realpath(containedPath(target, "tree"))),
+            root: yield* snapshotRoot(key, input.source),
             treeDigest: existing !== undefined && !replace ? existing.treeDigest : digest,
           };
         }),

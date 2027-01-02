@@ -1,3 +1,4 @@
+import { constants } from "node:fs";
 import { lstat, mkdir, open } from "node:fs/promises";
 import { isAbsolute, join, sep } from "node:path";
 import { displaySource } from "@lando/redaction/source-url";
@@ -112,6 +113,27 @@ export const optionalStat = (path: string | Buffer) =>
       return undefined;
     throw cause;
   });
+
+const openFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+
+export const readSmallText = (path: string) =>
+  gitFs(async () => {
+    const info = await optionalStat(path);
+    if (info?.isFile() !== true) return undefined;
+    const handle = await open(path, openFlags);
+    try {
+      const opened = await handle.stat({ bigint: true });
+      if (!opened.isFile() || opened.ino !== info.ino || opened.dev !== info.dev) return undefined;
+      const buffer = Buffer.alloc(1024);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      return buffer
+        .subarray(0, bytesRead)
+        .toString("utf8")
+        .replace(/[\r\n]+$/u, "");
+    } finally {
+      await handle.close();
+    }
+  }, "Could not read the worktree's Git metadata.");
 
 export const stagePath = (host: InertGitHost, kind: "session" | "bundle" | "patch") =>
   gitStages.reserve(host[securedStagingDirectory], `git-${kind}`).pipe(

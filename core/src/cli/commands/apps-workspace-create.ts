@@ -3,12 +3,22 @@ import type { WorkspaceDetails } from "@lando/engine/workspaces/local";
 import { shellArg } from "@lando/paths/shell-quote";
 import type { ProjectedFailure } from "@lando/sdk/command-result";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
-import { type WorkspaceAction, WorkspaceReceipt } from "@lando/sdk/schema";
+import { type WorkspaceAction, type WorkspacePlacement, WorkspaceReceipt } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
-import { type UiDocument, uiCode, uiDocument, uiKv, uiText } from "@lando/sdk/ui";
+import {
+  type UiBlock,
+  type UiDocument,
+  type UiTone,
+  uiCode,
+  uiDocument,
+  uiKv,
+  uiSection,
+  uiText,
+} from "@lando/sdk/ui";
 import { Schema } from "effect";
 import type { RendererMode } from "../renderer-selection";
 import { stateText, visibleActions, workspaceActionCommand } from "./apps-workspace";
+import { formatWorkspaceResources, headroomRows } from "./apps-workspace-budget";
 
 export type WorkspaceMutationView = {
   readonly receipt: WorkspaceReceipt;
@@ -112,6 +122,11 @@ const receiptRows = (view: WorkspaceMutationView, hasSeedCommands: boolean): rea
     rows.push({ label: "Services", value: workspace.services.join(", ") });
   if (workspace.routes !== undefined && workspace.routes.length > 0)
     rows.push({ label: "URL", value: workspace.routes.join(", ") });
+  if (workspace.expiresAt !== undefined)
+    rows.push({
+      label: "Expires",
+      value: workspace.expired ? `${workspace.expiresAt} (expired)` : workspace.expiresAt,
+    });
   if (hasSeedCommands) rows.push({ label: "Database", value: "empty" });
   return rows;
 };
@@ -134,8 +149,29 @@ const releasedClaim = ({ method, delivery, completed, workspace }: WorkspaceRece
     ? ["It no longer claims CPUs or memory."]
     : [];
 
+const uninitializedAdvice = (
+  view: WorkspaceMutationView,
+): readonly { readonly note: string; readonly command: string }[] => {
+  if (view.receipt.method !== "create") return [];
+  const content = view.details?.uninitialized;
+  if (content === undefined) return [];
+  const items: { readonly note: string; readonly command: string }[] = [];
+  if (content.submodules.length > 0)
+    items.push({
+      note: "This workspace has unpopulated Git submodules. To populate them, run this in the workspace folder:",
+      command: "git submodule update --init --recursive",
+    });
+  if (content.lfsFiles.length > 0)
+    items.push({
+      note: "This workspace has unexpanded Git LFS pointer files. To download them, run this in the workspace folder:",
+      command: "git lfs pull",
+    });
+  return items;
+};
+
 export const buildWorkspaceMutationDocument = (view: WorkspaceMutationView, note?: string): UiDocument => {
   const commands = seedCommands(view);
+  const uninitialized = uninitializedAdvice(view);
   const rows = receiptRows(view, commands.length > 0);
   return uiDocument({
     title: heading(view.receipt),
@@ -143,6 +179,7 @@ export const buildWorkspaceMutationDocument = (view: WorkspaceMutationView, note
       ...(note === undefined ? [] : [uiText(note, { dim: true })]),
       ...(rows.length === 0 ? [] : [uiKv(rows)]),
       ...(commands.length === 0 ? [] : [uiText(seedAdvice), uiCode(commands.join("\n"))]),
+      ...uninitialized.flatMap((item) => [uiText(item.note), uiCode(item.command)]),
       ...releasedClaim(view.receipt).map((line) => uiText(line)),
       ...warningLines(view.receipt).map((warning) => uiText(warning)),
     ],
@@ -151,12 +188,129 @@ export const buildWorkspaceMutationDocument = (view: WorkspaceMutationView, note
 
 export const renderPlainWorkspaceMutationResult = (view: WorkspaceMutationView, note?: string): string => {
   const commands = seedCommands(view);
+  const uninitialized = uninitializedAdvice(view);
   return [
     ...(note === undefined ? [] : [note]),
     heading(view.receipt),
     ...receiptRows(view, commands.length > 0).map((row) => `  ${row.label.padEnd(9)} ${row.value}`),
     ...(commands.length === 0 ? [] : [seedAdvice, ...commands.map((command) => `  ${command}`)]),
+    ...uninitialized.flatMap((item) => [item.note, `  ${item.command}`]),
     ...releasedClaim(view.receipt),
     ...warningLines(view.receipt),
   ].join("\n");
+};
+
+type PlacementRow = { readonly label: string; readonly value: string; readonly tone?: UiTone };
+
+const verdictTone = (verdict: WorkspacePlacement["candidates"][number]["verdict"]): UiTone => {
+  switch (verdict) {
+    case "fits":
+      return "ok";
+    case "fits-after-reconcile":
+      return "info";
+    case "refused":
+    case "unreachable":
+      return "warn";
+  }
+};
+
+const placementReasonText = (candidate: WorkspacePlacement["candidates"][number]): string => {
+  if (candidate.verdict === "unreachable") return `Machine did not answer (${candidate.reason}).`;
+  if (candidate.verdict === "fits-after-reconcile")
+    return "Fits after reclaiming expired or stopped workspace claims.";
+  switch (candidate.reason) {
+    case "first-fit":
+    case "fits":
+      return "Fits within budget and available memory.";
+    case "over-budget":
+      return "Exceeds the workspace budget (over-budget).";
+    case "host-pressure":
+      return "Not enough available host memory (host-pressure).";
+    case "budget-unknown":
+      return "Host budget could not be determined (budget-unknown).";
+    case "name-in-use":
+      return "A workspace with this name already exists (name-in-use).";
+    default:
+      return candidate.verdict === "refused" ? `Refused (${candidate.reason}).` : candidate.reason;
+  }
+};
+
+const placementHint = (candidate: WorkspacePlacement["candidates"][number]): string | undefined => {
+  if (candidate.verdict !== "refused") return undefined;
+  switch (candidate.reason) {
+    case "over-budget":
+      return "Stop an idle workspace with `lando workspace:stop <name>`, raise the budget with `lando workspace:budget`, pass smaller `--cpus`/`--memory`, or wait with `--wait`.";
+    case "host-pressure":
+      return "Free host memory, stop an idle workspace with `lando workspace:stop <name>`, pass smaller `--memory`, or wait with `--wait`.";
+    case "budget-unknown":
+      return "Set an explicit budget with `lando workspace:budget --cpus <n> --memory <size>`.";
+    default:
+      return undefined;
+  }
+};
+
+const candidateRows = (candidate: WorkspacePlacement["candidates"][number]): readonly PlacementRow[] => {
+  const rows: PlacementRow[] = [
+    { label: "Verdict", value: candidate.verdict, tone: verdictTone(candidate.verdict) },
+    { label: "Reason", value: placementReasonText(candidate) },
+  ];
+  if ("requested" in candidate && candidate.requested !== undefined)
+    rows.push({ label: "Requested", value: formatWorkspaceResources(candidate.requested) });
+  if ("budget" in candidate && candidate.budget !== undefined)
+    rows.push({ label: "Budget", value: formatWorkspaceResources(candidate.budget) });
+  if ("claimed" in candidate && candidate.claimed !== undefined)
+    rows.push({ label: "Claimed", value: formatWorkspaceResources(candidate.claimed) });
+  if ("reclaimable" in candidate && candidate.reclaimable !== undefined)
+    rows.push({ label: "Reclaimable", value: formatWorkspaceResources(candidate.reclaimable) });
+  if ("headroom" in candidate && candidate.headroom !== undefined)
+    rows.push(...headroomRows(candidate.headroom));
+  return rows;
+};
+
+export const buildWorkspacePlacementDocument = (placement: WorkspacePlacement): UiDocument => {
+  const blocks: UiBlock[] = [
+    uiText("Dry run: nothing was written and no project configuration was read.", { dim: true }),
+    uiKv([
+      { label: "Mode", value: placement.mode },
+      {
+        label: "Chosen",
+        value: placement.chosen ?? "none",
+        tone: placement.chosen === undefined ? "warn" : "ok",
+      },
+    ]),
+  ];
+  const sections = placement.candidates.map((candidate) => {
+    const hint = placementHint(candidate);
+    return uiSection(`Machine ${candidate.machine}`, [
+      uiKv(
+        candidateRows(candidate).map((row) => ({
+          label: row.label,
+          value: row.value,
+          ...(row.tone === undefined ? {} : { tone: row.tone }),
+        })),
+      ),
+      ...(hint === undefined ? [] : [uiText(hint)]),
+    ]);
+  });
+  return uiDocument({
+    title: "Workspace placement (dry run)",
+    blocks,
+    ...(sections.length === 0 ? {} : { sections }),
+  });
+};
+
+export const renderPlainWorkspacePlacementResult = (placement: WorkspacePlacement): string => {
+  const lines = [
+    "Workspace placement (dry run)",
+    "Dry run: nothing was written and no project configuration was read.",
+    `  ${"Mode".padEnd(12)} ${placement.mode}`,
+    `  ${"Chosen".padEnd(12)} ${placement.chosen ?? "none"}`,
+  ];
+  for (const candidate of placement.candidates) {
+    lines.push(`Machine ${candidate.machine}:`);
+    for (const row of candidateRows(candidate)) lines.push(`  ${row.label.padEnd(12)} ${row.value}`);
+    const hint = placementHint(candidate);
+    if (hint !== undefined) lines.push(`  ${hint}`);
+  }
+  return lines.join("\n");
 };

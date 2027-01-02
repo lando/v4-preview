@@ -32,6 +32,11 @@ export type WorkspaceDetails = {
   readonly routes?: readonly string[];
   /** Every database `lando db:seed` can pick from, and whether it can copy into it from another app. */
   readonly databases: readonly { readonly service: string; readonly copies: boolean }[];
+  /** Unpopulated submodules and unexpanded Git LFS pointers in a newly created workspace. */
+  readonly uninitialized?: {
+    readonly submodules: readonly string[];
+    readonly lfsFiles: readonly string[];
+  };
 };
 
 const HEAD_TIMEOUT_MS = 5_000;

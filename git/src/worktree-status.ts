@@ -150,7 +150,7 @@ type FilteredChanges = {
   readonly blocked: readonly BlockedFilter[];
 };
 
-const readSmallBlobs = Effect.fnUntraced(function* (git: Git, objects: readonly string[]) {
+export const readSmallBlobs = Effect.fnUntraced(function* (git: Git, objects: readonly string[]) {
   const ids = [...new Set(objects)];
   const batch = (lines: readonly string[]) => `${lines.join("\n")}\n`;
   const rows = (yield* gitBytes(git, ["cat-file", "--batch-check"], { stdin: batch(ids) }))

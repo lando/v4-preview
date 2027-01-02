@@ -119,7 +119,7 @@ test("activates the checked-out workspace through the reused worktree start", ()
     if (completed.step !== "activate") throw new Error("Expected activation.");
     expect(completed.activation).toEqual({
       enforcement: "advisory",
-      enforcementReason: "not-applied",
+      enforcementReason: "provider-unsupported",
       trust: "none-required",
       services: ["web"],
     });

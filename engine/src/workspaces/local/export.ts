@@ -104,14 +104,14 @@ export const exportWorkspace = Effect.fnUntraced(function* (
             if ((yield* destination(host, project, options.output)) !== path) return yield* unsafeOutput();
             yield* patch.recheck;
           });
-          yield* publishPatch({ output: path, source: patch.path, bytes, sha256, recheck });
+          const published = yield* publishPatch({ output: path, source: patch.path, bytes, sha256, recheck });
           const omitted = patch.omitted.map(({ path, kind }) => ({ path, reason: kind }));
           return {
             path,
             baseCommit,
             headCommit,
-            bytes,
-            sha256,
+            bytes: published.bytes,
+            sha256: published.sha256,
             omitted,
             complete: omitted.length === 0,
           } satisfies WorkspaceExport;
