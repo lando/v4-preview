@@ -28,11 +28,20 @@ const observedClaim = (
   (workspace.held && !(requiresDrain ? quiesced(observation) : stopped(observation)));
 
 /** What the running app's own plan says replaces what the last start recorded. */
-export const observedLimits = (
-  { claim }: Pick<TargetWorkspace, "claim">,
+export const withObservedLimits = (
+  workspace: TargetWorkspace,
   observation: WorkspaceObservation,
-): TargetWorkspace["claim"] =>
-  (observation.runtime === "running" ? settledClaim(claim, observation.limits) : undefined) ?? claim;
+): TargetWorkspace => {
+  const claim =
+    observation.runtime === "running" ? settledClaim(workspace.claim, observation.limits) : undefined;
+  if (claim === undefined) return workspace;
+  const { activation } = workspace;
+  return {
+    ...workspace,
+    claim,
+    ...(activation === undefined ? {} : { activation: { ...activation, enforcement: claim.enforcement } }),
+  };
+};
 
 export const observedReconciliation = (
   workspace: TargetWorkspace,
@@ -187,8 +196,7 @@ export const reconcileRecord = Effect.fnUntraced(function* (
             state,
             { ...request, result: { ...request.result, state: "checkpoint" } },
             {
-              ...(yield* move(workspace, "abandon")),
-              claim: observedLimits(workspace, observation),
+              ...withObservedLimits(yield* move(workspace, "abandon"), observation),
               held,
               updatedAt: iso(now),
             },
@@ -200,12 +208,14 @@ export const reconcileRecord = Effect.fnUntraced(function* (
       const moved = yield* move(workspace, operation);
       const next = operation === "adopt" ? (({ reason: _reason, ...rest }) => rest)(moved) : moved;
       const updated = {
-        ...(operation === "adopt"
-          ? refreshExpiry(next, now)
-          : operation === "completeStop"
-            ? clearExpiry(next)
-            : next),
-        claim: observedLimits(next, observation),
+        ...withObservedLimits(
+          operation === "adopt"
+            ? refreshExpiry(next, now)
+            : operation === "completeStop"
+              ? clearExpiry(next)
+              : next,
+          observation,
+        ),
         held,
         updatedAt: iso(now),
       };

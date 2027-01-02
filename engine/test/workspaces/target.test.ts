@@ -20,7 +20,7 @@ test("admits fractional CPU claims exactly at the budget, without an overcommitt
       expect(admitted.workspace?.claim?.cpus).toBe(0.2);
       const quote = yield* h.target.quote({
         origin: h.origin,
-        intent: { ...h.create("three"), cpus: 0.001, memoryBytes },
+        intent: { ...h.create("three"), cpus: 0.01, memoryBytes },
       });
       expect(quote.candidates).toMatchObject([
         { verdict: "refused", reason: "over-budget", claimed: { cpus: 0.3 } },

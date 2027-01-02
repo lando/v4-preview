@@ -1298,11 +1298,11 @@ const RAW_BUILT_IN_COMMAND_META = [
       }),
       cpus: Flags.string({
         description:
-          "Limit each container to this many CPUs, and count them against the workspace budget. A decimal of at least 0.01 with at most three places. Without it containers are not limited (the budget counts up to 2).",
+          "Limit each container to this many CPUs, and count them against the workspace budget. A decimal of at least 0.01 with at most three places. Without it, containers keep the CPU limit that the Landofile sets, if any, and the budget counts up to 2.",
       }),
       memory: Flags.string({
         description:
-          "Limit each container to this much memory, and count it against the workspace budget. A whole number of MiB or GiB, at least 256MiB. Without it containers are not limited (the budget counts up to 4GiB).",
+          "Limit each container to this much memory, and count it against the workspace budget. A whole number of MiB or GiB, at least 256MiB. Without it, containers keep the memory limit that the Landofile sets, if any, and the budget counts up to 4GiB.",
       }),
       ttl: Flags.string({
         description: "Auto-expiry duration while running, using s, m, h, or d (for example 2h).",

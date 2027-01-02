@@ -17,7 +17,9 @@ const claimed = { cpus: 2, memoryBytes: 512 * 1024 ** 2 };
 const reclaimable = { cpus: 0, memoryBytes: 0 };
 const headroom = { detectedCpus: 4 };
 
-const quoteWithRequested = (requested: typeof WorkspaceClaim.Encoded) =>
+const quoteWithRequested = (
+  requested: Extract<typeof WorkspaceClaim.Encoded, { readonly enforcement: "pending" }>,
+) =>
   ({
     mode: "local",
     candidates: [
@@ -148,6 +150,19 @@ test.each([
     const { [field]: _removed, ...incomplete } = candidate;
     expect(Result.isFailure(decodeResult({ mode: "local", candidates: [incomplete] }, strict))).toBe(true);
   }
+});
+
+test.each([
+  { enforcement: "per-container", limits: { cpus: requested.cpus } },
+  { enforcement: "advisory", enforcementReason: "not-applied" },
+  { enforcement: "advisory", enforcementReason: "provider-unsupported", provider: "test" },
+])("a quote can't hold the claim of a started app: %j", (started) => {
+  const claim = { ...requested, ...started };
+  expect(Schema.is(WorkspaceClaim)(claim)).toBe(true);
+  const quote = { ...quoteWithRequested(requested).candidates[0], requested: claim };
+  expect(Result.isFailure(decodeResult({ mode: "local", candidates: [quote] }, strict))).toBe(true);
+  const unknownBudget = { ...refused, requested: claim };
+  expect(Result.isFailure(decodeResult({ mode: "local", candidates: [unknownBudget] }, strict))).toBe(true);
 });
 
 test("only a refusal can use the partial budget-unknown shape, with no invalid or extra fields", () => {

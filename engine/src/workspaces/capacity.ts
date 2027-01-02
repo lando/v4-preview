@@ -116,6 +116,15 @@ export const sampleForAdmission = (
   );
 };
 
+/** What limits each container, or would if the provider could. An earlier version made the whole reservation the limit. */
+export const effectiveLimits = ({
+  cpus,
+  memoryBytes,
+  limits,
+  enforcement,
+}: WorkspaceClaim): WorkspaceClaim["limits"] =>
+  limits ?? (enforcement === "per-container" ? { cpus, memoryBytes } : undefined);
+
 /** Only what the person asked for is a limit. A default claim is an estimate for the budget. */
 export const requestedLimits = ({
   cpus,
@@ -132,7 +141,7 @@ export const requestedClaim = (
   state: TargetState,
   intent: WorkspaceIntent,
   sample: Headroom,
-): WorkspaceClaim | undefined => {
+): Extract<WorkspaceClaim, { readonly enforcement: "pending" }> | undefined => {
   if (intent.method !== "create") return undefined;
   const budget = budgetFor(state, sample);
   if (budget === undefined) return undefined;
@@ -147,10 +156,11 @@ export const requestedClaim = (
 
 /** The claim of an app that runs. With limits it needs evidence of whether the provider applies them. */
 export const settledClaim = (
-  { cpus, memoryBytes, limits }: WorkspaceClaim,
+  claim: WorkspaceClaim,
   evidence: LimitEvidence | undefined,
 ): Exclude<WorkspaceClaim, { readonly enforcement: "pending" }> | undefined => {
-  const reserved = { cpus, memoryBytes };
+  const reserved = { cpus: claim.cpus, memoryBytes: claim.memoryBytes };
+  const limits = effectiveLimits(claim);
   if (limits === undefined) return { ...reserved, enforcement: "advisory", enforcementReason: "not-applied" };
   if (evidence === undefined) return undefined;
   return evidence.applied

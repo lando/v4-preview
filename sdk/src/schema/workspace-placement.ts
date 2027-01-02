@@ -44,8 +44,11 @@ const claimResources = {
 };
 
 const claimLimits = Schema.Struct({
-  cpus: Schema.optionalKey(claimResources.cpus).annotate({
-    description: "CPU units each container may use.",
+  // Container engines refuse a smaller CPU limit and count in billionths of a CPU.
+  cpus: Schema.optionalKey(
+    Schema.Finite.check(Schema.isBetween({ minimum: 0.01, maximum: 9_007_199 }), Schema.isMultipleOf(0.001)),
+  ).annotate({
+    description: "CPU units each container may use, from 0.01 and to three decimal places.",
   }),
   memoryBytes: Schema.optionalKey(claimResources.memoryBytes).annotate({
     description: "Memory each container may use, in bytes.",
@@ -71,17 +74,22 @@ const noProvider = Schema.optionalKey(Schema.Never).annotate({
   description: "Only a claim the provider can't enforce names it.",
 });
 
+const pendingClaim = Schema.Struct({
+  ...claimResources,
+  limits: Schema.optionalKey(claimLimits),
+  enforcement: Schema.Literal("pending").annotate({ description: "The app has not started yet." }),
+  enforcementReason: noEnforcementReason,
+  provider: noProvider,
+}).check(limitsMatchReservation);
+
 export const WorkspaceClaim = Schema.Union([
+  pendingClaim,
   Schema.Struct({
     ...claimResources,
-    limits: Schema.optionalKey(claimLimits),
-    enforcement: Schema.Literal("pending").annotate({ description: "The app has not started yet." }),
-    enforcementReason: noEnforcementReason,
-    provider: noProvider,
-  }).check(limitsMatchReservation),
-  Schema.Struct({
-    ...claimResources,
-    limits: claimLimits,
+    limits: Schema.optionalKey(claimLimits).annotate({
+      description:
+        "The limits of each container. Missing only on a claim that an earlier version stored, where the reserved resources are the limits.",
+    }),
     enforcement: Schema.Literal("per-container").annotate({
       description: "Each container of the app runs with the limits.",
     }),
@@ -131,7 +139,7 @@ const capacity = {
   budget: resources.annotate({ description: "Installation-wide workspace budget." }),
   claimed: resources.annotate({ description: "Resources already reserved." }),
   reclaimable: resources.annotate({ description: "Resources reconciliation could release." }),
-  requested: WorkspaceClaim.annotate({
+  requested: pendingClaim.annotate({
     description: "The claim that admission would store, with target defaults applied.",
   }),
   headroom: Schema.optionalKey(WorkspaceHeadroom),

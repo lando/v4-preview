@@ -8,11 +8,16 @@ type Create = Extract<WorkspaceIntent, { method: "create" }>;
 const accepted = ({ result }: TargetRequest) => result.state !== "settled" || result.verdict !== "refused";
 const sameLimits = (left: WorkspaceClaim["limits"], right: WorkspaceClaim["limits"]) =>
   left?.cpus === right?.cpus && left?.memoryBytes === right?.memoryBytes;
-/** A claim without limits can predate them. */
+/**
+ * A claim without limits can predate them. Once its app starts again, such a claim names the whole
+ * reservation, whatever the request named.
+ */
 const matchesExplicitResources = (create: Create, claim: WorkspaceClaim) =>
   (create.cpus === undefined || create.cpus === claim.cpus) &&
   (create.memoryBytes === undefined || create.memoryBytes === claim.memoryBytes) &&
-  (claim.limits === undefined || sameLimits(claim.limits, requestedLimits(create)));
+  (claim.limits === undefined ||
+    sameLimits(claim.limits, requestedLimits(create)) ||
+    sameLimits(claim.limits, { cpus: claim.cpus, memoryBytes: claim.memoryBytes }));
 const belongsTo = (info: RecordedInfo, create: Create) =>
   info.workspaceId === create.workspaceId &&
   info.name === create.name &&
@@ -99,7 +104,9 @@ export const consistentTargetIdentity = (
         (admitted !== undefined &&
           (admitted.cpus !== claim.cpus ||
             admitted.memoryBytes !== claim.memoryBytes ||
-            !sameLimits(admitted.limits, claim.limits)))
+            (admitted.limits !== undefined &&
+              claim.limits !== undefined &&
+              !sameLimits(admitted.limits, claim.limits))))
       ) {
         return false;
       }

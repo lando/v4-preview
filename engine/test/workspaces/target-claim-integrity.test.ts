@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { StateStoreError, WorkspaceUncertainError } from "@lando/sdk/errors";
 import { Effect } from "effect";
+import type { WorkspaceObservation } from "../../src/workspaces/capabilities.ts";
+import { type WorkspaceIntent, intentDigest } from "../../src/workspaces/intent.ts";
 import { WORKSPACE_TARGET_VERSION, openWorkspaceTarget } from "../../src/workspaces/state.ts";
 import { fixture } from "./target-fixture.ts";
 
@@ -262,4 +264,102 @@ test("a row that was stored before limits stays readable", () =>
       cpus: 1,
       enforcementReason: "provider-unsupported",
     });
+  }).pipe(Effect.scoped, Effect.runPromise));
+
+test("an app with a claim from before limits that moves to a provider without them keeps them for later", () =>
+  Effect.gen(function* () {
+    let outside = false;
+    const h = yield* fixture({
+      observe: () =>
+        outside
+          ? Effect.succeed({ runtime: "running", limits: { provider: "docker", applied: false } } as const)
+          : undefined,
+    });
+    const create = { ...h.create("one"), cpus: 1 };
+    const { workspaceId, name, scope, machine } = create;
+    yield* h.run(create);
+    const bucket = yield* openWorkspaceTarget.pipe(Effect.provide(h.storeContext));
+    const data = yield* bucket.get;
+    yield* Effect.promise(() =>
+      writeFile(
+        bucket.path,
+        JSON.stringify({ version: WORKSPACE_TARGET_VERSION, data }, (key, value) =>
+          key === "claim" ? { ...value, limits: undefined } : value,
+        ),
+      ),
+    );
+    yield* h.run({ workspaceId, name, scope, machine, method: "stop", generation: 1, requestId: "stop-one" });
+    outside = true;
+    yield* h.run(h.create("adopt"));
+
+    const state = yield* bucket.get;
+    expect(state?.workspaces.find(({ id }) => id === workspaceId)?.claim).toEqual({
+      cpus: 1,
+      memoryBytes: 4 * GiB,
+      limits: { cpus: 1, memoryBytes: 4 * GiB },
+      enforcement: "advisory",
+      enforcementReason: "provider-unsupported",
+      provider: "docker",
+    });
+  }).pipe(Effect.scoped, Effect.runPromise));
+
+test("a partial workspace that finished its start follows a later start on another provider", () =>
+  Effect.gen(function* () {
+    let seen: WorkspaceObservation | undefined;
+    const h = yield* fixture({
+      observe: ({ id }) => (id === "one" && seen !== undefined ? Effect.succeed(seen) : undefined),
+    });
+    seen = { runtime: "unknown" };
+    expect(yield* Effect.result(h.run({ ...h.create("one"), cpus: 1 }))).toMatchObject({ _tag: "Failure" });
+    const bucket = yield* openWorkspaceTarget.pipe(Effect.provide(h.storeContext));
+    const row = Effect.map(bucket.get, (state) => state?.workspaces.find(({ id }) => id === "one"));
+    expect(yield* row).toMatchObject({ state: "partial", activation: { enforcement: "per-container" } });
+
+    seen = { runtime: "stopped", drained: true };
+    yield* h.run(h.create("two"));
+    expect(yield* row).toMatchObject({ state: "partial", held: false });
+    seen = { runtime: "running", limits: { provider: "docker", applied: false } };
+    expect((yield* h.run(h.create("three"))).warnings).toBeUndefined();
+    expect(yield* row).toMatchObject({
+      state: "partial",
+      held: true,
+      claim: { enforcement: "advisory", provider: "docker" },
+      activation: { enforcement: "advisory" },
+    });
+  }).pipe(Effect.scoped, Effect.runPromise));
+
+test("a request for fewer CPUs than an engine can limit is refused, but one that is stored stays readable", () =>
+  Effect.gen(function* () {
+    const h = yield* fixture();
+    const cpus = 0.005;
+    const create = { ...h.create("one"), cpus: 1 };
+    expect(yield* Effect.result(h.run({ ...create, cpus }))).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "WorkspaceMachineError", reason: "protocol" },
+    });
+    yield* h.run(create);
+    const bucket = yield* openWorkspaceTarget.pipe(Effect.provide(h.storeContext));
+    const data = yield* bucket.get;
+    yield* Effect.promise(() =>
+      writeFile(
+        bucket.path,
+        JSON.stringify({ version: WORKSPACE_TARGET_VERSION, data }, (key, value) => {
+          if (key === "claim")
+            return {
+              ...value,
+              cpus,
+              limits: undefined,
+              enforcement: "advisory",
+              enforcementReason: "not-applied",
+            };
+          if (key === "activation") return { ...value, enforcement: "advisory" };
+          if (key !== "requests") return value;
+          return value.map((request: { readonly intent: WorkspaceIntent }) => {
+            const intent = { ...request.intent, cpus };
+            return { ...request, intent, digest: intentDigest(intent) };
+          });
+        }),
+      ),
+    );
+    expect((yield* bucket.get)?.requests[0]?.intent).toMatchObject({ cpus });
   }).pipe(Effect.scoped, Effect.runPromise));

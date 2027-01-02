@@ -1,6 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { cp, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createConfigFingerprint } from "@lando/container-runtime/create-fingerprint";
 import * as DataMoverLive from "@lando/data-mover/service";
 import { withDiscoveryCwd } from "@lando/landofile/operation-discovery";
@@ -10,6 +10,7 @@ import { makeTestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Layer, Result } from "effect";
 import * as CacheService from "../../src/cache/service.ts";
 import { resolveDesiredAppTargetReadOnlyAtRoot } from "../../src/landofile/app-resolution.ts";
+import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import { createAppWorktree } from "../../src/operations/app-worktree.ts";
 import { destroyApp } from "../../src/operations/destroy.ts";
 import { layer as serviceReadinessLayer } from "../../src/operations/service-readiness.ts";
@@ -67,6 +68,10 @@ const scratchLayer = Scratch.layer.pipe(
 );
 /** Without the workspace's record, this provider lets containers run Lando on the host. */
 const hostProxy = { containerTargets: [{ os: "linux", arch: "x64" }] } as const;
+
+const hostProxyAndLimits = {
+  capabilities: { hostProxy, composeKnobs: { supported: ["deploy.resources"] } },
+} as const;
 
 const plan = (fixture: LocalFixture, root: string): Promise<AppPlan> =>
   Effect.runPromise(
@@ -370,6 +375,85 @@ test("status says what the running containers got, whoever started them", () =>
     });
   }));
 
+test.each([
+  ["nothing", {}, { cpus: 2, memoryBytes: 4096 * MiB }],
+  ["only CPUs", { cpus: 1 }, { cpus: 1, memoryBytes: 4096 * MiB }],
+] as const)(
+  "a workspace for which an earlier version limited the whole reservation, asked for %s, keeps those limits",
+  (_, flags, reserved) =>
+    withWorkspace({ flags }, async (fixture, { folder, started }) => {
+      const stored = { ...reserved, enforcement: "per-container" } as const;
+      for (const path of [fixture.targetPath, join(dirname(fixture.targetPath), "client.json")])
+        await writeFile(
+          path,
+          JSON.stringify(JSON.parse(await readFile(path, "utf8")), (key, value) =>
+            key === "claim"
+              ? stored
+              : key === "activation"
+                ? { ...value, enforcement: "per-container" }
+                : value,
+          ),
+        );
+      const index = fixture.appliedPlans.findIndex(({ root }) => root === folder);
+      const { [WORKSPACE_LIMITS_PLAN_KEY]: _unrecorded, ...extensions } = started.extensions;
+      fixture.appliedPlans[index] = { ...started, extensions };
+      const claim = async () => {
+        const reads = openLocalWorkspaceReads(fixture.projectRoot);
+        const [status, list] = await Effect.runPromise(
+          fixture.provide(
+            Effect.all([
+              Effect.flatMap(reads, (workspaces) => workspaces.status(fixture.workspaceName)),
+              Effect.flatMap(reads, (workspaces) => workspaces.list),
+            ]).pipe(Effect.provide(approvals)),
+          ),
+        );
+        expect(list.workspaces.map((row) => row.claim)).toEqual([status.workspace?.claim]);
+        return status.workspace?.claim;
+      };
+      expect(await claim()).toEqual(stored);
+      expect(allResources(await plan(fixture, folder))).toEqual({
+        web: { limits: { cpus: reserved.cpus, memory: reserved.memoryBytes } },
+      });
+
+      await Effect.runPromise(
+        fixture.provide(
+          Effect.gen(function* () {
+            const workspaces = yield* openLocalWorkspaces(yield* whereAmI(fixture.projectRoot));
+            yield* workspaces.stop({ workspace: fixture.workspaceName });
+            yield* workspaces.start({ workspace: fixture.workspaceName });
+          }).pipe(Effect.provide(approvals)),
+        ),
+      );
+      expect(await claim()).toEqual({ ...stored, limits: reserved });
+    }),
+);
+
+test("lint judges a workspace's folder as a start there does", () =>
+  withWorkspace(hostProxyAndLimits, async (fixture, { folder }) => {
+    // Only an app that can run Lando on the host has a `lando` command that this mount would replace.
+    const mounted = `${web}    mounts:\n      - type: bind\n        source: ./tool\n        target: /usr/local/bin/lando\n`;
+    const lint = (root: string) =>
+      Effect.runPromise(fixture.provide(appConfigLint({ cwd: root }).pipe(Effect.provide(approvals))));
+    const errors = async (root: string) =>
+      (await lint(root)).violations.filter(({ severity }) => severity === "error");
+    for (const root of [folder, fixture.projectRoot]) {
+      await writeFile(join(root, "tool"), "");
+      await writeFile(join(root, ".lando.yml"), `name: shop\nservices:\n${mounted}`);
+    }
+    expect(await errors(folder)).toEqual([]);
+    await plan(fixture, folder);
+    expect(await errors(fixture.projectRoot)).not.toEqual([]);
+    await expect(plan(fixture, fixture.projectRoot)).rejects.toMatchObject({
+      _tag: "LandofileValidationError",
+    });
+
+    await writeFile(fixture.targetPath, "{");
+    await writeFile(join(folder, ".lando.yml"), `name: shop\nservices:\n${web}`);
+    const refused = await plan(fixture, folder).catch((error: unknown) => error as StateStoreError);
+    expect(refused).toMatchObject({ _tag: "StateStoreError" });
+    expect(await errors(folder)).toMatchObject([{ message: (refused as StateStoreError).message }]);
+  }));
+
 const withheld = { supported: [] } as const;
 const supported = { supported: ["deploy.resources"] } as const;
 test.each([
@@ -492,10 +576,6 @@ const fork = (
       ).pipe(Effect.provide(scratchLayer), Effect.provide(approvals)),
     ),
   );
-
-const hostProxyAndLimits = {
-  capabilities: { hostProxy, composeKnobs: { supported: ["deploy.resources"] } },
-} as const;
 
 test("an app that a container adds below the workspace's folder has the restrictions too", () =>
   withWorkspace(hostProxyAndLimits, async (fixture, { folder }) => {

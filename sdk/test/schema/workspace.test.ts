@@ -255,7 +255,11 @@ describe("workspace recovery contracts", () => {
   test.each([
     ["a limit that differs from what is reserved", { limits: { cpus: 64 }, enforcement: "per-container" }],
     ["empty limits", { limits: {}, enforcement: "per-container" }],
-    ["containers that are limited to nothing", { enforcement: "per-container" }],
+    ["a CPU limit that no engine takes", { cpus: 0.009, limits: { cpus: 0.009 }, enforcement: "pending" }],
+    [
+      "a CPU limit that no engine can count",
+      { cpus: 9_007_200, limits: { cpus: 9_007_200 }, enforcement: "pending" },
+    ],
     [
       "limits that nobody asked for",
       { limits: requested, enforcement: "advisory", enforcementReason: "not-applied" },
@@ -264,6 +268,11 @@ describe("workspace recovery contracts", () => {
   ])("a claim can't hold %s", (_, claim) => {
     const decode = Schema.decodeUnknownResult(WorkspaceClaim);
     expect(decode({ ...requested, ...claim }, { onExcessProperty: "error" })._tag).toBe("Failure");
+  });
+
+  test("a claim that an earlier version stored can limit containers without naming limits", () => {
+    const claim = { ...requested, enforcement: "per-container" } as const;
+    expect(Schema.decodeUnknownSync(WorkspaceClaim)(claim, { onExcessProperty: "error" })).toEqual(claim);
   });
 
   test.each([{ cpus: 0 }, { cpus: 0.1234 }, { memoryBytes: requested.memoryBytes - 1 }])(

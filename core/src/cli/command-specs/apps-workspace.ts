@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { WorkspaceCpuLimit } from "@lando/engine/workspaces/intent";
 import {
   type CreateWorkspaceOptions,
   type ProjectLocation,
@@ -258,13 +259,10 @@ export const workspaceExportSpec: LandoCommandSpec<WorkspaceExport> = {
   },
 };
 
-const MAX_WORKSPACE_CPUS = Math.floor(Number.MAX_SAFE_INTEGER / 1e9);
-
 const parseWorkspaceCpus = (raw: string): number | undefined => {
   if (!/^\d+(?:\.\d{1,3})?$/u.test(raw)) return undefined;
   const value = Number(raw);
-  // Container engines refuse a limit below 1 ms of CPU time per 100 ms.
-  return value >= 0.01 && value <= MAX_WORKSPACE_CPUS ? value : undefined;
+  return Schema.is(WorkspaceCpuLimit)(value) ? value : undefined;
 };
 
 const parseWorkspaceMemory = (raw: string): number | undefined => {

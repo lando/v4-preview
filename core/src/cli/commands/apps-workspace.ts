@@ -1,4 +1,4 @@
-import type { WorkspaceListResult } from "@lando/engine/workspaces/local";
+import { type WorkspaceListResult, effectiveLimits } from "@lando/engine/workspaces/local";
 import { shellArg } from "@lando/paths/shell-quote";
 import type { WorkspaceAction, WorkspaceClaim, WorkspaceInfo, WorkspaceStatus } from "@lando/sdk/schema";
 import {
@@ -98,7 +98,7 @@ export const renderPlainWorkspaceListResult = (result: WorkspaceListResult, note
     .join("\n");
 
 const limitsText = (claim: WorkspaceClaim): string | undefined => {
-  const { cpus, memoryBytes } = claim.limits ?? {};
+  const { cpus, memoryBytes } = effectiveLimits(claim) ?? {};
   if (cpus === undefined && memoryBytes === undefined) return undefined;
   if (claim.enforcement === "advisory")
     return claim.provider === undefined

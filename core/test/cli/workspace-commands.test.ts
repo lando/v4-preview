@@ -610,6 +610,7 @@ describe("workspace:create input and rendering", () => {
   test.each([
     [{ ...reserved, limits: reserved, enforcement: "per-container" }, "1 CPU and 512 MiB for each container"],
     [{ ...reserved, limits: { cpus: 1 }, enforcement: "per-container" }, "1 CPU for each container"],
+    [{ ...reserved, enforcement: "per-container" }, "1 CPU and 512 MiB for each container"],
     [
       { ...reserved, limits: { memoryBytes: reserved.memoryBytes }, enforcement: "per-container" },
       "512 MiB of memory for each container",

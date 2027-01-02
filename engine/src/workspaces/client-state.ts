@@ -5,9 +5,10 @@ import { Effect, Schema } from "effect";
 import { canonicalAppRoot } from "../operations/app-root-identity.ts";
 import { pending } from "./client-list.ts";
 import {
+  StoredWorkspaceIntent,
   WorkspaceCommit,
   WorkspaceIdentifier,
-  WorkspaceIntent,
+  type WorkspaceIntent,
   WorkspaceOfferKey,
   WorkspaceScope,
   intentDigest,
@@ -50,7 +51,7 @@ const ClientWorkspace = Schema.Struct({
 export type ClientWorkspace = typeof ClientWorkspace.Type;
 
 const ClientRequest = Schema.Struct({
-  intent: WorkspaceIntent,
+  intent: StoredWorkspaceIntent,
   digest: Schema.NonEmptyString,
   delivery: Schema.Literals(["unknown", "undelivered", "unfinished", "settled"]),
   // Absent on first dispatch. Every pending retry reserves a new ordinal.

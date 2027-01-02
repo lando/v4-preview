@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { pinIdentity, recheckGitWorktreePin } from "@lando/git/worktree-pin";
 import type { WorkspaceClaim } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { effectiveLimits } from "./capacity.ts";
 import { hasWorkspaceFolderName } from "./folder.ts";
 import { openWorkspaceTarget } from "./state.ts";
 
@@ -67,7 +68,8 @@ export type WorkspaceRestrictions = Pick<WorkspaceClaim, "limits">;
 export const workspaceRestrictionsAt = (root: string) =>
   workspaceAround(root).pipe(
     Effect.map((workspace): WorkspaceRestrictions | undefined => {
-      const limits = workspace?.claim.limits;
-      return workspace === undefined ? undefined : limits === undefined ? {} : { limits };
+      if (workspace === undefined) return undefined;
+      const limits = effectiveLimits(workspace.claim);
+      return limits === undefined ? {} : { limits };
     }),
   );

@@ -6,7 +6,7 @@ import { admit, beforeStartApproval } from "./admit.ts";
 import type { BundleReceiver, WorkspaceOrigin, WorkspaceTargetCapabilities } from "./capabilities.ts";
 import { capacityWarnings, sampleForAdmission } from "./capacity.ts";
 import { prepareCreate } from "./create-source.ts";
-import { WorkspaceIntent } from "./intent.ts";
+import { StoredWorkspaceIntent, WorkspaceIntent } from "./intent.ts";
 import { contention, failureError, receipt, unavailableRequest } from "./receipts.ts";
 import { reconcileOthers, reconcileWorkspace } from "./reconcile.ts";
 import { guardRemovalAuthority } from "./removal-authority.ts";
@@ -42,7 +42,9 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
   const bucket = yield* openWorkspaceTarget;
   const locks = makeTargetLocks(store, bucket.path);
   const mutate = Effect.fnUntraced(function* (dispatch: Dispatch) {
-    const intent = yield* Schema.decodeUnknownEffect(WorkspaceIntent)(dispatch.intent, {
+    const intent = yield* Schema.decodeUnknownEffect(
+      dispatch.resume === true ? StoredWorkspaceIntent : WorkspaceIntent,
+    )(dispatch.intent, {
       onExcessProperty: "error",
     }).pipe(mapFailures(() => failureError({ tag: "machine", reason: "protocol" })));
     const input = makeInput(dispatch.origin, intent, dispatch.confirmedIgnored);
