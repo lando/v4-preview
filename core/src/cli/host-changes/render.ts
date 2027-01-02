@@ -49,7 +49,7 @@ const credentialLine = (credentials: PrivilegeCredentialStatus): string => {
     case "root":
       return "Administrator access: running as root.";
     case "cached":
-      return "Administrator access: sudo already has your credentials.";
+      return "Administrator access: sudo can run without prompting.";
     case "askpass":
       return "Administrator access: SUDO_ASKPASS supplies the password.";
     case "will-prompt":
