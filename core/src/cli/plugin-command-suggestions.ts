@@ -2,7 +2,7 @@ import { commandTypoBudget } from "@lando/engine/commands/command-typo-budget";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { closestKeys } from "@lando/sdk/schema";
 import { isBuiltInNamespaceHead } from "./built-in-command-facts";
-import { suggestCommandForSuffix } from "./built-in-command-registry";
+import { resolveBuiltInCommand, suggestCommandForSuffix } from "./built-in-command-registry";
 import { isHelpTopic } from "./cold-help";
 import type { CommandCatalog, CommandCatalogEntry } from "./command-catalog";
 import { UNKNOWN_COMMAND_FALLBACK, type UnknownCommandGuidance } from "./unknown-command-error";
@@ -90,5 +90,10 @@ export const unknownCommandGuidance = (
   }
   const hint = namespaceHint(token, catalog);
   if (hint === undefined && unavailable === undefined) return {};
-  return { remediation: withUnavailable(hint ?? UNKNOWN_COMMAND_FALLBACK) };
+  // A command whose alias is turned off, such as `recipes`, is unknown, not a name for a group.
+  const topic = argv.length === 1 && isHelpTopic(token) && resolveBuiltInCommand(token) === undefined;
+  return {
+    ...(topic ? { topic } : {}),
+    remediation: withUnavailable(hint ?? UNKNOWN_COMMAND_FALLBACK),
+  };
 };

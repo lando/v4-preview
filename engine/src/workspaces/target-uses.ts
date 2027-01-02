@@ -58,11 +58,11 @@ const transientObservationFailure = (error: WorkspaceCapabilityError) =>
   (error._tag === "StateStoreError" &&
     (error.reason === "io" || (error.reason === "lock" && error.lockFailure === "timeout")));
 
-const exportNotStopped = () =>
+const exportNotStopped = ({ name }: TargetWorkspace) =>
   new WorkspaceExportError({
     reason: "not-stopped",
-    message: "The workspace is not stopped with file sync drained.",
-    remediation: "Stop the workspace before exporting it.",
+    message: `Workspace ${name} isn't fully stopped, so its files can still change.`,
+    remediation: `Run \`lando workspace:stop ${name}\`, then export it again.`,
   });
 
 const useNotRunning = (kind: Exclude<WorkspaceUseKind, "fetch">) =>
@@ -127,9 +127,9 @@ export const makeTargetUses = (context: TargetContext) => ({
             yield* context.locks.transients.mark(workspace.id, "fetch");
             return yield* Effect.scoped(use(workspace));
           case "export":
-            if (workspace.state !== "stopped") return yield* exportNotStopped();
+            if (workspace.state !== "stopped") return yield* exportNotStopped(workspace);
             if (!quiesced(yield* Effect.scoped(lifecycle.observe(workspace))))
-              return yield* exportNotStopped();
+              return yield* exportNotStopped(workspace);
             return yield* Effect.scoped(use(workspace));
           case "run":
           case "exec":

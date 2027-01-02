@@ -49,10 +49,16 @@ describe("lando __internal:complete", () => {
     expect(await complete("star")).toEqual({ code: 0, stdout: START, stderr: "" });
   });
 
-  test("does not suggest hidden workspace commands", async () => {
-    const reply = await complete("workspace:");
+  test("suggests the workspace commands", async () => {
+    const reply = await complete("workspace:st");
     expect(reply).toMatchObject({ code: 0, stderr: "" });
-    expect(reply.stdout.trimEnd().split("\n")).toHaveLength(1);
+    expect(
+      reply.stdout
+        .trimEnd()
+        .split("\n")
+        .slice(1)
+        .map((line) => line.split("\t")[0]),
+    ).toEqual(["workspace:start", "workspace:status", "workspace:stop"]);
   });
 
   test("treats every completed word as data, even Lando's own flags and commands", async () => {

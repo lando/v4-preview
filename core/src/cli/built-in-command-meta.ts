@@ -199,6 +199,11 @@ const installationConfigRead = {
 const configDryRun = {
   "dry-run": Flags.boolean({ description: "Report the change without writing.", default: false }),
 };
+const WORKSPACE_TTL =
+  "How long the app may run, such as 30m, 2h, or 1d. After that, Lando stops it the next time you create, start, stop, or remove a workspace.";
+const WORKSPACE_WAIT =
+  "How long to wait for enough free CPUs and memory, such as 30s or 5m, up to 10m (default: don't wait).";
+
 export const CONFIG_VALUE_TYPES = ["string", "number", "boolean", "json", "yaml"] as const;
 const configKey = { key: Args.string({ description: "Dot-path key.", required: true }) };
 const configSelector = {
@@ -1250,71 +1255,76 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "apps:workspace:budget",
     namespace: "apps",
-    summary: "Show, set, or reset the local workspace CPU and memory budget.",
+    summary: "Show or change how much CPU and memory the workspaces on this computer may reserve.",
     bootstrap: "minimal",
     appIndependent: true,
     topLevelAlias: true,
-    hidden: true,
+    examples: ["lando workspace:budget", "lando workspace:budget --cpus 6 --memory 16GiB"],
     flags: {
       cpus: Flags.string({
-        description: "CPU budget, as a decimal of at least 0.01 with at most three places.",
+        description: "CPUs that all workspaces may reserve together, such as 6 or 1.5.",
       }),
       memory: Flags.string({
-        description: "Memory budget, as a whole number of MiB or GiB (at least 256MiB).",
+        description: "Memory that all workspaces may reserve together, such as 512MiB or 16GiB.",
       }),
       reset: Flags.boolean({
-        description: "Clear the configured budget and return to detected host defaults.",
+        description: "Go back to the default: every CPU and half the memory of this computer.",
       }),
     },
   },
   {
     id: "apps:workspace:list",
     namespace: "apps",
-    summary: "List workspaces in this project with their live runtime state.",
+    summary: "List this project's workspaces and whether each one is running.",
     bootstrap: "minimal",
     appIndependent: true,
     topLevelAlias: true,
-    hidden: true,
     rendersTable: true,
     flags: {},
   },
   {
     id: "apps:workspace:create",
     namespace: "apps",
-    summary: "Create a local workspace and start its app.",
+    summary: "Create a workspace on a new branch, in its own folder beside the project, and start its app.",
     bootstrap: "app",
     appIndependent: true,
     topLevelAlias: true,
-    hidden: true,
+    examples: [
+      "lando workspace:create fix-cart",
+      "lando workspace:create fix-cart --ref main",
+      "lando workspace:create fix-cart --cpus 2 --memory 2GiB",
+    ],
     args: {
       name: Args.string({
-        description: "Workspace name, required unless --request is given.",
+        description:
+          "Name for the workspace and its new branch, in lowercase letters, digits, and hyphens. Required unless --request is given.",
         required: false,
       }),
     },
     flags: {
       ref: Flags.string({
-        description: "Commit, branch, or tag to create the workspace from (default HEAD).",
+        description:
+          "Commit, branch, or tag to start from (default: your current commit, if you have no uncommitted changes).",
       }),
       cpus: Flags.string({
         description:
-          "Limit each container to this many CPUs, and count them against the workspace budget. A decimal of at least 0.01 with at most three places. Without it, containers keep the CPU limit that the Landofile sets, if any, and the budget counts up to 2.",
+          "Limit each container to this many CPUs, such as 1.5, and reserve them from the workspace budget. Without it, containers get no new limit and Lando reserves up to 2.",
       }),
       memory: Flags.string({
         description:
-          "Limit each container to this much memory, and count it against the workspace budget. A whole number of MiB or GiB, at least 256MiB. Without it, containers keep the memory limit that the Landofile sets, if any, and the budget counts up to 4GiB.",
+          "Limit each container to this much memory, such as 512MiB or 4GiB, and reserve it from the workspace budget. Without it, containers get no new limit and Lando reserves up to 4GiB.",
       }),
       ttl: Flags.string({
-        description: "Auto-expiry duration while running, using s, m, h, or d (for example 2h).",
+        description: WORKSPACE_TTL,
       }),
       wait: Flags.string({
-        description: "Time to wait for capacity before giving up, using s, m, h, or d (default 0, max 10m).",
+        description: WORKSPACE_WAIT,
       }),
       "dry-run": Flags.boolean({
-        description: "Check local placement and headroom without writing state or reading project config.",
+        description: "Check whether the workspace fits on this computer, without creating it.",
         default: false,
       }),
-      request: Flags.string({ description: "Retry a stored create request by its request ID." }),
+      request: Flags.string({ description: "Continue an interrupted create by its request ID." }),
     },
   },
   {
@@ -1324,24 +1334,24 @@ const RAW_BUILT_IN_COMMAND_META = [
       remediation: "Run workspace export directly from the project folder using the native CLI.",
     },
     namespace: "apps",
-    summary: "Export tracked changes from a stopped local workspace on Linux.",
+    summary: "Save a stopped workspace's changes to tracked files as a patch. Linux only.",
     bootstrap: "minimal",
     appIndependent: true,
     topLevelAlias: true,
-    hidden: true,
+    examples: ["lando workspace:export fix-cart --output ~/fix-cart.patch"],
     args: {
       workspace: Args.string({
-        description: "Workspace name in this project or workspace ID.",
+        description: "Workspace name or ID.",
         required: true,
       }),
     },
     flags: {
       output: Flags.string({
-        description: "New patch file on a Linux filesystem that supports anonymous temporary files.",
+        description: "New patch file, in a folder of yours that other users can't write to.",
         required: true,
       }),
       "max-size": Flags.string({
-        description: "Maximum patch size in MiB. Default 8MiB, max 32MiB.",
+        description: "Largest patch to save, in whole MiB (default 8MiB, max 32MiB).",
       }),
     },
   },
@@ -1352,10 +1362,10 @@ const RAW_BUILT_IN_COMMAND_META = [
     bootstrap: "minimal",
     appIndependent: true,
     topLevelAlias: true,
-    hidden: true,
+    examples: ["lando workspace:fetch fix-cart"],
     args: {
       workspace: Args.string({
-        description: "Workspace name in this project or workspace ID.",
+        description: "Workspace name or ID.",
         required: true,
       }),
     },
@@ -1366,84 +1376,84 @@ const RAW_BUILT_IN_COMMAND_META = [
     destructive: "when-needed",
     namespace: "apps",
     summary:
-      "Remove a local workspace: bring its commits into this project, then delete its folder and app data. Runs no Landofile events.",
+      "Bring a workspace's commits into this project, then delete its folder and its app's data. Runs no Landofile events.",
     bootstrap: "app",
     appIndependent: true,
     topLevelAlias: true,
-    hidden: true,
+    examples: ["lando workspace:remove fix-cart"],
     args: {
       workspace: Args.string({
-        description: "Workspace name or ID, required unless --request is given.",
+        description: "Workspace name or ID. Required unless --request is given.",
         required: false,
       }),
     },
     flags: {
       "include-ignored": Flags.boolean({
-        description: "Also delete the files in the workspace that Git ignores.",
+        description: "Also delete files that Git ignores, such as installed packages.",
         default: false,
       }),
-      request: Flags.string({ description: "Go on with an unfinished removal by its request ID." }),
+      request: Flags.string({ description: "Continue an interrupted removal by its request ID." }),
       yes: yesFlag("Skip the confirmation prompt. Ignored files also need --include-ignored."),
     },
   },
   {
     id: "apps:workspace:start",
     namespace: "apps",
-    summary: "Start or finish starting a local workspace.",
+    summary: "Start a workspace, or finish a create or start that was interrupted.",
     bootstrap: "app",
     appIndependent: true,
     topLevelAlias: true,
-    hidden: true,
+    examples: ["lando workspace:start fix-cart", "lando workspace:start fix-cart --ttl 2h"],
     args: {
       workspace: Args.string({
-        description: "Workspace name or ID, required unless --request is given.",
+        description: "Workspace name or ID. Required unless --request is given.",
         required: false,
       }),
     },
     flags: {
       ttl: Flags.string({
-        description: "Auto-expiry duration while running, using s, m, h, or d (for example 2h).",
+        description: WORKSPACE_TTL,
       }),
       wait: Flags.string({
-        description: "Time to wait for capacity before giving up, using s, m, h, or d (default 0, max 10m).",
+        description: WORKSPACE_WAIT,
       }),
-      request: Flags.string({ description: "Retry a stored start request by its request ID." }),
+      request: Flags.string({ description: "Continue an interrupted start by its request ID." }),
     },
   },
   {
     id: "apps:workspace:status",
     namespace: "apps",
-    summary: "Show one workspace's state and pending request.",
+    summary: "Show a workspace's state, folder, URLs, and limits, and how to finish what was interrupted.",
     bootstrap: "provider",
     appIndependent: true,
     topLevelAlias: true,
-    hidden: true,
+    examples: ["lando workspace:status fix-cart"],
     args: {
       workspace: Args.string({
-        description: "Workspace name in this project or workspace ID.",
+        description: "Workspace name or ID.",
         required: true,
       }),
     },
     flags: {
-      request: Flags.string({ description: "Ask about one stored request by its request ID." }),
+      request: Flags.string({ description: "Show this request instead of the latest unfinished one." }),
     },
   },
   {
     id: "apps:workspace:stop",
     namespace: "apps",
-    summary: "Stop a local workspace without removing its folder or data.",
+    summary: "Stop a workspace's app. Its folder, commits, and data stay.",
     bootstrap: "app",
     appIndependent: true,
     topLevelAlias: true,
-    hidden: true,
+    examples: ["lando workspace:stop fix-cart"],
     args: {
       workspace: Args.string({
-        description: "Workspace name or ID, required unless --request is given.",
+        description: "Workspace name or ID. Required unless --request is given.",
         required: false,
       }),
     },
     flags: {
-      request: Flags.string({ description: "Retry a stored stop request by its request ID." }),
+      request: Flags.string({ description: "Continue an interrupted stop by its request ID." }),
     },
   },
   {

@@ -403,6 +403,8 @@ don't need to kill leftover processes yourself.
 
 `app:checkpoint:create`, `app:checkpoint:list`, and `app:worktree:list` are on by default: the first saves a [checkpoint](../tooling/app-checkpoints.mdx) of the app's data without replacing anything, and the other two only read. `app:checkpoint:restore`, `app:checkpoint:remove`, `app:checkpoint:prune`, `app:worktree:create`, and `app:worktree:destroy` replace data, delete it, or add a [worktree app](../tooling/git-worktrees.mdx), so each needs `--allow` or `mcp.allow`.
 
+No `workspace:*` command is available over MCP, even with `--allow`. To give an agent its own branch and running app, [create a workspace](../tooling/workspaces.mdx) yourself and start the agent in its folder.
+
 `app:rebuild` asks before it recreates containers. It is not in the default
 allowlist; expose it with `--allow app:rebuild` or `mcp.allow`. `app:destroy`
 stays forbidden unless you allowlist it explicitly the same way. Plugin commands

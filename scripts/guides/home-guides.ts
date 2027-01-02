@@ -1641,7 +1641,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   },
   {
     feature: "workspaces",
-    guide: "docs/guides/tooling/git-worktrees.mdx",
+    guide: "docs/guides/tooling/workspaces.mdx",
     sources: [
       "core/src/cli/command-specs/apps-workspace.ts",
       "core/src/cli/commands/apps-workspace-budget.ts",

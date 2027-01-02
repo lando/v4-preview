@@ -693,3 +693,124 @@ export const workspaceTtlAndWait: GuideCase["run"] = (context) =>
     expect(restarted.workspace?.state).toBe("running");
     expect(restarted.workspace?.expiresAt).toBeDefined();
   });
+
+/** The output that the guide shows after `command`, before its next command. */
+const shownAfter = (page: string, command: string) => {
+  const [, ...after] = page.split(`\`\`\`sh\n${command}\n\`\`\`\n`);
+  const shown = after.map((text) => text.split("```sh")[0]?.split("```text\n")[1]).find(Boolean);
+  const output = shown?.split("```")[0]?.trim();
+  if (output === undefined) throw new Error(`The guide shows no output after ${command}.`);
+  return output;
+};
+
+export const workspaceGuideCommands: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const page = yield* Effect.promise(() => Bun.file(join(import.meta.dir, "workspaces.mdx")).text());
+    const shop = yield* repository(context, "shop", { landofile: unroutedWorkspaceApp });
+    const origin = join(context.testDir, "origin.git");
+    git(context, shop, "init", "--quiet", "--bare", origin);
+    git(context, shop, "remote", "add", "origin", origin);
+    const base = git(context, shop, "rev-parse", "HEAD");
+    const run = Effect.fnUntraced(function* (...args: readonly string[]) {
+      const result = yield* context.runCli(["lando", "--renderer=plain", ...args], {
+        cwd: shop,
+        env: gitEnv(context),
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      return result.stdout.trimEnd();
+    });
+
+    yield* workspaceSucceed(context, shop, [
+      "workspace:create",
+      "fix-cart",
+      "--dry-run",
+      ...smallWorkspaceClaim,
+    ]);
+    const created = yield* workspaceReceipt(context, shop, [
+      "workspace:create",
+      "fix-cart",
+      ...smallWorkspaceClaim,
+    ]);
+    const folder = created.workspace?.directory;
+    if (folder === undefined) throw new Error("Workspace checkout was not published.");
+    const ref = `refs/lando/workspaces/fix-cart-${folder.slice(-8)}`;
+    /** What the guide would show, with its example ID and commits in place of this run's. */
+    const asShown = (output: string, head = base) =>
+      output
+        .replaceAll(folder.slice(-8), "3f2a9c1e")
+        .replaceAll(head.slice(0, 7), "a41c9d2")
+        .replaceAll(base.slice(0, 7), "9b1c0f2");
+
+    const list = yield* run("workspace:list");
+    expect(list.replaceAll(base.slice(0, 7), "9b1c0f2")).toBe(shownAfter(page, "lando workspace:list"));
+    yield* workspaceReceipt(context, shop, ["workspace:stop", "fix-cart"]);
+    yield* workspaceReceipt(context, shop, ["workspace:start", "fix-cart"]);
+
+    yield* write(join(folder, "cart.txt"), "fixed\n");
+    expect(yield* run("workspace:fetch", "fix-cart")).toContain(
+      `Only commits are fetched. To bring other changes, commit them in ${folder} first.`,
+    );
+    git(context, shop, "update-ref", "-d", ref);
+    git(context, folder, "add", "cart.txt");
+    git(context, folder, "commit", "--quiet", "-m", "Fix the cart");
+    const head = git(context, folder, "rev-parse", "HEAD");
+    expect(yield* run("workspace:status", "fix-cart")).toContain(`Commit    ${head.slice(0, 7)}`);
+    expect(asShown(yield* run("workspace:fetch", "fix-cart"), head)).toBe(
+      shownAfter(page, "cd ../shop\nlando workspace:fetch fix-cart"),
+    );
+
+    git(context, shop, "push", "--quiet", "origin", `${ref}:refs/heads/fix-cart`);
+    expect(git(context, origin, "rev-parse", "fix-cart")).toBe(head);
+    git(context, shop, "merge", "--quiet", ref);
+    expect(git(context, shop, "rev-parse", "HEAD")).toBe(head);
+    expect(asShown(yield* run("workspace:remove", "fix-cart", "--yes"), head)).toBe(
+      shownAfter(page, "lando workspace:remove fix-cart"),
+    );
+    expect(yield* run("workspace:list")).toBe("No workspaces.");
+  });
+
+export const workspaceSeedAndRemove: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const name = `workspace-${crypto.randomUUID().slice(0, 8)}`;
+    const shop = yield* repository(context, name, {
+      landofile: `name: ${name}\nservices:\n  database:\n    type: postgres\n`,
+    });
+    yield* Effect.addFinalizer(() =>
+      succeed(context, shop, ["destroy", "--purge", "--yes"]).pipe(Effect.orDie),
+    );
+    const psql = Effect.fnUntraced(function* (cwd: string, sql: string) {
+      const run = yield* context.runCli(["lando", "psql", "-v", "ON_ERROR_STOP=1", "-tAc", sql], { cwd });
+      expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+      return run.stdout.trim();
+    });
+    yield* succeed(context, shop, ["start"]);
+    yield* psql(shop, "CREATE TABLE products (id int); INSERT INTO products VALUES (1), (2), (3);");
+
+    const created = yield* workspaceReceipt(context, shop, [
+      "workspace:create",
+      "fix-cart",
+      "--cpus",
+      "1",
+      "--memory",
+      "512MiB",
+    ]);
+    const folder = created.workspace?.directory;
+    if (folder === undefined) return yield* Effect.die("Missing workspace directory.");
+    yield* registerWorkspaceCleanup(context, folder);
+    yield* succeed(context, folder, ["db:seed", "--from-path", `../${name}`]);
+    yield* psql(folder, "DELETE FROM products WHERE id = 1;");
+    expect(yield* psql(folder, "SELECT count(*) FROM products;")).toBe("2");
+    expect(yield* psql(shop, "SELECT count(*) FROM products;")).toBe("3");
+    yield* succeed(context, folder, ["db:snapshot"]);
+
+    const removed = yield* context.runCli(
+      ["lando", "--renderer=plain", "workspace:remove", "fix-cart", "--yes"],
+      { cwd: shop, env: gitEnv(context) },
+    );
+    expect(removed.exitCode, removed.stdout + removed.stderr).toBe(0);
+    expect(yield* Effect.promise(() => exists(folder))).toBe(false);
+    const purge = `lando destroy --root ${folder} --purge`;
+    expect(removed.stdout).toContain(`Kept 1 snapshot of this workspace. Delete them: ${purge}`);
+    yield* succeed(context, shop, [...purge.split(" ").slice(1), "--yes"]);
+    expect(yield* psql(shop, "SELECT count(*) FROM products;")).toBe("3");
+  });

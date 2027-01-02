@@ -100,8 +100,14 @@ export const continueCommands = (
   }
 };
 
-const uncommittedLine = ({ uncommitted, directory }: WorkspaceFetchDetails): string | undefined => {
-  if (uncommitted === undefined) return undefined;
+const uncommittedLine = (
+  result: WorkspaceFetch,
+  { uncommitted, directory }: WorkspaceFetchDetails,
+): string | undefined => {
+  if (uncommitted === undefined)
+    return result.commits === 0 && result.kept.length === 0 && result.failed.length === 0
+      ? `Only commits are fetched. To bring other changes, commit them in ${directory} first.`
+      : undefined;
   const { changed, untracked, operation } = uncommitted;
   const parts = [
     ...(changed === 0 ? [] : [count(changed, "changed file")]),
@@ -147,7 +153,7 @@ const present = ({ result, details, inProject }: WorkspaceFetchView) => {
         : [
             `Not yet fetched: ${left} more ${left === 1 ? "branch, tag or stash" : "branches, tags or stashes"}. Run lando workspace:fetch ${name} again.`,
           ]),
-      ...(details === undefined ? [] : [uncommittedLine(details)]),
+      ...(details === undefined ? [] : [uncommittedLine(result, details)]),
     ].filter((line) => line !== undefined),
   };
 };

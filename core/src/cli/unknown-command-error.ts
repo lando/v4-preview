@@ -12,23 +12,24 @@ export const UNKNOWN_COMMAND_FALLBACK = "Run `lando help --all` to list commands
 export interface UnknownCommandGuidance {
   readonly execCommand?: string;
   readonly eligibleServices?: readonly string[];
+  /** The token only groups commands, such as `worktree`. */
+  readonly topic?: boolean;
   readonly remediation?: string;
   readonly suggestions?: ReadonlyArray<string>;
 }
 
 /**
- * Remediation for a reserved name no registered built-in answers yet, such as an unknown
- * `scratch:*` command: the name stays Lando's, so no task or plugin answers it either.
+ * Remediation for a reserved name no registered built-in answers, such as an unknown `scratch:*`
+ * command: the name stays Lando's, so no task or plugin answers it either.
  */
 export const reservedNameGuidance = (token: string): UnknownCommandGuidance | undefined => {
   const owner = reservedToolingNameOwner(token);
-  if (owner === undefined) return undefined;
-  const family = ["scratch", "global"].find((name) => token.startsWith(`${name}:`));
-  return family !== undefined
-    ? {
+  const family = ["scratch", "global", "workspace"].find((name) => token.startsWith(`${name}:`));
+  return owner === undefined || family === undefined
+    ? undefined
+    : {
         remediation: `\`lando ${token}\` is reserved for Lando's ${family} commands (${owner}). Run \`lando help ${family}\` to list them.`,
-      }
-    : { remediation: `\`lando ${token}\` is reserved for ${owner}, which is not available yet.` };
+      };
 };
 
 export const unknownCommandError = (
@@ -52,8 +53,9 @@ export const unknownCommandError = (
         .join(" "),
     });
   }
+  const name = `"${escapeDiagnosticText(commandToken)}"`;
   return new UnknownCommandError({
-    message: `Unknown command "${escapeDiagnosticText(commandToken)}".`,
+    message: guidance.topic === true ? `${name} isn't a command by itself.` : `Unknown command ${name}.`,
     commandToken,
     suggestions: [...(guidance.suggestions ?? [])],
     remediation: guidance.remediation ?? UNKNOWN_COMMAND_FALLBACK,

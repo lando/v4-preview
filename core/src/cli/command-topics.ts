@@ -16,6 +16,10 @@ export const COMMAND_TOPICS = {
   apps: { description: "Discover and operate across Lando apps on the host." },
   "apps:scratch": { description: "Short-lived scratch apps." },
   scratch: { description: "Short-lived scratch apps." },
+  "apps:workspace": {
+    description: "Work on another branch in a separate repository with its own running app.",
+  },
+  workspace: { description: "Work on another branch in a separate repository with its own running app." },
   meta: { description: "Operate on Lando itself: config, plugins, host setup." },
   "meta:events": { description: "Lifecycle event diagnostics." },
   "meta:snapshots": { description: "Inspect and clean up provider snapshot data." },

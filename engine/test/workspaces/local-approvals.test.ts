@@ -62,6 +62,14 @@ const start = (fixture: LocalFixture, workspace = fixture.workspaceName) =>
     ),
   );
 
+const stop = (fixture: LocalFixture) =>
+  fixture.provide(
+    open(fixture).pipe(
+      Effect.flatMap((workspaces) => workspaces.stop({ workspace: fixture.workspaceName })),
+      Effect.provide(approvals),
+    ),
+  );
+
 /** The plan that `lando start` makes in a folder, with the questions it asks. */
 const plainStart = (fixture: LocalFixture, root: string) =>
   fixture.provide(
@@ -167,6 +175,10 @@ test("a workspace and every later command in its folder use what the project alr
     );
 
     const created = await Effect.runPromise(create(fixture));
+    // The agent relay is a process of its own, and lives until the workspace stops.
+    await using _running = {
+      [Symbol.asyncDispose]: async () => void (await Effect.runPromise(stop(fixture))),
+    };
     const folder = folderOf(created);
     expect(created.receipt.workspace).toMatchObject({ state: "running", trust: "inherited" });
     await Effect.runPromise(start(fixture));
