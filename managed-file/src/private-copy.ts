@@ -6,8 +6,17 @@ import { Effect, Schema } from "effect";
 
 class PrivateCopyError extends Schema.TaggedError<PrivateCopyError>()("PrivateCopyError", {
   reason: Schema.Literals(["unsafe", "changed", "exists", "unverified"]),
+  remediation: Schema.NonEmptyString,
 }) {}
-const failure = (reason: PrivateCopyError["reason"]) => new PrivateCopyError({ reason });
+
+const remediation: Record<PrivateCopyError["reason"], string> = {
+  unsafe: "Choose a private directory you own on a Linux filesystem that supports anonymous temporary files.",
+  changed: "Check the source file and retry with a fresh copy of the expected bytes.",
+  exists: "Choose a new output path. The existing destination was left untouched.",
+  unverified: "Inspect the destination before retrying. The file may already have been published.",
+};
+const failure = (reason: PrivateCopyError["reason"]) =>
+  new PrivateCopyError({ reason, remediation: remediation[reason] });
 
 const io = <A>(run: () => Promise<A>) =>
   Effect.tryPromise({

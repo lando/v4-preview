@@ -108,7 +108,10 @@ linux("a byte-identical replacement after link is never certified or removed", a
     }) as typeof fs.lstat);
     try {
       const failure = await Effect.runPromise(Effect.flip(publishPrivateCopy(input)));
-      expect(failure).toMatchObject({ reason: "unverified" });
+      expect(failure).toMatchObject({
+        reason: "unverified",
+        remediation: expect.stringContaining("Inspect the destination before retrying"),
+      });
     } finally {
       spy.mockRestore();
     }
