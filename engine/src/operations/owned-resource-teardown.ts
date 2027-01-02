@@ -1,12 +1,8 @@
-import { engineIdentityId, foreignEngineDiagnosis } from "@lando/container-runtime/engine-identity";
-import { destroyCommand } from "@lando/sdk/engine-placement";
+import { CleanupForgetInstruction, withTeardownStorage } from "@lando/container-runtime/provider-assembly";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   type AbsolutePath,
   type AppId,
-  type AppRef,
-  type EngineIdentity,
-  type LandoCommandWarning,
   type OwnedResourcesCleanupResult,
   type ProviderId,
   type ResourceOwnership,
@@ -16,110 +12,54 @@ import {
   volumesRemovedAny,
 } from "@lando/sdk/schema";
 import { type OwnedResourcesCleanupOptions, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { Effect, Option } from "effect";
+import { Effect } from "effect";
 import { runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
-import { EngineRecords, type ForgottenEngineRecords } from "../providers/engine-records.ts";
-import { publishCommandWarnings } from "../services/command-warnings.ts";
-
-/**
- * What the caller knows about the teardown. Without `forgetForeign`, records another engine holds
- * stop the cleanup: this run cannot check that engine, so it cannot treat its silence as absence.
- */
-export interface OwnedCleanupContext {
-  /**
-   * An explicit provider teardown cleans what the connected engine holds and forgets every other
-   * engine's group for this owner. Plain teardown only refuses or reports instead.
-   */
-  readonly forgetForeign?: boolean;
-  /** The owner being torn down, so a refusal names the command that reaches it. */
-  readonly owner?: Pick<AppRef, "kind" | "id">;
-  /** Whether the app folder exists: `--root` is only for a folder that is gone. */
-  readonly rootExists?: boolean;
-}
-
-const existsCommand = (
-  root: AbsolutePath,
-  providerId: ProviderId,
-  folderExists: boolean | undefined,
-): string => {
-  const fromFolder = `From ${root}, run \`lando destroy --provider=${providerId} --keep-data --yes\``;
-  const fromRoot = `run \`lando destroy --root ${root} --provider=${providerId} --keep-data --yes\``;
-  if (folderExists === true) return fromFolder;
-  if (folderExists === false) return `If that folder is gone, ${fromRoot}`;
-  return `${fromFolder}, or ${fromRoot} if that folder is gone`;
-};
-
-/**
- * The command that reaches this owner's records. A global or scratch owner has exactly one, and a
- * user root depends on whether its folder still exists, because `--root` refuses when it does.
- */
-const forgetOwnedCommand = (input: {
-  readonly providerId: ProviderId;
-  readonly root: AbsolutePath;
-  readonly owner: Pick<AppRef, "kind" | "id"> | undefined;
-  readonly rootExists: boolean | undefined;
-}): string =>
-  input.owner === undefined || input.owner.kind === "user"
-    ? existsCommand(input.root, input.providerId, input.rootExists)
-    : `Run \`${destroyCommand(input.owner, input.providerId)}\``;
-
-const foreignPlacement = Effect.fnUntraced(function* (input: {
-  readonly providerId: ProviderId;
-  readonly root: AbsolutePath;
-  readonly appIds: ReadonlyArray<AppId>;
-  readonly current: EngineIdentity | undefined;
-}) {
-  const { current } = input;
-  const service = yield* Effect.serviceOption(EngineRecords);
-  if (current === undefined || Option.isNone(service)) return undefined;
-  const records = service.value;
-  const groups = yield* records.groups(input.providerId, input.root);
-  if (groups === undefined) return undefined;
-  const selected = new Set(input.appIds);
-  let recorded: EngineIdentity | undefined;
-  let holdsOwn = false;
-  for (const { engine, resources } of groups) {
-    if (!resources.some((resource) => selected.has(resource.appId))) continue;
-    if (engine === undefined || engine.fingerprint === current.fingerprint) {
-      holdsOwn = true;
-      continue;
-    }
-    recorded ??= engine;
-  }
-  return recorded === undefined ? undefined : { recorded, current, records, holdsOwn };
-});
-
-const forgottenWarning = (input: {
-  readonly providerId: ProviderId;
-  readonly root: AbsolutePath;
-  readonly entry: ForgottenEngineRecords;
-}): LandoCommandWarning => ({
-  code: "LANDO_ENGINE_RECORDS_FORGOTTEN",
-  message: `Forgot Lando's records for ${input.root} on ${input.providerId} engine ${engineIdentityId(input.entry.engine)} at ${input.entry.engine.endpoint}.`,
-  remediation:
-    input.entry.resources.length === 0
-      ? "Lando removed nothing from that engine."
-      : `Lando removed nothing from that engine. These resources may remain there: ${input.entry.resources.join(", ")}.`,
-  context: {
-    providerId: String(input.providerId),
-    root: String(input.root),
-    engine: input.entry.engine.fingerprint,
-    endpoint: input.entry.engine.endpoint,
-    resources: input.entry.resources.join(","),
-  },
-});
+import { forgetOwnedCommand } from "./ownership-recovery-guidance.ts";
+import {
+  type OwnedCleanupContext,
+  type OwnedTeardownDisposition,
+  classifyOwnershipRetirement,
+} from "./ownership-retirement.ts";
 
 export const prepareOwnedResourceCleanup = Effect.fnUntraced(function* (
   root: AbsolutePath,
   options: OwnedResourcesCleanupOptions,
+  prior?: OwnedTeardownDisposition,
 ) {
   const registry = yield* RuntimeProviderRegistry;
   const evidence = yield* registry.resolveTeardownEvidence(root);
   const ownership = evidence.kind !== "absent" ? (evidence.ownership ?? []) : [];
-  return yield* prepareOwnedResourceCleanupFrom(ownership, root, options);
+  const eligible = ownership.flatMap((hints) => {
+    const appIds = hints.appIds.filter((id) => !prior?.recordOnly(hints.providerId, id));
+    return appIds.length === 0 ? [] : [{ ...hints, appIds }];
+  });
+  const prepared = yield* prepareOwnedResourceTeardown(
+    eligible,
+    root,
+    options,
+    prior === undefined ? undefined : { priorStorage: prior.storageFor },
+  );
+  yield* prepared.forget;
+  const disposition: OwnedTeardownDisposition = {
+    recordOnly: (providerId, appId) =>
+      prior?.recordOnly(providerId, appId) === true || prepared.recordOnly(providerId, appId),
+    storageFor: (providerId) => prior?.storageFor(providerId) ?? prepared.storageFor(providerId),
+  };
+  return { cleanup: prepared.cleanup, disposition };
 });
 
 export const prepareOwnedResourceCleanupFrom = Effect.fnUntraced(function* (
+  ownership: ReadonlyArray<ResourceOwnership>,
+  root: AbsolutePath,
+  options: OwnedResourcesCleanupOptions,
+  context?: OwnedCleanupContext,
+) {
+  const prepared = yield* prepareOwnedResourceTeardown(ownership, root, options, context);
+  yield* prepared.forget;
+  return prepared.cleanup;
+});
+
+export const prepareOwnedResourceTeardown = Effect.fnUntraced(function* (
   ownership: ReadonlyArray<ResourceOwnership>,
   root: AbsolutePath,
   options: OwnedResourcesCleanupOptions,
@@ -129,58 +69,15 @@ export const prepareOwnedResourceCleanupFrom = Effect.fnUntraced(function* (
   const providers = yield* Effect.forEach(ownership, (hints) =>
     Effect.gen(function* () {
       const provider = yield* registry.select(hints.providerId);
-      const foreign = yield* foreignPlacement({
-        providerId: hints.providerId,
+      const placement = yield* classifyOwnershipRetirement({
+        provider,
+        hints,
         root,
-        appIds: hints.appIds,
-        current: provider.engineIdentity,
+        context,
       });
-      if (foreign !== undefined) {
-        const { recorded, current, records, holdsOwn } = foreign;
-        if (context?.forgetForeign !== true && !holdsOwn) {
-          const diagnosis = foreignEngineDiagnosis({
-            providerId: String(hints.providerId),
-            recorded,
-            current,
-            forget: `${forgetOwnedCommand({
-              providerId: hints.providerId,
-              root,
-              owner: context?.owner,
-              rootExists: context?.rootExists,
-            })} to forget Lando's records without removing anything from that engine.`,
-          });
-          return yield* Effect.fail(
-            new ProviderUnavailableError({
-              providerId: hints.providerId,
-              operation: "resource-ownership",
-              message: diagnosis.message,
-              remediation: diagnosis.remediation,
-              details: {
-                reason: "foreign-engine",
-                root: String(root),
-                endpoint: recorded.endpoint,
-                engine: recorded.fingerprint,
-                currentEndpoint: current.endpoint,
-                currentEngine: current.fingerprint,
-              },
-            }),
-          );
-        }
-        // An explicit teardown forgets every other engine's group for this owner before the
-        // connected engine's cleanup, so its report never claims those records are untouched.
-        if (context?.forgetForeign === true) {
-          const forgotten = yield* records.forget({
-            providerId: hints.providerId,
-            root,
-            appIds: hints.appIds,
-          });
-          if (forgotten.length > 0)
-            yield* publishCommandWarnings(
-              forgotten.map((entry) => forgottenWarning({ providerId: hints.providerId, root, entry })),
-            );
-        }
-        if (!holdsOwn) return undefined;
-      }
+      const { storage, recordOnly, canClean, forget } = placement;
+      const disposition = { providerId: hints.providerId, ...placement };
+      if (!canClean) return { ...disposition, cleanup: undefined };
       const cleanup = provider.cleanupOwnedResources;
       if (cleanup === undefined || !(yield* provider.isAvailable))
         return yield* Effect.fail(
@@ -201,12 +98,33 @@ export const prepareOwnedResourceCleanupFrom = Effect.fnUntraced(function* (
               "Inspect the runtime readiness failure with `lando doctor`, then run the same command again.",
           }),
         );
-      return (cleanupRoot: AbsolutePath, cleanupOptions: OwnedResourcesCleanupOptions) =>
-        cleanup(cleanupRoot, { ...cleanupOptions, appIds: hints.appIds });
+      return {
+        ...disposition,
+        cleanup: withTeardownStorage(
+          storage,
+          cleanup(root, {
+            ...options,
+            // Plain cleanup still needs the foreign IDs to report their retained inventory holdings.
+            appIds:
+              forget === undefined ? hints.appIds : hints.appIds.filter((id) => !recordOnly.includes(id)),
+          }).pipe(
+            Effect.provideService(CleanupForgetInstruction, {
+              providerId: hints.providerId,
+              root,
+              command: forgetOwnedCommand({
+                providerId: hints.providerId,
+                root,
+                owner: context?.owner,
+                rootExists: context?.rootExists,
+              }),
+            }),
+          ),
+        ),
+      };
     }),
   );
-  const cleanups = providers.filter((cleanup) => cleanup !== undefined);
-  return Effect.gen(function* () {
+  const cleanups = providers.flatMap(({ cleanup }) => (cleanup === undefined ? [] : [cleanup]));
+  const cleanup = Effect.gen(function* () {
     const result: {
       servicesRemoved: Array<OwnedResourcesCleanupResult["servicesRemoved"][number]>;
       networksRemoved: number;
@@ -220,7 +138,7 @@ export const prepareOwnedResourceCleanupFrom = Effect.fnUntraced(function* (
     };
     yield* runAllAndMergeFailures(
       cleanups.map((cleanup) =>
-        cleanup(root, options).pipe(
+        cleanup.pipe(
           Effect.flatMap((removed) =>
             Effect.sync(() => {
               result.servicesRemoved.push(...removed.servicesRemoved);
@@ -235,6 +153,21 @@ export const prepareOwnedResourceCleanupFrom = Effect.fnUntraced(function* (
     const { skipped, ...removed } = result;
     return { ...removed, ...(skipped.length === 0 ? {} : { skipped }) };
   });
+  return {
+    cleanup,
+    hasForeignClaims: providers.some((entry) => entry.hasForeignClaims),
+    hasForeignRetirement: providers.some(({ forget }) => forget !== undefined),
+    checkForget: Effect.forEach(providers, ({ checkForget }) => checkForget ?? Effect.void, {
+      discard: true,
+    }),
+    forget: Effect.forEach(providers, ({ forget }) => forget ?? Effect.void, { discard: true }),
+    recordOnly: (providerId: ProviderId, appId: AppId) =>
+      providers.some((entry) => entry.providerId === providerId && entry.recordOnly.includes(appId)),
+    preservesArtifacts: (providerId: ProviderId, appId: AppId) =>
+      providers.some((entry) => entry.providerId === providerId && entry.preserve.includes(appId)),
+    storageFor: (providerId: ProviderId) =>
+      providers.find((entry) => entry.providerId === providerId)?.storage,
+  };
 });
 
 export const ownedCleanupChanged = (result: OwnedResourcesCleanupResult): boolean =>

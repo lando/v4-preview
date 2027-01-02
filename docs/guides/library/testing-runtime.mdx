@@ -532,7 +532,7 @@ lando setup --yes --provider=lando
 
 ## Probe primitive
 
-@lando/sdk/probe exports RetryPolicy, ProbeSpec, ProbeOutcome, ProbeResult, toSchedule, and runProbe as a contracts-only tier with no service Layer.
+@lando/sdk/probe exports RetryPolicy, ProbeSpec, ProbeAttempt, ProbeRetryInfo, ProbeOutcome, ProbeResult, toSchedule, runProbe, and runProbeDetailed as a contracts-only tier with no service Layer. A ProbeSpec can carry a requestedDelay callback so a completed attempt requests a minimum wait before the next attempt (for example from a server Retry-After hint) while the policy delay stays a floor and an over-deadline wait ends the run at once. It can also carry a beforeRetry callback that runs right before sleeping for the next attempt with the attempt outcome and computed timing (attempt, nextAttempt, maxAttempts, delayMs, policyDelayMs, and optional requestedDelayMs), and never fires when maxAttempts or a deadline prevents the next attempt.
 
 runProbe stops on the first green outcome and retries yellow or red per policy until maxAttempts or overall timeout.
 

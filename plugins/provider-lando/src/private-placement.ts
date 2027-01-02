@@ -1,11 +1,12 @@
 import { dirname } from "node:path";
 import type { PodmanApiClient, ProviderErrorContext } from "@lando/container-runtime/engine-api";
-import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
+import { engineIdentityId } from "@lando/container-runtime/engine-identity";
 import {
   type ManagedEntryPlacement,
   managedStoragePlacement,
 } from "@lando/container-runtime/podman/managed-storage-placement";
 import {
+  guardApprovedStorage,
   inspectPodmanReclaimableStorage,
   removePodmanReclaimableStorage,
 } from "@lando/container-runtime/podman/reclaimable-storage";
@@ -42,7 +43,7 @@ const verifyPrivateRuntime = Effect.fnUntraced(function* (input: {
   readonly api: PodmanApiClient;
   readonly platform: HostPlatform;
   readonly runtimeStorageDir: string | undefined;
-  readonly socketPath: string | undefined;
+  readonly readEngineIdentity: Effect.Effect<EngineIdentity | undefined>;
 }): Effect.fn.Return<PrivateRuntimeVerification> {
   const unverified = (reason: UnverifiedPrivateRuntimeReason, detail: string) => ({
     placement: "unverified" as const,
@@ -55,10 +56,6 @@ const verifyPrivateRuntime = Effect.fnUntraced(function* (input: {
       "storage-not-contained",
       "The managed runtime storage directory is not configured for this provider.",
     );
-  }
-  const socketPath = input.socketPath;
-  if (socketPath === undefined) {
-    return unverified("identity-unreadable", "The managed runtime socket endpoint is not configured.");
   }
   const runtimeDir = dirname(runtimeStorageDir);
   const placementResult = yield* Effect.tryPromise({
@@ -82,10 +79,6 @@ const verifyPrivateRuntime = Effect.fnUntraced(function* (input: {
   if (Result.isFailure(inspected)) {
     return unverified("identity-unreadable", `The engine info probe failed: ${inspected.failure.message}`);
   }
-  const engine = podmanEngineIdentity(inspected.success.info, socketPath);
-  if (engine === undefined) {
-    return unverified("identity-unreadable", "The engine did not report its host and storage identity.");
-  }
   const graphRootOption = Schema.decodeUnknownOption(GraphRoot)(inspected.success.info);
   if (Option.isNone(graphRootOption)) {
     return unverified("identity-unreadable", "The engine did not report its storage graph root.");
@@ -100,6 +93,10 @@ const verifyPrivateRuntime = Effect.fnUntraced(function* (input: {
       "graph-root-mismatch",
       `The engine reports its storage graph root as ${graphRoot}, not ${runtimeStorageDir}.`,
     );
+  }
+  const engine = yield* input.readEngineIdentity;
+  if (engine === undefined) {
+    return unverified("identity-unreadable", "The engine's storage identity marker could not be verified.");
   }
   return {
     placement: "verified",
@@ -139,7 +136,7 @@ export const makePrivateStorageMembers = (input: {
   readonly ctx: ProviderErrorContext;
   readonly platform: HostPlatform;
   readonly runtimeStorageDir: string | undefined;
-  readonly socketPath: string | undefined;
+  readonly readEngineIdentity: Effect.Effect<EngineIdentity | undefined>;
 }): Pick<RuntimeProviderShape, "inspectReclaimableStorage" | "removeReclaimableStorage"> => {
   return {
     inspectReclaimableStorage: Effect.fn("RuntimeProvider.inspectReclaimableStorage")(function* (request: {
@@ -161,10 +158,15 @@ export const makePrivateStorageMembers = (input: {
         return {
           placement: "unverified" as const,
           reason: "engine-changed" as const,
-          detail: `The private runtime engine changed from ${expected.fingerprint.slice(0, 12)} to ${verified.engine.fingerprint.slice(0, 12)}.`,
+          detail: `The private runtime engine changed from ${engineIdentityId(expected)} to ${engineIdentityId(verified.engine)}.`,
         };
       }
-      const outcomes = yield* removePodmanReclaimableStorage(input.api, input.ctx, items);
+      const api = guardApprovedStorage(input.api, {
+        providerId: input.ctx.providerId,
+        expected,
+        read: input.readEngineIdentity,
+      });
+      const outcomes = yield* removePodmanReclaimableStorage(api, input.ctx, items);
       return { placement: "verified" as const, outcomes };
     }),
   };

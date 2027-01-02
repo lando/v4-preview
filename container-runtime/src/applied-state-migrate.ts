@@ -34,8 +34,10 @@ import { PROJECT_USER_MAPPING_EXTENSION_KEY } from "./project-user-realization.t
  * v27 adds the scratch-app file-sync policy reason.
  * v28 adds optional `imageVersion` and `imageId` on `ServiceDataVersion.series`, the image a service was
  * applied with, and lets `series.upgrade` be a migration. Older records leave the image unknown.
+ * v29 fences storage-backed Podman identities from older readers that could fall back to the endpoint.
+ * Older plans retain their original engine identity (or its absence).
  */
-export const APPLIED_STATE_VERSION = 28;
+export const APPLIED_STATE_VERSION = 29;
 
 const APP_MOUNT_KEY = "app-mount";
 

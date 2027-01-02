@@ -1,8 +1,9 @@
 import { Context, type Effect, Schema, type Scope } from "effect";
-
 import type {
   AppPlacementError,
   DebuggerHostUnavailableError,
+  ExecutionPolicyError,
+  ExecutionSessionClosedError,
   LandofileVersionConstraintError,
   RouteUrlBindingError,
   ScratchAppError,
@@ -190,6 +191,8 @@ export class ScratchAppService extends Context.Service<
       input: ScratchAcquireInput,
     ) => Effect.Effect<
       ScratchHandle,
+      | ExecutionPolicyError
+      | ExecutionSessionClosedError
       | ScratchSourceUnresolvedError
       | ScratchAppError
       | RouteUrlBindingError
@@ -206,12 +209,29 @@ export class ScratchAppService extends Context.Service<
     readonly start: (
       id: string,
       options?: ScratchStartOptions,
-    ) => Effect.Effect<ScratchHandle, ScratchAppNotFoundError | ScratchAppError | RouteUrlBindingError>;
-    readonly stop: (id: string) => Effect.Effect<ScratchHandle, ScratchAppNotFoundError | ScratchAppError>;
+    ) => Effect.Effect<
+      ScratchHandle,
+      | ScratchAppNotFoundError
+      | ScratchAppError
+      | RouteUrlBindingError
+      | ExecutionPolicyError
+      | ExecutionSessionClosedError
+    >;
+    readonly stop: (
+      id: string,
+    ) => Effect.Effect<
+      ScratchHandle,
+      ScratchAppNotFoundError | ScratchAppError | ExecutionPolicyError | ExecutionSessionClosedError
+    >;
     readonly destroy: (
       id: string,
       options?: ScratchDestroyOptions,
-    ) => Effect.Effect<ScratchHandle, ScratchAppNotFoundError | ScratchAppError>;
-    readonly gc: (options?: ScratchGcOptions) => Effect.Effect<ScratchGcReport, ScratchAppError>;
+    ) => Effect.Effect<
+      ScratchHandle,
+      ScratchAppNotFoundError | ScratchAppError | ExecutionPolicyError | ExecutionSessionClosedError
+    >;
+    readonly gc: (
+      options?: ScratchGcOptions,
+    ) => Effect.Effect<ScratchGcReport, ScratchAppError | ExecutionPolicyError | ExecutionSessionClosedError>;
   }
 >()("@lando/core/ScratchAppService") {}

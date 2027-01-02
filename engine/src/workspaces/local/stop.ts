@@ -1,4 +1,5 @@
 import type { InertGitHost } from "@lando/git/inert-git";
+import { inspectWorkspaceFolder } from "@lando/git/workspace-repository";
 import type { AbsolutePath } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
@@ -20,12 +21,17 @@ export const performStop = Effect.fnUntraced(function* (
   authoredSteps: boolean,
 ) {
   const root = yield* workspaceRuntimeRoot(host, workspace);
-  if (root !== undefined)
+  if (root !== undefined) {
+    const runEvents =
+      authoredSteps &&
+      workspace.checkout !== undefined &&
+      (yield* inspectWorkspaceFolder(workspace.checkout, workspace.id)) === "present";
     yield* stopAppAtRoot(
       root,
       {},
-      { workspaceName: workspace.name, ...(authoredSteps ? {} : { authoredSteps }) },
+      { workspaceName: workspace.name, ...(runEvents ? {} : { authoredSteps: false }) },
     );
+  }
   return { step: "stop" } satisfies CompletedStep;
 });
 

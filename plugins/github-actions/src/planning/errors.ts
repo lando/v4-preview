@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { type LanguageSource, LanguageSourceSchema, languageSource } from "../language/errors.ts";
+import { unsupportedFeatures } from "./compatibility.ts";
 
 export const PlanningCode = Schema.Literals([
   "action-metadata-limit",
@@ -28,13 +29,7 @@ export const PlanningCode = Schema.Literals([
   "step-limit",
   "strategy-invalid",
   "unknown-needs",
-  "unsupported-composite-expansion",
-  "unsupported-concurrency",
-  "unsupported-environment",
-  "unsupported-oidc",
-  "unsupported-reusable-workflow",
-  "unsupported-snapshot",
-  "unsupported-step-kind",
+  ...unsupportedFeatures.map(({ refusal }) => refusal).sort(),
   "workflow-matrix-limit",
 ]);
 export class PlanningError extends Schema.TaggedError<PlanningError>()("PlanningError", {
@@ -55,7 +50,9 @@ export const planningError = (
     source: languageSource(source),
     ...(cycle === undefined ? {} : { cycle }),
     message: "GitHub Actions planning could not complete.",
-    remediation: code.includes("limit")
-      ? "Reduce the workflow to the finite local planning budgets."
-      : "Correct the indicated workflow field or remove unsupported intent before planning.",
+    remediation:
+      unsupportedFeatures.find((entry) => entry.refusal === code)?.remediation ??
+      (code.includes("limit")
+        ? "Reduce the workflow to the finite local planning budgets."
+        : "Correct the indicated workflow field or remove unsupported intent before planning."),
   });

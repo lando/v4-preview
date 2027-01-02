@@ -9,8 +9,9 @@ export const parseConfigValue = (
   raw: string,
   type: ValueType,
   file: string,
+  redactValue?: boolean,
 ): Result.Result<unknown, LandofileWriteValidationError> => {
-  const parsed = parseTypedValue(raw, type);
+  const parsed = parseTypedValue(raw, type, redactValue);
   if (Result.isFailure(parsed)) {
     return Result.fail(
       new LandofileWriteValidationError({

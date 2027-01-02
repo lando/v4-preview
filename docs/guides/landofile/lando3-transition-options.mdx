@@ -58,8 +58,8 @@ Set either map from the shell as one JSON document. `LANDO_SERVICE_DEFAULTS_ENVI
     <Step name="set-defaults">
       <Run command={`lando config set serviceDefaults.environment '{"TEAM_ENV":"development"}' --format=json`} />
       <Run command={`lando config set serviceDefaults.labels '{"com.example.team":"platform"}' --format=json`} />
-      <Verify command={`lando config set serviceDefaults.environment '{"TEAM_ENV":"development"}' --format=json`} expect={{ stdout: { regex: "TEAM_ENV[\\s\\S]*development" } }} />
-      <Verify command={`lando config set serviceDefaults.labels '{"com.example.team":"platform"}' --format=json`} expect={{ stdout: { regex: "com\\.example\\.team[\\s\\S]*platform" } }} />
+      <Verify command="lando config get serviceDefaults.environment --format=json" expect={{ stdout: { regex: "\"TEAM_ENV\":\\s*\"development\"" } }} />
+      <Verify command="lando config get serviceDefaults.labels --format=json" expect={{ stdout: { regex: "\"com\\.example\\.team\":\\s*\"platform\"" } }} />
     </Step>
     <Step name="cleanup-defaults">
       <Cleanup />

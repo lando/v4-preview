@@ -157,7 +157,12 @@ describe("provider-docker capabilities", () => {
           makeProviderLayer({
             platform: "linux",
             env: {},
-            dockerApi: { info: Effect.succeed({ SecurityOptions: ["name=seccomp", "name=rootless"] }) },
+            dockerApi: {
+              info: Effect.succeed({
+                ID: "fixture-docker",
+                SecurityOptions: ["name=seccomp", "name=rootless"],
+              }),
+            },
           }),
         ),
       ),
@@ -172,7 +177,7 @@ describe("provider-docker capabilities", () => {
           makeProviderLayer({
             platform: "linux",
             env: {},
-            dockerApi: { info: Effect.succeed({ SecurityOptions: ["name=userns"] }) },
+            dockerApi: { info: Effect.succeed({ ID: "fixture-docker", SecurityOptions: ["name=userns"] }) },
           }),
         ),
       ),
@@ -284,14 +289,22 @@ describe("provider-docker capabilities", () => {
     const linuxProvider = await Effect.runPromise(
       RuntimeProvider.pipe(
         Effect.provide(
-          makeProviderLayer({ platform: "linux", env: {}, dockerApi: { info: Effect.succeed({}) } }),
+          makeProviderLayer({
+            platform: "linux",
+            env: {},
+            dockerApi: { info: Effect.succeed({ ID: "fixture-docker" }) },
+          }),
         ),
       ),
     );
     const macosProvider = await Effect.runPromise(
       RuntimeProvider.pipe(
         Effect.provide(
-          makeProviderLayer({ platform: "darwin", env: {}, dockerApi: { info: Effect.succeed({}) } }),
+          makeProviderLayer({
+            platform: "darwin",
+            env: {},
+            dockerApi: { info: Effect.succeed({ ID: "fixture-docker" }) },
+          }),
         ),
       ),
     );
@@ -305,6 +318,49 @@ describe("provider-docker capabilities", () => {
     expect(withoutPreservedPaths(macosProvider.capabilities)).toEqual(
       withoutPreservedPaths({ ...macosDockerCapabilities, serviceLogSources: false }),
     );
+  });
+
+  test("selects a Podman compatibility endpoint with marker evidence and never falls back to its daemon ID", async () => {
+    let markerStatus = 200;
+    const provider = await Effect.runPromise(
+      RuntimeProvider.pipe(
+        Effect.provide(
+          makeProviderLayer({
+            platform: "linux",
+            env: {},
+            dockerApi: {
+              info: Effect.succeed({
+                ID: "transient-podman-id",
+                BuildahVersion: "1.44.0",
+                Name: "host",
+                DockerRootDir: "/storage",
+              }),
+              request: ({ method, path }) =>
+                method === "GET" && path === "/volumes/lando-storage-identity-v1"
+                  ? Effect.sync(() => ({
+                      status: markerStatus,
+                      body: JSON.stringify({
+                        Name: "lando-storage-identity-v1",
+                        Driver: "local",
+                        Options: {},
+                        Labels: {
+                          "dev.lando.storage-identity-version": "1",
+                          "dev.lando.storage-identity": "c58cacbb-4dbe-4f0b-bd86-8dc9bf9a390c",
+                        },
+                      }),
+                    }))
+                  : Effect.die("Expected read-only marker lookup"),
+            },
+          }),
+        ),
+      ),
+    );
+    expect(provider.engineIdentity?.fingerprint).toMatch(/^podman-storage-v1:/u);
+
+    markerStatus = 403;
+    const readIdentity = provider.readEngineIdentity;
+    if (readIdentity === undefined) throw new Error("Missing readEngineIdentity");
+    expect(await Effect.runPromise(readIdentity)).toBeUndefined();
   });
 
   test("falls back to static capabilities when default Docker API construction cannot inspect info", async () => {
@@ -356,7 +412,7 @@ describe("provider-docker capabilities", () => {
           makeProviderLayer({
             platform: "linux",
             env: {},
-            dockerApi: { info: Effect.succeed({ Architecture: "aarch64" }) },
+            dockerApi: { info: Effect.succeed({ ID: "fixture-docker", Architecture: "aarch64" }) },
           }),
         ),
       ),
@@ -385,7 +441,7 @@ describe("provider-docker capabilities", () => {
     const socketDir = await mkdtemp(join(tmpdir(), "lando-provider-docker-default-info-"));
     const socketPath = join(socketDir, "docker.sock");
     const requests: string[] = [];
-    const responseBody = JSON.stringify({ Architecture: "x86_64" });
+    const responseBody = JSON.stringify({ ID: "fixture-docker", Architecture: "x86_64" });
     const server = createServer((socket) => {
       socket.once("data", (chunk) => {
         requests.push(chunk.toString());
@@ -446,7 +502,7 @@ describe("provider-docker capabilities", () => {
           makeProviderLayer({
             platform: "linux",
             env: {},
-            dockerApi: { info: Effect.succeed({ Architecture: "aarch64" }) },
+            dockerApi: { info: Effect.succeed({ ID: "fixture-docker", Architecture: "aarch64" }) },
             resolveContainerHelper: () => Effect.die("provider construction resolved helper bytes"),
           }),
         ),
@@ -536,7 +592,11 @@ describe("provider-docker capabilities", () => {
     const windowsProvider = await Effect.runPromise(
       RuntimeProvider.pipe(
         Effect.provide(
-          makeProviderLayer({ platform: "win32", env: {}, dockerApi: { info: Effect.succeed({}) } }),
+          makeProviderLayer({
+            platform: "win32",
+            env: {},
+            dockerApi: { info: Effect.succeed({ ID: "fixture-docker" }) },
+          }),
         ),
       ),
     );

@@ -17,8 +17,7 @@ export const StepRelayHandoffRef = Context.Reference<StepRelayHandoff | undefine
 );
 
 /**
- * Runs a launch so relays a `pre-start` step handed to it are stopped when the launch fails before
- * it adopts them; a stopped app must not keep forwarding the user's agents.
+ * Stops unretained relays handed off by a `pre-start` step if the launch fails before adopting them.
  */
 export const withStepRelayHandoff = <A, E, R>(app: AppRef, launch: Effect.Effect<A, E, R>) =>
   Effect.suspend(() => {
@@ -26,7 +25,7 @@ export const withStepRelayHandoff = <A, E, R>(app: AppRef, launch: Effect.Effect
     return launch.pipe(
       Effect.onError(() =>
         handoff.started && !handoff.adopted
-          ? cleanupAppWorkers(app, "stop").pipe(Effect.ignore)
+          ? cleanupAppWorkers(app, "stop-unretained").pipe(Effect.ignore)
           : Effect.void,
       ),
       Effect.provideService(StepRelayHandoffRef, handoff),

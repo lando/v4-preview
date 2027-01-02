@@ -1,3 +1,4 @@
+import { isPodmanStorageIdentity, readCurrentEngine } from "@lando/sdk/engine-placement";
 import { AppCheckpointConflictError } from "@lando/sdk/errors";
 import { type AppCheckpointInfo, type AppliedAppPlan, planAppIdentity, planDataId } from "@lando/sdk/schema";
 import { Effect } from "effect";
@@ -171,10 +172,14 @@ export const requireApprovedRestore = Effect.fnUntraced(function* (
       remediation: "Run the restore again to review the current stores and services.",
     });
   // A replacement at the same address can reconcile, but cannot inherit approval for the recorded engine.
+  const recorded = plan.engineIdentity;
+  const current = yield* readCurrentEngine(provider);
+  const requiresMarker = provider.readEngineIdentity !== undefined || isPodmanStorageIdentity(recorded);
   if (
-    plan.engineIdentity !== undefined &&
-    provider.engineIdentity !== undefined &&
-    plan.engineIdentity.fingerprint !== provider.engineIdentity.fingerprint
+    (requiresMarker && (recorded === undefined || !isPodmanStorageIdentity(recorded))) ||
+    (recorded !== undefined &&
+      (requiresMarker || current !== undefined) &&
+      recorded.fingerprint !== current?.fingerprint)
   )
     return yield* new AppCheckpointConflictError({
       checkpointId,

@@ -12,7 +12,7 @@ import {
   makeProviderDataPlane,
 } from "../src/data-plane.ts";
 import { echoHelperPull } from "./helper-pull-support.ts";
-import { FakeEngine, type Operation } from "./support/fake-engine.ts";
+import { FakeEngine, type Operation, fakeEngineIdentity } from "./support/fake-engine.ts";
 
 const plan = makeAppPlanFixture({
   id: AppId.make("fixture"),
@@ -25,6 +25,7 @@ const volume = { app: plan.id, store: "data" };
 const target = { app: plan.id, service: ServiceName.make("web"), plan };
 const snapshot = {
   provider: "test",
+  engine: fakeEngineIdentity,
   id: "snapshot",
   digest: `sha256:${"a".repeat(64)}`,
   sizeBytes: 1,

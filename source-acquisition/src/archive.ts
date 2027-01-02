@@ -82,3 +82,11 @@ export const extractArchive = async (
       );
   }
 };
+
+export {
+  type ReviewedNpmEvidence,
+  checkReviewedNpmMetadata,
+  matchesReviewedNpmRoutes,
+  readPinnedNpmPackage,
+  reviewedNpmLimits,
+} from "./pinned-npm-package.ts";

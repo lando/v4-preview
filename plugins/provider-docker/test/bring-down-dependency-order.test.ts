@@ -60,7 +60,7 @@ const makeFake = (plan: AppliedAppPlan) => {
   return {
     calls,
     api: {
-      info: Effect.succeed({ host: { arch: "x64" }, version: { Version: "29.0.0" } }),
+      info: Effect.succeed({ ID: "fixture-docker", host: { arch: "x64" }, version: { Version: "29.0.0" } }),
       ping: Effect.void,
       request: (input: EngineHttpRequest) =>
         Effect.sync(() => {

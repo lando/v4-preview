@@ -12,7 +12,7 @@ import {
   verifyCheckpointMember,
 } from "@lando/data-mover/checkpoints";
 import { StateStoreError, VolumeOperationError } from "@lando/sdk/errors";
-import { AbsolutePath, type VolumeSnapshotRef, snapshotHandle } from "@lando/sdk/schema";
+import { AbsolutePath, type SnapshotHandle, type VolumeSnapshotRef, snapshotHandle } from "@lando/sdk/schema";
 import { DataMover, PathsService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { DateTime, Effect, Exit } from "effect";
@@ -20,8 +20,10 @@ import { readSnapshot } from "../src/snapshot-catalog.ts";
 import { runScoped, withCatalog } from "./catalog-fixture.ts";
 import { manifest, otherStore } from "./checkpoint-catalog-fixture.ts";
 
-const recording = { fingerprint: "engine-a", endpoint: "/run/provider" };
-const foreign = { ...recording, fingerprint: "engine-b" };
+const recording = { fingerprint: `podman-storage-v1:${"a".repeat(64)}`, endpoint: "/run/provider" };
+const foreign = { ...recording, fingerprint: `podman-storage-v1:${"b".repeat(64)}` };
+const thirdPartyEngine = { ...recording, fingerprint: "third-party-store" };
+const legacyEngine = { ...recording, fingerprint: "c".repeat(64) };
 type Services = DataMover | PathsService | StateStore | RuntimeProviderRegistry;
 
 const fixture = async (
@@ -32,17 +34,23 @@ const fixture = async (
     | "legacy"
     | "no-inspector"
     | "legacy-no-inspector"
+    | "third-party"
+    | "third-party-podman"
     | "size-mismatch"
     | "digest-mismatch" = "bound",
 ) => {
   const snapshot = f.info("saved");
+  const thirdParty = scenario.startsWith("third-party");
   const native: VolumeSnapshotRef = {
     id: "image",
-    provider: scenario === "listing" ? "A" : "lando",
+    provider: scenario === "listing" ? "A" : thirdParty ? "external" : "lando",
     digest: snapshot.digest,
     sizeBytes: snapshot.sizeBytes,
     format: "native",
-    ...(scenario === "listing" || scenario === "legacy" || scenario === "legacy-no-inspector"
+    ...(scenario === "listing" ||
+    scenario === "legacy" ||
+    scenario === "legacy-no-inspector" ||
+    scenario === "third-party"
       ? {}
       : { engine: recording }),
   };
@@ -55,7 +63,7 @@ const fixture = async (
   await f.put(info);
   f.artifacts.set(native.id, native);
   const runtime = {
-    engine: recording,
+    engine: scenario === "third-party" ? thirdPartyEngine : recording,
     running: true,
     interrupt: false,
     preparations: 0,
@@ -63,10 +71,19 @@ const fixture = async (
     listed: true,
   };
   const extraListings: VolumeSnapshotRef[] = [];
-  const faults = { before: false, write: "", changeSidecar: false };
+  const faults = {
+    before: false,
+    write: "",
+    changeSidecar: false,
+    setAttempts: 0,
+    reason: "io" as StateStoreError["reason"],
+    afterRename: false,
+    onWriteFailure: Effect.void,
+  };
   const removed: VolumeSnapshotRef[] = [];
   const provider = f.provider({
     id: native.provider,
+    ...(scenario === "third-party-podman" ? { readEngineIdentity: Effect.succeed(recording) } : {}),
     ensureReady: Effect.sync(() => {
       runtime.preparations++;
       runtime.running = true;
@@ -109,19 +126,19 @@ const fixture = async (
           ...bucket,
           mutate: (update) =>
             bucket.mutate((current) =>
-              update(current).pipe(
-                Effect.flatMap((write) =>
-                  spec.key === `${info.id}.json` && write._tag === faults.write
-                    ? Effect.fail(
-                        new StateStoreError({
-                          reason: "io",
-                          operation: write._tag,
-                          remediation: "Retry.",
-                        }),
-                      )
-                    : Effect.succeed(write),
-                ),
-              ),
+              Effect.gen(function* () {
+                const write = yield* update(current);
+                if (spec.key !== `${info.id}.json`) return write;
+                if (write._tag === "Set") faults.setAttempts++;
+                if (write._tag !== faults.write) return write;
+                if (faults.afterRename && write._tag === "Set") yield* bucket.set(write.value);
+                yield* faults.onWriteFailure;
+                return yield* new StateStoreError({
+                  reason: faults.reason,
+                  operation: write._tag.toLowerCase(),
+                  remediation: "Retry.",
+                });
+              }),
             ),
         })),
       ),
@@ -158,20 +175,36 @@ const interruptedSidecarRemoval = async (f: Parameters<typeof fixture>[0]) => {
   return { ...setup, saved };
 };
 
-test.each(["bound", "no-inspector", "legacy-no-inspector", "size-mismatch", "digest-mismatch"] as const)(
-  "a matching listing cannot publish a native member with invalid exact evidence: %s",
-  (scenario) =>
-    withCatalog(async (f) => {
-      const { run, copy, checkpoint, runtime } = await fixture(f, scenario);
-      if (scenario === "bound") runtime.engine = foreign;
+const unbindNativeMember = async (
+  f: Parameters<Parameters<typeof withCatalog>[0]>[0],
+  run: <A, E>(body: Effect.Effect<A, E, Services>) => Promise<A>,
+  handle: SnapshotHandle,
+) => {
+  const info = await run(readSnapshot(f, handle));
+  if (!info?.native) throw new Error("Expected the pinned native member.");
+  const { engine: _engine, ...native } = info.native;
+  await f.put({ ...info, native });
+};
 
-      const result = await run(publishCheckpoint(checkpoint).pipe(Effect.result));
+test.each([
+  "bound",
+  "no-inspector",
+  "legacy",
+  "legacy-no-inspector",
+  "size-mismatch",
+  "digest-mismatch",
+] as const)("a matching listing cannot publish a native member with invalid exact evidence: %s", (scenario) =>
+  withCatalog(async (f) => {
+    const { run, copy, checkpoint, runtime } = await fixture(f, scenario);
+    if (scenario === "bound") runtime.engine = foreign;
 
-      expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "member-integrity" } });
-      expect(await run(listCheckpoints(f.owner))).toEqual([]);
-      expect((await run(readSnapshot(f, copy)))?.checkpointRefs).toBeUndefined();
-      expect(runtime.preparations).toBe(0);
-    }),
+    const result = await run(publishCheckpoint(checkpoint).pipe(Effect.result));
+
+    expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "member-integrity" } });
+    expect(await run(listCheckpoints(f.owner))).toEqual([]);
+    expect((await run(readSnapshot(f, copy)))?.checkpointRefs).toBeUndefined();
+    expect(runtime.preparations).toBe(0);
+  }),
 );
 
 test.each(["absent", "foreign"] as const)(
@@ -193,20 +226,24 @@ test.each(["absent", "foreign"] as const)(
     }),
 );
 
-test.each(["pin", "size", "digest"] as const)(
+test.each(["pin", "size", "digest", "unbound storage"] as const)(
   "a broken native sidecar fails before provider selection: %s",
   (field) =>
     withCatalog(async (f) => {
       const { run, checkpoint, handle } = await fixture(f);
       await run(publishCheckpoint(checkpoint));
-      const info = await run(readSnapshot(f, handle));
-      if (!info?.native) throw new Error("Expected the pinned native member.");
-      await f.put({
-        ...info,
-        ...(field === "pin" && { checkpointRefs: [] }),
-        ...(field === "size" && { sizeBytes: info.sizeBytes + 1 }),
-        ...(field === "digest" && { digest: "sha256:changed" }),
-      });
+      if (field === "unbound storage") {
+        await unbindNativeMember(f, run, handle);
+      } else {
+        const info = await run(readSnapshot(f, handle));
+        if (!info?.native) throw new Error("Expected the pinned native member.");
+        await f.put({
+          ...info,
+          ...(field === "pin" && { checkpointRefs: [] }),
+          ...(field === "size" && { sizeBytes: info.sizeBytes + 1 }),
+          ...(field === "digest" && { digest: "sha256:changed" }),
+        });
+      }
 
       const member = admitMemberOn(checkpoint, handle, () => Effect.die("Must not select a provider."));
       expect(await run(member.pipe(Effect.flip))).toMatchObject({
@@ -216,17 +253,21 @@ test.each(["pin", "size", "digest"] as const)(
     }),
 );
 
-test.each(["foreign duplicate", "foreign absence", "missing legacy", "missing bound"] as const)(
+test.each([
+  "foreign duplicate",
+  "foreign absence",
+  "unbound duplicate",
+  "unbound absence",
+  "missing bound",
+] as const)(
   "retirement retains the manifest and all pins before an unverifiable native member: %s",
   (artifact) =>
     withCatalog(async (f) => {
-      const { run, checkpoint, handle, copy, runtime, removed, journal } = await fixture(
-        f,
-        artifact === "missing legacy" ? "legacy" : "bound",
-      );
+      const { run, checkpoint, handle, copy, runtime, removed, journal } = await fixture(f);
       await run(publishCheckpoint(checkpoint));
+      if (artifact.startsWith("unbound")) await unbindNativeMember(f, run, handle);
       if (artifact.startsWith("foreign")) runtime.engine = foreign;
-      if (artifact !== "foreign duplicate") f.artifacts.clear();
+      if (!artifact.endsWith("duplicate")) f.artifacts.clear();
 
       const result = await run(deleteCheckpoint(checkpoint).pipe(Effect.result));
 
@@ -243,11 +284,9 @@ test.each(["another owner", "pending retirement", "unbound image", "incomplete i
   "purge cannot release a missing native member's pins: %s",
   (scenario) =>
     withCatalog(async (f) => {
-      const { run, checkpoint, handle, journal, runtime } = await fixture(
-        f,
-        scenario === "unbound image" ? "legacy" : "bound",
-      );
+      const { run, checkpoint, handle, journal, runtime } = await fixture(f);
       await run(publishCheckpoint(checkpoint));
+      if (scenario === "unbound image") await unbindNativeMember(f, run, handle);
       if (scenario === "pending retirement")
         await copyFile(join(f.paths.checkpointsDir, f.owner.ownerKey, `${checkpoint.id}.json`), journal);
       if (scenario === "incomplete inspection") runtime.engine = { ...recording, endpoint: "" };
@@ -292,61 +331,154 @@ test("inspection refusal passes the provider's recovery instructions through che
     expect(removed).toEqual([]);
   }));
 
-test("failed legacy binding leaves both pins and the manifest intact before retirement", () =>
+test.each(["bound", "third-party"] as const)(
+  "interrupted retirement settles a %s member's absence only on the verified engine",
+  (scenario) =>
+    withCatalog(async (f) => {
+      const { run, checkpoint, handle, copy, runtime, removed, journal } = await fixture(f, scenario);
+      const expectedEngine = scenario === "bound" ? recording : thirdPartyEngine;
+      await run(publishCheckpoint(checkpoint));
+      runtime.running = false;
+      runtime.interrupt = true;
+      const interrupted = await run(deleteCheckpoint(checkpoint).pipe(Effect.exit));
+      expect(Exit.hasInterrupts(interrupted)).toBe(true);
+      expect(runtime.preparations).toBe(1);
+      expect(await run(readSnapshot(f, copy))).toBeUndefined();
+      const interruptedRef = (await run(readSnapshot(f, handle)))?.native;
+
+      runtime.interrupt = false;
+      runtime.engine = foreign;
+      const retry = resolveCheckpointRemoval(f.owner, checkpoint.id).pipe(Effect.flatMap(deleteCheckpoint));
+      expect(await run(retry.pipe(Effect.result))).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "DataTransferError" },
+      });
+      expect(await Bun.file(journal).exists()).toBe(true);
+      expect(removed).toHaveLength(1);
+
+      runtime.engine = expectedEngine;
+      await run(retry);
+      expect(interruptedRef?.engine).toEqual(expectedEngine);
+      expect(removed[0]?.engine).toEqual(expectedEngine);
+      expect(await Bun.file(journal).exists()).toBe(false);
+      expect(await run(readSnapshot(f, handle))).toBeUndefined();
+    }),
+);
+
+test.each(["third-party-podman", "managed legacy fingerprint"] as const)(
+  "retirement keeps the manifest when it cannot safely record an engine: %s",
+  (scenario) =>
+    withCatalog(async (f) => {
+      const setup = scenario === "third-party-podman" ? scenario : "bound";
+      const { run, checkpoint, handle, removed, journal, runtime } = await fixture(f, setup);
+      await run(publishCheckpoint(checkpoint));
+      if (scenario === "third-party-podman") {
+        await unbindNativeMember(f, run, handle);
+      } else {
+        const info = await run(readSnapshot(f, handle));
+        if (!info?.native) throw new Error("Expected the native member.");
+        await f.put({ ...info, native: { ...info.native, engine: legacyEngine } });
+        runtime.engine = legacyEngine;
+      }
+      const result = await run(deleteCheckpoint(checkpoint).pipe(Effect.result));
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          operation: "inspectVolumeSnapshot",
+          remediation: expect.stringContaining("Keep the snapshot and its catalog entry"),
+        },
+      });
+      expect(runtime.preparations).toBe(0);
+      expect(removed).toEqual([]);
+      expect(await run(listCheckpoints(f.owner))).toEqual([checkpoint]);
+      expect(await Bun.file(journal).exists()).toBe(false);
+    }),
+);
+
+test.each(["failed write", "replaced sidecar"] as const)(
+  "retirement keeps the manifest and the artifact if an inspected engine cannot be recorded: %s",
+  (scenario) =>
+    withCatalog(async (f) => {
+      const { run, checkpoint, copy, handle, removed, journal } = await fixture(f, "third-party");
+      await run(publishCheckpoint(checkpoint));
+      const pinned = await run(readSnapshot(f, handle));
+      if (!pinned) throw new Error("Expected the pinned sidecar.");
+      const replacement = { ...pinned, label: "replacement" };
+      const storage = StateStore.of({
+        ...f.stateStore,
+        open: (spec) =>
+          f.stateStore.open(spec).pipe(
+            Effect.map((bucket) => ({
+              ...bucket,
+              mutate: (update) =>
+                scenario === "failed write"
+                  ? Effect.fail(
+                      new StateStoreError({ reason: "io", operation: "mutate", remediation: "Retry." }),
+                    )
+                  : Effect.promise(() => f.put(replacement)).pipe(Effect.andThen(bucket.mutate(update))),
+            })),
+          ),
+      });
+
+      const result = await run(
+        deleteCheckpoint(checkpoint).pipe(Effect.provideService(StateStore, storage), Effect.result),
+      );
+
+      expect(result).toMatchObject({ _tag: "Failure", failure: { operation: "bind-snapshot" } });
+      expect(await run(listCheckpoints(f.owner))).toEqual([checkpoint]);
+      expect(await Bun.file(journal).exists()).toBe(false);
+      for (const member of [copy, handle])
+        expect((await run(readSnapshot(f, member)))?.checkpointRefs).toEqual([checkpoint.id]);
+      expect(await run(readSnapshot(f, handle))).toEqual(
+        scenario === "replaced sidecar" ? replacement : pinned,
+      );
+      expect(f.artifacts.has("image")).toBe(true);
+      expect(removed).toEqual([]);
+    }),
+);
+
+test.each(["unchanged", "already published", "replaced"] as const)(
+  "retrying an acknowledged deletion receipt rechecks the %s sidecar without deleting twice",
+  (sidecar) =>
+    withCatalog(async (f) => {
+      const { run, handle, checkpoint, removed, journal, faults } = await fixture(f, "listing");
+      await run(publishCheckpoint(checkpoint));
+      const original = await run(readSnapshot(f, handle));
+      if (!original) throw new Error("Expected a pinned sidecar.");
+      const replacement = { ...original, label: "replacement" };
+      faults.write = "Set";
+      faults.afterRename = sidecar === "already published";
+      faults.onWriteFailure = Effect.promise(async () => {
+        faults.write = "";
+        if (sidecar === "replaced") await f.put(replacement);
+      });
+      const result = await run(deleteCheckpoint(checkpoint).pipe(Effect.result));
+      expect(faults.setAttempts).toBe(sidecar === "replaced" ? 1 : 2);
+      expect(removed).toHaveLength(1);
+      if (sidecar === "replaced")
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { operation: "confirm-removal", cause: { operation: "verify-sidecar" } },
+        });
+      else expect(result._tag).toBe("Success");
+      expect(await Bun.file(journal).exists()).toBe(sidecar === "replaced");
+      expect(await run(readSnapshot(f, handle))).toEqual(sidecar === "replaced" ? replacement : undefined);
+    }),
+);
+
+test("receipt encoding errors leave retirement pending without a second write", () =>
   withCatalog(async (f) => {
-    const { run, checkpoint, handle, copy, removed, journal } = await fixture(f, "legacy");
+    const { run, checkpoint, removed, journal, faults } = await fixture(f, "listing");
     await run(publishCheckpoint(checkpoint));
-    const storage = StateStore.of({
-      ...f.stateStore,
-      open: (spec) =>
-        f.stateStore.open(spec).pipe(
-          Effect.map((bucket) => ({
-            ...bucket,
-            set: () =>
-              Effect.fail(new StateStoreError({ reason: "io", operation: "set", remediation: "Retry." })),
-          })),
-        ),
+    faults.write = "Set";
+    faults.reason = "decode";
+    expect(await run(deleteCheckpoint(checkpoint).pipe(Effect.flip))).toMatchObject({
+      operation: "confirm-removal",
+      cause: { reason: "decode" },
     });
-
-    const result = await run(
-      deleteCheckpoint(checkpoint).pipe(Effect.provideService(StateStore, storage), Effect.result),
-    );
-
-    expect(result).toMatchObject({ _tag: "Failure", failure: { operation: "bind-snapshot" } });
-    expect(await run(listCheckpoints(f.owner))).toEqual([checkpoint]);
-    expect(await Bun.file(journal).exists()).toBe(false);
-    for (const member of [copy, handle])
-      expect((await run(readSnapshot(f, member)))?.checkpointRefs).toEqual([checkpoint.id]);
-    expect((await run(readSnapshot(f, handle)))?.native?.engine).toBeUndefined();
-    expect(removed).toEqual([]);
-  }));
-
-test("retirement binds a legacy member before deletion and settles absence only on that engine", () =>
-  withCatalog(async (f) => {
-    const { run, checkpoint, handle, copy, runtime, removed, journal } = await fixture(f, "legacy");
-    await run(publishCheckpoint(checkpoint));
-    runtime.running = false;
-    runtime.interrupt = true;
-    const interrupted = await run(deleteCheckpoint(checkpoint).pipe(Effect.exit));
-    expect(Exit.hasInterrupts(interrupted)).toBe(true);
-    expect(runtime.preparations).toBe(1);
-    expect(await run(readSnapshot(f, copy))).toBeUndefined();
-    expect((await run(readSnapshot(f, handle)))?.native?.engine).toEqual(recording);
-
-    runtime.interrupt = false;
-    runtime.engine = foreign;
-    const retry = resolveCheckpointRemoval(f.owner, checkpoint.id).pipe(Effect.flatMap(deleteCheckpoint));
-    expect(await run(retry.pipe(Effect.result))).toMatchObject({
-      _tag: "Failure",
-      failure: { _tag: "DataTransferError" },
-    });
-    expect(await Bun.file(journal).exists()).toBe(true);
+    expect(faults.setAttempts).toBe(1);
     expect(removed).toHaveLength(1);
-
-    runtime.engine = recording;
-    await run(retry);
-    expect(await Bun.file(journal).exists()).toBe(false);
-    expect(await run(readSnapshot(f, handle))).toBeUndefined();
+    expect(await Bun.file(journal).exists()).toBe(true);
   }));
 
 test.each(["before", "after", "receipt", "unlink"] as const)(
@@ -364,6 +496,15 @@ test.each(["before", "after", "receipt", "unlink"] as const)(
       expect(await Bun.file(journal).exists()).toBe(true);
       expect(removed).toHaveLength(point === "before" ? 0 : 1);
 
+      if (point === "receipt") {
+        expect(faults.setAttempts).toBe(2);
+        expect(Exit.findError(result)).toMatchObject({
+          success: {
+            operation: "confirm-removal",
+            message: expect.stringContaining("provider confirmed deletion"),
+          },
+        });
+      }
       faults.before = false;
       runtime.interrupt = false;
       faults.write = "";
@@ -410,7 +551,7 @@ test("a newly available inspector cannot prove unbound deletion on an empty engi
     runtime.interrupt = true;
     expect(Exit.hasInterrupts(await run(deleteCheckpoint(checkpoint).pipe(Effect.exit)))).toBe(true);
     const inspector = f.provider({
-      inspectVolumeSnapshot: () => Effect.succeed({ status: "absent", engine: foreign }),
+      inspectVolumeSnapshot: () => Effect.succeed({ status: "absent", engine: thirdPartyEngine }),
     });
     const retry = deleteCheckpoint(checkpoint).pipe(
       Effect.provideService(
@@ -696,7 +837,7 @@ test.each([true, false])(
       await f.put(info);
       const deleted: VolumeSnapshotRef[] = [];
       const provider = f.provider({
-        inspectVolumeSnapshot: () => Effect.succeed({ status: "present", engine: recording }),
+        inspectVolumeSnapshot: () => Effect.succeed({ status: "present", engine: thirdPartyEngine }),
         removeVolumeSnapshot: (ref) =>
           Effect.gen(function* () {
             deleted.push(ref);
@@ -716,6 +857,6 @@ test.each([true, false])(
         });
       } else expect(await Effect.runPromise(prune)).toEqual([info.id]);
       if (!info.native) throw new Error("Expected a native fixture.");
-      expect(deleted).toEqual([{ ...info.native, engine: recording }]);
+      expect(deleted).toEqual([{ ...info.native, engine: thirdPartyEngine }]);
     }),
 );

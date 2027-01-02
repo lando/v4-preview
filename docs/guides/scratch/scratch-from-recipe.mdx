@@ -90,6 +90,8 @@ Destroy keeps the newest image Lando built for each of the scratch's services fo
 
 If a recorded data volume is missing when you restart a scratch app in place, Lando recreates it and reports one `LANDO_DATA_VOLUME_RECREATED` warning with the service, volume, and mount target. Recipe scratches have no snapshot history, so re-import the data or rebuild the scratch. See [Recover a recreated data volume](../setup/provider-selection.mdx#recover-a-recreated-data-volume).
 
+Leave the scratch directory and its mounted folders in place until startup finishes. If startup reports a changed mount, check the source folder and use `lando scratch:list` to see what remains before you retry.
+
 If acquisition fails or you interrupt it, Lando tries to remove anything it created for that scratch. If cleanup fails, Lando reports the scratch id alongside the original failure. An attached scratch is also removed when its session ends; if that cleanup fails, Lando warns with code `LANDO_SCRATCH_CLEANUP_FAILED`, and the warning's `context.scratch` is the scratch id. Either way, check `lando scratch:list` and, if it still lists the scratch, run `lando scratch:destroy <id>` after fixing the reported problem. Use `--keep-on-failure` to skip automatic cleanup and inspect what the failed start created. The start still reports a failure.
 
 If a service's command stops, or a service it depends on fails, a scratch kept with `--keep-on-failure` reports the `lando scratch:logs <id> -s <service>` command for the service that failed. Remove the scratch with `lando scratch:destroy <id>` when you're done.

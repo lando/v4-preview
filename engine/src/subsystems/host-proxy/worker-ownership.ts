@@ -7,6 +7,7 @@ import type { AppRef } from "@lando/sdk/schema";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Cause, Effect, Schema } from "effect";
 import { type WorkerClaim, changeWorkerClaim, withDetachedWorkerLock } from "../detached-worker/claim.ts";
+import { isWorkerSessionRetained } from "../detached-worker/retention.ts";
 import { isOwnerOnlyRecordFile } from "../detached-worker/state-file.ts";
 import { removeHostProxyRunDirectory, resetHostProxyRunDirectory } from "./run-directory.ts";
 import { terminateControlRecord } from "./worker-control.ts";
@@ -22,9 +23,10 @@ interface TerminateHostProxyWorkerOptions {
   readonly paths?: RootOverrides;
   readonly terminateProcess?: (pid: number, signal: NodeJS.Signals) => Promise<void>;
   readonly privateFileAccess: PrivateFileAccess;
+  readonly preserveRetained?: boolean;
 }
 
-type TerminateOwnershipResult = "terminated" | "absent";
+type TerminateOwnershipResult = "terminated" | "absent" | "preserved";
 
 /**
  * Retiring the app's host-proxy removes the whole run directory. Stopping the app or replacing its
@@ -44,13 +46,21 @@ const removeRunDir = (
   return Effect.promise(() => remove(runDir, options.privateFileAccess));
 };
 
-const removeHostProxyClaim = (
+const removeHostProxyClaim = Effect.fnUntraced(function* (
   claim: WorkerClaim,
   app: Pick<AppRef, "id" | "root">,
   options: TerminateHostProxyWorkerOptions,
   removal: RunDirRemoval,
-) =>
-  isOwnerOnlyRecordFile(claim.path, options.privateFileAccess).pipe(
+) {
+  if (options.preserveRetained) {
+    const state = yield* readWorkerRecordStateAt(claim.path);
+    if (
+      state._tag !== "absent" &&
+      (yield* isWorkerSessionRetained(claim.path, "record" in state ? state.record : undefined))
+    )
+      return "preserved" as const;
+  }
+  return yield* isOwnerOnlyRecordFile(claim.path, options.privateFileAccess).pipe(
     Effect.flatMap((trusted) =>
       trusted ? readWorkerRecordStateAt(claim.path) : Effect.succeed({ _tag: "malformed" as const }),
     ),
@@ -79,6 +89,7 @@ const removeHostProxyClaim = (
       }
     }),
   );
+});
 
 /** Replaces whatever worker the held claim names; the caller already owns the record lock. */
 export const replaceExistingHostProxyWorker = (

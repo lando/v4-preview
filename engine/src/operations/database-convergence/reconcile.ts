@@ -21,6 +21,7 @@ import {
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { Effect, Equal, Option, Redacted, Result } from "effect";
+import { isAdmissionError } from "../../execution/admission.ts";
 import {
   type AdminSeedUnavailableNotice,
   publishAdminSeedUnavailable,
@@ -177,11 +178,14 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
       session
         .resolveEnvironment({ value })
         .pipe(
-          mapFailures(() =>
-            failure("A database credential could not be resolved.", undefined, "credential-reference"),
+          mapFailures((error) =>
+            isAdmissionError(error)
+              ? error
+              : failure("A database credential could not be resolved.", undefined, "credential-reference"),
           ),
         ),
     );
+    if (Result.isFailure(result) && isAdmissionError(result.failure)) return yield* result.failure;
     if (
       Result.isSuccess(result) &&
       result.success.value !== undefined &&

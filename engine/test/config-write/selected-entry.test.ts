@@ -65,7 +65,10 @@ describe("selecting a list entry by a field", () => {
 
   test("set replaces a whole entry that keeps its name", async () => {
     const { result, writes } = await set("services.web.schedule[name=cleanup]", "{name: cleanup, every: 6h}");
-    expect(Result.isSuccess(result) && result.success.value).toEqual({ name: "cleanup", every: "6h" });
+    expect(Result.isSuccess(result) && result.success).toMatchObject({
+      changed: true,
+      affectedPaths: ["services.web.schedule[1]"],
+    });
     expect(writes).toEqual([source.replace("every: 1d", "every: 6h")]);
   });
 

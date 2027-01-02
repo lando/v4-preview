@@ -1,6 +1,7 @@
 import { PortablePath, type VolumeInfo, VolumeLocator, type VolumeRef } from "@lando/sdk/schema";
 import type { EphemeralRunSpec, ExecResult, ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
+import { requireAppVolume, requireBorrowableVolumeNames } from "./app-volume-reservation.ts";
 import { VOLUME_INSTANCE_LABEL, VOLUME_OWNER_LABEL } from "./labels.ts";
 
 import {
@@ -67,6 +68,11 @@ const resolveMountedVolume = Effect.fnUntraced(
     const container = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Container))(
       containerResponse.body,
     );
+    // A mounted witness borrows all mounts from this container, not just the destination.
+    yield* requireBorrowableVolumeNames(provider, "observeVolume", {
+      mounts: container.Mounts,
+      missing: () => volumeObservationFailure(provider.providerId),
+    });
     const matches = container.Mounts.filter((mount) => mount.Destination === target.destination);
     const mount = matches[0];
     if (matches.length !== 1 || mount?.Type !== "volume" || !mount.Name) {
@@ -131,19 +137,28 @@ export const locateVolume = Effect.fn("RuntimeProvider.locateVolume")(
       ...(resolution.identity === undefined ? {} : { identity: resolution.identity }),
     });
   },
-  (effect, provider, ref, options?) =>
-    Effect.catchTag(effect, "SchemaError", (cause) =>
-      Effect.fail(volumeObservationFailure(provider.providerId, "locateVolume", { cause })),
-    ).pipe(
-      Effect.catch((error) =>
-        options?.metadataOnly && provider.endpointNamespace !== undefined
-          ? Effect.succeed<VolumeLocator>({
-              coordinationKey: JSON.stringify([`endpoint:${provider.endpointNamespace}`, ref.store]),
-              nativeName: ref.store,
-            })
-          : Effect.fail(error),
-      ),
-    ),
+  (effect, provider, ref, options?) => {
+    const offline = (error: ProviderError) =>
+      options?.metadataOnly && provider.endpointNamespace !== undefined
+        ? Effect.succeed<VolumeLocator>({
+            coordinationKey: JSON.stringify([`endpoint:${provider.endpointNamespace}`, ref.store]),
+            nativeName: ref.store,
+          })
+        : Effect.fail(error);
+    return requireAppVolume(provider, "locateVolume", ref.store).pipe(
+      Effect.matchEffect({
+        onFailure: (error) =>
+          error._tag === "ProviderUnavailableError" ? offline(error) : Effect.fail(error),
+        onSuccess: () =>
+          effect.pipe(
+            Effect.catchTag("SchemaError", (cause) =>
+              Effect.fail(volumeObservationFailure(provider.providerId, "locateVolume", { cause })),
+            ),
+            Effect.catch(offline),
+          ),
+      }),
+    );
+  },
 );
 
 export const volumeInfo = (target: MountedVolumeTarget, volume: NativeVolume): VolumeInfo => {

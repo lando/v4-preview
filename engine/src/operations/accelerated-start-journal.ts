@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { activePodmanStorageIdentity } from "@lando/container-runtime/provider-assembly";
 import { mapFailures } from "@lando/sdk/command-result";
+import { isPodmanStorageIdentity } from "@lando/sdk/engine-placement";
 import { FileSyncStartError, type StateStoreError } from "@lando/sdk/errors";
 import type { AppPlanBase, AppRef, ServiceName } from "@lando/sdk/schema";
 import { StateStore, type StateWrite } from "@lando/sdk/services";
@@ -15,6 +17,7 @@ import {
   pendingStartTransitions,
   recordedStartCommand,
   sameStartIdentity,
+  sameStartIntent,
 } from "./accelerated-start-record.ts";
 import { canonicalMissingAppRoot } from "./app-mutation-lock.ts";
 import { fileSyncBundle } from "./file-sync-bundle.ts";
@@ -118,7 +121,7 @@ export const readPendingAcceleratedStart = Effect.fnUntraced(function* (
   if (plan !== undefined) {
     if (plan.fileSync.length === 0) return yield* Effect.fail(identityError(pending, path));
     const planned = yield* plannedStartRecord(plan, app, services);
-    if (!sameStartIdentity(pending, planned)) return yield* Effect.fail(identityError(pending, path));
+    if (!sameStartIntent(pending, planned)) return yield* Effect.fail(identityError(pending, path));
   }
   return pending;
 });
@@ -139,8 +142,7 @@ export const resolvePendingAcceleratedStart = Effect.fnUntraced(function* (
   const services =
     record.services === undefined ? undefined : Object.values(plan.services).map(({ name }) => name);
   const planned = yield* plannedStartRecord(plan, app, services).pipe(mapFailures(refuse));
-  if (record.services?.length === 0 || !sameStartIdentity(record, planned))
-    return yield* Effect.fail(refuse());
+  if (record.services?.length === 0 || !sameStartIntent(record, planned)) return yield* Effect.fail(refuse());
   return { record, plan };
 });
 
@@ -149,7 +151,9 @@ export const beginOrResumeAcceleratedStart = Effect.fnUntraced(function* (
   app: AppRef,
   services?: readonly ServiceName[],
 ) {
-  const planned = yield* plannedStartRecord(plan, app, services);
+  const intent = yield* plannedStartRecord(plan, app, services);
+  const engineIdentity = yield* activePodmanStorageIdentity(plan.provider);
+  const planned = engineIdentity === undefined ? intent : { ...intent, engineIdentity };
   const bucket = yield* openJournal(app);
   const storeError = (message: string) => (cause: StateStoreError | FileSyncStartError) =>
     cause._tag === "StateStoreError" ? journalError(message, cause, bucket.path) : cause;
@@ -158,7 +162,19 @@ export const beginOrResumeAcceleratedStart = Effect.fnUntraced(function* (
     .mutate((current): Effect.Effect<StateWrite<PendingStart, PendingStart>, FileSyncStartError> => {
       if (current === null || current.phase === "completed")
         return Effect.succeed({ _tag: "Set", value: planned, result: planned });
-      return sameStartIdentity(current, planned)
+      if (current.engineIdentity?.fingerprint !== engineIdentity?.fingerprint)
+        return Effect.fail(
+          new FileSyncStartError({
+            engineId: current.engineId,
+            message: "The current storage does not match the accelerated-start journal.",
+            remediation: `${
+              isPodmanStorageIdentity(current.engineIdentity)
+                ? `Keep the journal and file-sync state. Restore verifiable access to the original storage, then run \`${recordedStartCommand(current)}\`.`
+                : "Keep the app records, targets, and sync history. Without a recorded marker, reconnecting does not prove ownership."
+            } Journal: \`${bucket.path}\`.`,
+          }),
+        );
+      return sameStartIntent(current, planned)
         ? Effect.succeed({ _tag: "Keep", result: current })
         : Effect.fail(identityError(current, bucket.path));
     })

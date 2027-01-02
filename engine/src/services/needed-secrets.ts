@@ -9,6 +9,8 @@ import type { AppPlanBase, PreviewedSecret, SecretFileSource, ServicePlan } from
 import { parseSecretReference } from "@lando/sdk/secrets";
 import { ConfigService, type EnvironmentValueResolverSession, SecretStore } from "@lando/sdk/services";
 import { Cause, Effect, Option, Result } from "effect";
+import { type AdmissionError, hasAdmissionFailure } from "../execution/admission.ts";
+import { admissionAwareResult } from "../lifecycle/failure-compensation.ts";
 
 /** What one service needs from its secret sources. */
 export interface SecretNeed {
@@ -18,7 +20,11 @@ export interface SecretNeed {
   readonly build?: boolean;
 }
 
-type NeededSecretsError = SecretStoreError | EnvironmentValueResolutionError | SecretsUnavailableError;
+type NeededSecretsError =
+  | AdmissionError
+  | SecretStoreError
+  | EnvironmentValueResolutionError
+  | SecretsUnavailableError;
 
 const isSecretFailure = (error: { readonly _tag: string }): error is SecretStoreError =>
   error._tag === "SecretNotFoundError" ||
@@ -46,7 +52,7 @@ interface Lookup {
   readonly source: PreviewedSecret["source"];
   readonly scheme?: string | undefined;
   readonly services: Set<string>;
-  readonly read: Effect.Effect<unknown, SecretStoreError | EnvironmentValueResolutionError>;
+  readonly read: Effect.Effect<unknown, AdmissionError | SecretStoreError | EnvironmentValueResolutionError>;
 }
 
 const lookupsOf = (
@@ -73,7 +79,7 @@ const lookupsOf = (
   const addSource = (
     service: ServicePlan,
     source: SecretFileSource,
-    read: Effect.Effect<unknown, SecretStoreError | EnvironmentValueResolutionError>,
+    read: Effect.Effect<unknown, AdmissionError | SecretStoreError | EnvironmentValueResolutionError>,
   ) => {
     if (source.kind === "file")
       add(service, { key: JSON.stringify(source), name: source.path, source: "host-file", read });
@@ -140,7 +146,7 @@ export const unavailableSecrets = Effect.fnUntraced(function* (
       for (const name of services) waiting.add(name);
       continue;
     }
-    const outcome = yield* Effect.result(read);
+    const outcome = yield* admissionAwareResult(read);
     if (Result.isSuccess(outcome) || !isSecretFailure(outcome.failure)) continue;
     const error = outcome.failure;
     // One store can own several schemes.
@@ -170,12 +176,15 @@ export const unavailableSecrets = Effect.fnUntraced(function* (
  * available but cannot be delivered keeps its own error only when nothing is missing.
  */
 export const reportAllUnavailable =
-  <R>(unavailable: Effect.Effect<SecretStoreError | SecretsUnavailableError | undefined, never, R>) =>
+  <R>(
+    unavailable: Effect.Effect<SecretStoreError | SecretsUnavailableError | undefined, AdmissionError, R>,
+  ) =>
   <A, E extends { readonly _tag: string }, R2>(
     effect: Effect.Effect<A, E, R2>,
-  ): Effect.Effect<A, E | SecretStoreError | SecretsUnavailableError, R | R2> =>
+  ): Effect.Effect<A, E | AdmissionError | SecretStoreError | SecretsUnavailableError, R | R2> =>
     effect.pipe(
       Effect.catchCause((cause) =>
+        !hasAdmissionFailure(cause) &&
         cause.reasons.some((reason) => Cause.isFailReason(reason) && isUndelivered(reason.error))
           ? Effect.flatMap(unavailable, (all) =>
               Effect.failCause(
@@ -252,7 +261,8 @@ export const describeSecrets = Effect.fnUntraced(function* (
         needed: certain.has(key) ? ("yes" as const) : ("maybe" as const),
       };
       if (source === "store" && !readable(name)) return { ...secret, status: "unchecked" as const };
-      return Result.match(yield* Effect.result(read), {
+      const result = yield* admissionAwareResult(read);
+      return Result.match(result, {
         onSuccess: (): PreviewedSecret => ({ ...secret, status: "available" }),
         onFailure: ({ message, remediation }): PreviewedSecret => ({
           ...secret,

@@ -47,7 +47,8 @@ export const captureSnapshotImage = Effect.fnUntraced(function* (
   const failure = (reason?: number | string) => verificationFailure(connection, "snapshotVolume", reason);
   if (!id || !api.request) return yield* Effect.fail(failure());
   const request = api.request;
-  const observed = (yield* CurrentSnapshotObservation)?.identity;
+  const observation = yield* CurrentSnapshotObservation;
+  const observed = observation?.source === "capture" ? observation.identity : undefined;
   const engine = yield* bindSnapshotEngine(connection, "snapshotVolume", observed);
   const confirmEngine = confirmSnapshotEngine(engine, "snapshotVolume");
   const labels = {
@@ -73,6 +74,7 @@ export const captureSnapshotImage = Effect.fnUntraced(function* (
     // A lost reply can hide a successful commit. Only this attempt's observed labels
     // can authorize cleanup until we have the engine's immutable receipt.
     rollback = Effect.gen(function* () {
+      yield* confirmSnapshotEngine(engine, "snapshotVolume.rollback");
       const image = yield* readSnapshotImage(engine, id, "snapshotVolume.rollback");
       if (!image)
         return yield* requireMissingImage(
@@ -107,7 +109,7 @@ export const captureSnapshotImage = Effect.fnUntraced(function* (
     yield* confirmEngine;
     return {
       provider: providerId,
-      ...(providerId === "lando" ? { engine: engine.identity } : {}),
+      engine: engine.identity,
       id,
       digest: catalogImageId(receipt),
       sizeBytes: image.sizeBytes,

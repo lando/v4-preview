@@ -36,8 +36,8 @@ export const snapshotObservationGuard = Effect.fnUntraced(function* (connection:
   }
   // Only a witness needs a helper before provider restore verifies the image.
   return Effect.gen(function* () {
-    const identity = source.engine ?? observation.identity;
-    if (identity) return yield* confirmSnapshotEngine({ ...connection, identity }, "restoreVolume");
+    if (source.engine && source.provider === connection.providerId)
+      return yield* confirmSnapshotEngine({ ...connection, identity: source.engine }, "restoreVolume");
     yield* restoreSnapshotImage(connection, source);
   });
 });
@@ -46,12 +46,7 @@ export const restoreSnapshotImage = Effect.fnUntraced(function* (
   connection: SnapshotEngine,
   snapshot: VolumeSnapshotRef,
 ) {
-  const observation = yield* CurrentSnapshotObservation;
-  const { engine, digest } = yield* inspectSnapshotImage(
-    connection,
-    observation?.identity && !snapshot.engine ? { ...snapshot, engine: observation.identity } : snapshot,
-    "restoreVolume",
-  );
+  const { engine, digest } = yield* inspectSnapshotImage(connection, snapshot, "restoreVolume");
   if (!digest)
     return yield* Effect.fail(
       verificationFailure(
@@ -60,7 +55,6 @@ export const restoreSnapshotImage = Effect.fnUntraced(function* (
         "The saved snapshot image is missing from the local engine.",
       ),
     );
-  if (observation) observation.identity ??= engine.identity;
   // Inspection has proved both fingerprints match. Keep the publisher's proof so a
   // failed cleanup probe cannot be forgotten when disposal checks the engine again.
   const confirmEngine = (yield* importingPublication)

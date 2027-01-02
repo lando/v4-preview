@@ -1,13 +1,11 @@
-import { destroyCommand, enginePlacementMismatch } from "@lando/sdk/engine-placement";
-import { AppPlacementError, AppResolveError } from "@lando/sdk/errors";
 import {
-  AbsolutePath,
-  AppId,
-  type AppPlanBase,
-  type AppRef,
-  type AppliedAppPlan,
-  type ProviderId,
-} from "@lando/sdk/schema";
+  type EnginePlacementRecord,
+  destroyCommand,
+  isPodmanStorageIdentity,
+  observeEnginePlacement,
+} from "@lando/sdk/engine-placement";
+import { AppPlacementError, AppResolveError } from "@lando/sdk/errors";
+import { AbsolutePath, AppId, type AppPlanBase, type AppRef, type ProviderId } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Context, Effect } from "effect";
 import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
@@ -91,28 +89,40 @@ export const ensureAppPlacement = Effect.fn("AppPlacement.ensure")(function* (
 
 export class EngineMismatchError extends AppPlacementError {}
 
-export const requireOwningEngine = (
-  provider: Pick<RuntimeProviderShape, "id" | "engineIdentity">,
+export const requireOwningEngine = Effect.fn("AppPlacement.requireOwningEngine")(function* (
+  provider: Pick<
+    RuntimeProviderShape,
+    "id" | "engineIdentity" | "readEngineIdentity" | "ensureReady" | "getStatus"
+  >,
   kind: AppRef["kind"],
-  plans: readonly (Pick<AppliedAppPlan, "id" | "provider" | "root" | "engineIdentity"> | undefined)[],
-): Effect.Effect<void, AppPlacementError> => {
-  const mismatch = enginePlacementMismatch({ provider, kind, records: plans });
-  if (mismatch === undefined) return Effect.void;
-  return Effect.fail(
-    new EngineMismatchError({
+  plans: readonly (EnginePlacementRecord | undefined)[],
+  readiness?: "before-preparation",
+): Effect.fn.Return<void, AppPlacementError> {
+  if (!plans.some((plan) => plan?.provider === provider.id)) return;
+  if (
+    readiness === "before-preparation" &&
+    provider.readEngineIdentity !== undefined &&
+    provider.ensureReady !== undefined &&
+    plans.every((plan) => plan?.provider !== provider.id || isPodmanStorageIdentity(plan.engineIdentity))
+  ) {
+    const status = yield* provider.getStatus.pipe(Effect.result);
+    if (status._tag === "Success" && status.success.state === "idle") return;
+  }
+  const mismatch = yield* observeEnginePlacement({ provider, kind, records: plans });
+  if (mismatch !== undefined)
+    return yield* new EngineMismatchError({
       app: mismatch.app,
       desiredProviderId: mismatch.desiredProviderId,
       realizedProviderId: mismatch.realizedProviderId,
       message: mismatch.message,
       remediation: mismatch.remediation,
-    }),
-  );
-};
+    });
+});
 
 export const admitRecordedApp = (
   provider: RuntimeProviderShape,
   kind: AppRef["kind"],
-  records: readonly (Pick<AppliedAppPlan, "id" | "provider" | "root" | "engineIdentity"> | undefined)[],
+  records: readonly (EnginePlacementRecord | undefined)[],
 ): Effect.Effect<RuntimeProviderShape, AppPlacementError> =>
   requireOwningEngine(provider, kind, records).pipe(Effect.as(provider));
 

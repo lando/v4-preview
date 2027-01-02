@@ -77,7 +77,7 @@ interface DeferInput {
   readonly stopped: readonly ContextRoot[];
   readonly snapshot: StatusSnapshot | undefined;
 }
-const deferredFrom = (input: DeferInput): Deferred => {
+const describeDeferred = (input: DeferInput): Deferred => {
   const references = unresolvedReferences(input.asts, input.context);
   // Every unresolved path also names its root, even when evaluation stopped elsewhere first.
   const referenced = references.map((path) => /^[^.[]+/u.exec(path)?.[0].toLowerCase()).filter(isContextRoot);
@@ -97,6 +97,13 @@ const deferredFrom = (input: DeferInput): Deferred => {
     references,
   };
 };
+// A missing context can stop evaluation before a status call. Inspecting the
+// remaining dependencies must still report invalid status facts at the field.
+const deferredFrom = (input: DeferInput, source: LanguageSource) =>
+  Effect.try({
+    try: () => describeDeferred(input),
+    catch: () => languageError("expression-limit", source),
+  });
 export const evaluateContextExpression = (
   text: string,
   site: ContextSite,
@@ -116,15 +123,16 @@ export const evaluateContextExpression = (
             Effect.catchIf(
               (error) => error.code === "context-unavailable",
               (error) =>
-                Effect.succeed<ContextDecision>(
-                  deferredFrom({
+                deferredFrom(
+                  {
                     asts: [ast],
                     site,
                     facts,
                     context,
                     snapshot,
                     stopped: error.context === undefined ? [] : [error.context],
-                  }),
+                  },
+                  source,
                 ),
             ),
           ),
@@ -149,11 +157,10 @@ export const evaluateContextTruth = (
         ast,
         truth: evaluateTruth(ast, evaluate),
       })).pipe(
-        Effect.map(
-          ({ ast, truth }): ConditionDecision =>
-            truth.value === undefined
-              ? deferredFrom({ asts: [ast], site, facts, context, snapshot, stopped: truth.stopped })
-              : { kind: "known", value: truth.value },
+        Effect.flatMap(({ ast, truth }) =>
+          truth.value === undefined
+            ? deferredFrom({ asts: [ast], site, facts, context, snapshot, stopped: truth.stopped }, source)
+            : Effect.succeed<ConditionDecision>({ kind: "known", value: truth.value }),
         ),
       ),
     ),
@@ -210,7 +217,11 @@ export const deferTemplate = (
   return Effect.all([
     Effect.forEach(templateExpressions(token), (text) => validateExpression(text, source, options)),
     contextFor(site, facts, source),
-  ]).pipe(Effect.map(([asts, context]) => deferredFrom({ asts, site, facts, context, snapshot, stopped })));
+  ]).pipe(
+    Effect.flatMap(([asts, context]) =>
+      deferredFrom({ asts, site, facts, context, snapshot, stopped }, source),
+    ),
+  );
 };
 export const evaluateContextTemplate = (
   token: TemplateToken,

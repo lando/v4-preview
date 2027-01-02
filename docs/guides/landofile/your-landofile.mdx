@@ -144,7 +144,7 @@ Lando also refuses unquoted values that YAML reads as structure. It doesn't gues
 
 A colon with no space after it is fine inside a value, so `8080:80`, `http://localhost:8080`, `:host`, and `C:\Users\me` need no quotes. `lando app:config:lint --format=json` reports each of these errors as a `landofile.load` violation with the same line and column.
 
-The values you pass to `lando app:config set --type yaml` are the exception to all of this: that flag reads its argument as full YAML 1.2. See [Set a list or a mapping](#set-a-list-or-a-mapping).
+The values you pass to `lando app:config set --type yaml` are the exception to all of this: that flag reads the value as full YAML 1.2, whether it comes from the argument or from `--value-file`. See [Set a list or a mapping](#set-a-list-or-a-mapping).
 
 ## Fix a repeated key
 
@@ -510,7 +510,11 @@ lando app:config describe services.web
 lando app:config describe 'services.web.environment["x.dotted"]'
 ```
 
-The first line says what the key takes, for example `` `services.web.port` takes an integer from 1 to 65535. ``, followed by its description and any default. Describing a mapping such as `services.web` also lists its keys. When `set` rejects a value, its remediation names the same accepted type. When the key's name is the problem, such as `services.web.environment["A=B"]`, the remediation says what a name there can be and leaves the value out of it. In JSON, that issue's `kind` is `key-name`.
+The first line says what the key takes, for example `` `services.web.port` takes an integer from 1 to 65535. ``, followed by its description and any default. Describing a mapping such as `services.web` also lists its keys.
+
+The description also names a `set` flag when one helps. For literal data such as an environment variable or a label, it points you to `--type string`, which keeps `true` or `false` as text in the file. You won't see that hint on a setting whose text picks a mode or a version: `xdebug` takes a boolean or a mode such as `debug`, not the text `"false"`. If the key takes a list or mapping, such as `services.web.schedule`, it points you to [`--value-file`](#read-a-value-from-a-file-or-stdin) with `--type yaml` for multiline YAML. `--format=json` carries the hint in `result.description`.
+
+When `set` rejects a value, its remediation names the same accepted type. When the key's name is the problem, such as `services.web.environment["A=B"]`, the remediation says what a name there can be and leaves the value out of it. In JSON, that issue's `kind` is `key-name`.
 
 Under `recipe.options`, `set` takes the type from the option when the recipe ships with Lando. For any other recipe, it keeps the type of the value already in the file it writes, `.lando.yml` or, with `--local`, `.lando.local.yml`: `lando app:config set recipe.options.testing true` changes `false` to `true`, but it changes `"false"` to `"true"`. There, use `--type boolean` to turn text into a boolean.
 
@@ -546,6 +550,69 @@ lando app:config set --local x-option -- -1
 ```
 
 After a change, Lando lints the app as it does for any saved write. Git ignores `.lando.local.yml` only if an ignore rule covers it. If Git tracks the file or doesn't ignore it, the warning says which and how to fix it. See [Keep local overrides out of Git](./config-lint.mdx#keep-local-overrides-out-of-git).
+
+### Read a value from a file or stdin
+
+For a value that is long, multiline, or awkward to quote, give `set` a file instead of a value argument. `--value-file <path>` reads that file, and `--value-file -` reads stdin. This replaces a web service's first scheduled job with a mapping piped from `printf`:
+
+```sh
+printf 'name: nightly\nevery: 0 2 * * *\nrun: echo nightly\n' | lando app:config set 'services.web.schedule[0]' --type yaml --value-file -
+lando app:config get 'services.web.schedule[0]'
+```
+
+The same value from a file is `--value-file schedule.yml`. A relative path starts from the directory you run the command in, not from the app root.
+
+The confirmation names the key and the file, as it does for a value argument, and never repeats the value. Read it back with `get`, which masks only what it masks for any key.
+
+Lando treats the content like a value argument, with the same `--type` choices and the same refusals. A refusal names the rule without quoting your content and leaves the Landofile as it was. A leading byte-order mark and exactly one trailing newline aren't part of the value, so a file written by `echo`, a heredoc, or an editor means the same as the argument. End the file with a blank line when the value itself must end in a newline.
+
+Lando refuses a file or stdin that holds nothing else. The command fails with the reason `empty-content` and the key keeps its value, so a producer that prints nothing can't clear a setting. A producer that fails after printing part of its output is different: Lando stores that part if it's a valid value. To rule that out, write to a file first and run `set` only when the producer succeeds, as in `generate-job > job.yml && lando app:config set 'services.web.schedule[0]' --type yaml --value-file job.yml`.
+
+To store an empty string on purpose, pass it as the argument:
+
+```sh
+lando app:config set services.web.environment.NOTE '' --type string
+```
+
+The value can be at most 1 MiB of UTF-8 text with no NUL bytes. Pass the argument or `--value-file`, not both, and name the key first. Lando fails with `CommandInputValidationError` and exit code 2 when you break one of these rules or when the file is missing or unreadable. In `--format=json`, `error.reason` says which.
+
+The resulting Landofile also has to fit within 1 MiB, including its existing settings, comments, and YAML formatting. A value that fits the input limit can still make the Landofile too large. Expanding an inline YAML collection to edit one of its entries can also hit this limit. Lando reports `LandofileWriteValidationError` with the issue reason `document-too-large`. Follow any replacement suggestion, or make room in the Landofile and retry.
+
+Only `set` takes the flag. Another verb of `lando app:config`, `lando config`, or `lando global:config`, such as `lando app:config get` or `lando config unset`, fails the same way with the reason `unsupported`. A colon-form command other than `set`, such as `lando app:config:unset`, has no such flag and fails with `UnknownCliFlagError`. None of them reads the file or stdin.
+
+`--value-file <path>` reads a regular file from the start, even if you also redirect that file to stdin. `--value-file -` reads only what's left on stdin. A path to the same pipe, such as `/dev/stdin`, works like `-`.
+
+If `-` or a path to stdin would read from a terminal, Lando returns `CommandStdioError` instead of waiting for input. Pipe or redirect the value, or name a regular file.
+
+`--local` works with either source. `lando app:config:set`, `lando config set`, `lando global:config set`, and `lando global:config:set` take `--value-file` too.
+
+`--value-file` is only available on the CLI. If you allow an installation or global config `set` through [MCP](../agent-native/mcp.mdx), pass the value in `args.value`. App config is read-only over MCP.
+
+### Set several values together
+
+To change several settings in one write, put their selectors and values in a YAML or JSON mapping. For an app with a `web` service, save this as `settings.yml` in the app directory.
+
+```yaml
+services.web.environment.MODE: test
+services.web.environment.DEBUG: "true"
+services.web.init: true
+```
+
+Preview the combined change, apply it, then check a setting.
+
+```sh
+lando app:config set --from-file settings.yml --dry-run
+lando app:config set --from-file settings.yml
+lando app:config get services.web.environment.MODE
+```
+
+Lando checks the result as a whole. If any entry fails, none of the changes are saved. Each key uses the same selector syntax as `get`. Quote text like `"true"` to keep it distinct from the boolean `true`. The value `null` stores a null where the setting allows it. Use `unset` separately to remove a setting.
+
+Every selector refers to the file as it was before the batch. To change a list item, select an existing item. Appends, duplicate keys and overlapping edits are refused, including edits that overlap through a YAML alias. If two entries conflict, combine them into one replacement or edit separate fields.
+
+Use `--local` to target `.lando.local.yml` or `--from-file -` to read the mapping from stdin. The same options work with `lando app:config:set`. Omit the positional key and value, `--path`, `--type` and `--value-file`. Use one mapping with 1 to 128 entries and no tags, anchors or aliases. The same UTF-8 framing and 1 MiB limit as `--value-file` apply. An empty batch is an invalid mapping, not an empty value.
+
+To keep the input private, the confirmation identifies changed entries by position. In `--format=json`, `result.affectedPaths` lists `entry[0]` for the first entry if it changed, `entry[1]` for the second, and so on. An empty list means nothing changed. The `key` shows `[redacted]` and there is no `value` field, including in previews.
 
 ### Check and edit remotes
 
@@ -689,7 +756,7 @@ lando app:config get 'services.web.schedule[name="nightly [eu]"]'
 lando app:config get 'x-items["display.name"=Report]'
 ```
 
-`["name=nightly"]` is a different selector: it names the literal key `name=nightly`. When a job has a unique literal name in the file that declares it, lint and validation show a selector like `services.web.schedule[name=report].every`. If two jobs share the name, use the index shown in the diagnostic. JSON keeps the indexes in `path` and `source.path` and gives the named selector in `displayPath` when available.
+`["name=nightly"]` is a different selector: it names the literal key `name=nightly`. When a job has a unique literal name in the file that declares it, lint and validation show a selector like `services.web.schedule[name=report].every`. If two jobs share the name, use the index shown in the diagnostic. JSON keeps the indexes in `path` and `source.path` and gives the named selector in `displayPath` when available. After a `set` with `--value-file`, a warning about that job uses its index instead of printing a name from the value.
 
 #### When Lando refuses an edit
 
@@ -711,7 +778,7 @@ services:
   web: *base
 ```
 
-Run `lando app:config set x-base.image caddy --dry-run`. The line `Also changes services.web.image.` tells you that removing `--dry-run` will change both images. In JSON, `affectedPaths` lists the settings that would change, including the one you set. A local override that keeps its old value isn't listed.
+Run `lando app:config set x-base.image caddy --dry-run`. The line `Also changes services.web.image.` tells you that removing `--dry-run` will change both images. In JSON, `affectedPaths` lists the settings that would change, including the one you set. A local override that keeps its old value isn't listed. When a mapping receives the value through `<<`, Lando lists that mapping, such as `x-copy`, instead of printing keys from your input. It leaves out a path when even the mapping's name would reveal input.
 
 If you try to set `services.web.image` through the alias, Lando suggests a command for the definition only if it can verify that change. If the definition has no ordinary key path, or the proposed change fails validation, use `lando app:config edit`, or edit `.lando.local.yml` by hand when you wrote with `--local`. Don't put `["<<"]` in a write path. To override one inherited value, set the key on the mapping that uses `<<`.
 
@@ -733,9 +800,9 @@ lando app:config set services.web.readiness "{kind: http, url: http://localhost:
 lando app:config get services.web.readiness --format=json
 ```
 
-`--type yaml` parses one YAML 1.2 document. Without `--type`, Lando stores `true` and `false` as booleans wherever the key accepts one and tries text first for anything else, except for [existing recipe options](#set-unset-and-edit-from-the-cli). Keys that hold only text, such as build arguments and the default of a tooling argument, keep the word. Add `--type string` to store the word anywhere else. The first command without `--type` would store the string `[:node-install-run, dev]`, not a list. [Write a structured value in any shell](../config/global-config.mdx#write-a-structured-value-in-any-shell) covers the quoting rules and the values Lando refuses.
+`--type yaml` parses one YAML 1.2 document. Without `--type`, Lando stores `true` and `false` as booleans wherever the key accepts one and tries text first for anything else, except for [existing recipe options](#set-unset-and-edit-from-the-cli). Keys that hold only text, such as build arguments and the default of a tooling argument, keep the word. Add `--type string` to store the word anywhere else. The first command without `--type` would store the string `[:node-install-run, dev]`, not a list. [Write a structured value in any shell](../config/global-config.mdx#write-a-structured-value-in-any-shell) covers the quoting rules and the values Lando refuses. To skip shell quoting altogether, such as for a JSON value, put it in a file and [pass the file](#read-a-value-from-a-file-or-stdin).
 
-When `set` reads an argument as YAML, Compose permission modes follow the same octal rule as the Landofile, even inside a grant or a list. For example, `mode: 0644` sets the same permissions as decimal `420`.
+When `set` reads a value as YAML, Compose permission modes follow the same octal rule as the Landofile, even inside a grant or a list. For example, `mode: 0644` sets the same permissions as decimal `420`.
 
 Before saving, Lando validates the candidate file on its own and the effective stack with the candidate in place of the file it writes. A problem the file already had elsewhere doesn't stop you from repairing one key; a write is rejected if it introduces a problem or leaves the written key, or anything under it, invalid. Lando still has to read every layer, so an unreadable file or malformed YAML in another layer stops the command. `edit` opens the file in `$VISUAL` or `$EDITOR`, or the one you pass with `--editor`; it can repair malformed YAML and saves your buffer byte for byte, template directives included.
 
@@ -751,25 +818,25 @@ The warning lists each problem with its location and fix. Until you fix the erro
 
 Errors are listed wherever they are in the app, including ones that were there before. Warnings cover only the keys you changed, with one exception: if Git tracks or doesn't ignore `.lando.local.yml`, a `--local` write lists that warning first. If lint also finds a literal credential in the file, it combines the two warnings.
 
-Lando lists up to five errors and five warnings. Run [`lando app:config:lint`](./config-lint.mdx) to see them all. Scripts can read `LANDO_CONFIG_LINT_FINDINGS` in [`--format=json`](../scripting-with-json.mdx) output.
+Lando lists up to five errors and five warnings. With `--value-file`, it gives just the counts so a diagnostic can't repeat the input. Run [`lando app:config:lint`](./config-lint.mdx) to see all the findings. Scripts can read `LANDO_CONFIG_LINT_FINDINGS` in [`--format=json`](../scripting-with-json.mdx) output.
 
 This check covers `set`, `unset`, and `edit` in `lando app:config`. It doesn't download anything, so it can't check what a remote include adds until Lando has [pinned it](#include-pins-arrive-with-the-next-load).
 
 ### Preview with `--dry-run`
 
-Add `--dry-run` to any of the three to run the same validation and report the outcome without writing. The text result says what Lando `would` do. `--format=json` carries `"dryRun": true` and, for `set`, the value Lando would write. Any `effective` details describe that preview. A dry-run `edit` still opens your editor; Lando validates what you save and then discards it.
+Add `--dry-run` to any of the three to run the same validation and report the outcome without writing. The text result says what Lando `would` do. `--format=json` carries `"dryRun": true`. For `set` and `unset`, `affectedPaths` lists the settings the change would reach. When a change spreads through an anchor or merge, a path can name the setting that contains it. Any `effective` details describe that preview. A dry-run `edit` still opens your editor; Lando validates what you save and then discards it.
 
 ```sh
 lando app:config set services.web.port 4000 --dry-run --format=json
 ```
 
-In an app whose `.lando.yml` includes `./fragments/web.yml`, the result shows `4000` as the value Lando would write, and both files are byte for byte what they were. A rejected candidate, such as a boolean at `primary:`, fails with `LandofileWriteValidationError` and leaves them alone the same way.
+In an app whose `.lando.yml` includes `./fragments/web.yml`, the result reports `"changed": true` for `services.web.port`, and both files are byte for byte what they were. A rejected candidate, such as a boolean at `primary:`, fails with `LandofileWriteValidationError` and leaves them alone the same way.
 
 A preview reports on the files as they are now. Run the command again without `--dry-run` to write; that run validates again rather than replaying the preview, so a layer that changed in between is checked, not assumed. A preview is also a normal command run as far as plugins are concerned: if `app:config` is listed under `notify.commands` in your [user config](../config/global-config.mdx), a dry run can notify when it finishes, the same as a write. The notification means the command finished, not that anything was saved.
 
 ### When nothing would change
 
-Lando validates a no-op the same way and writes nothing. A `set` whose value already sits in the file it writes, as written, reports `<key> is already set to <value> (no change)`; `unset` of a key the file doesn't hold reports `(no change)` too; `edit` where you save the buffer untouched reports `no edits made to Landofile (no change)`. In JSON, `"changed": false` says the same thing, with or without `--dry-run`. A no-op isn't reported as a write or a preview, and it isn't a validity stamp: a pre-existing problem elsewhere in the file still shows up as a warning.
+Lando validates a no-op the same way and writes nothing. A `set` whose value already sits in the file it writes, as written, reports `<key> was already set as requested (no change)`; `unset` of a key the file doesn't hold reports `(no change)` too; `edit` where you save the buffer untouched reports `no edits made to Landofile (no change)`. In JSON, `"changed": false` says the same thing, with or without `--dry-run`. A no-op isn't reported as a write or a preview, and it isn't a validity stamp: a pre-existing problem elsewhere in the file still shows up as a warning.
 
 "As written" means the authored file, before merging and defaults. A value the app inherits from an included fragment or another layer is not a key in that file: `set` to that same value writes the key, and `unset` of it reports `(no change)` and leaves the effective value where it was. To remove a merged value, use [`!override` or `!reset`](#replace-or-remove-a-value-with-override-and-reset) in a layer above the one that supplies it.
 
@@ -1355,6 +1422,10 @@ for (const { source, includes } of sources) {
       <Run command={`lando app:config set 'services.web.environment["x.dotted"]' one --format=json`} />
       <Verify command={`lando app:config get 'services.web.environment["x.dotted"]' --format=json`} expect={{ stdout: { regex: "\"value\":\\s*\"one\"" } }} />
       <Verify command={`lando app:config describe 'services.web.environment["x.dotted"]' --format=json`} expect={{ stdout: { regex: "x\\.dotted" } }} />
+      <Verify command={`lando app:config describe 'services.web.environment["x.dotted"]' --jq '.result.description'`} expect={{ stdout: { regex: "--type string" } }} />
+      <Verify command={`lando app:config describe 'services.web.environment["x.dotted"]' --renderer=plain`} expect={{ stdout: { regex: "--type string" } }} />
+      <Verify command="lando app:config describe services.web.schedule --jq '.result.description'" expect={{ stdout: { regex: "--value-file[^\\n]*--type yaml" } }} />
+      <Verify command="lando app:config describe services.web.schedule --renderer=plain" expect={{ stdout: { regex: "--value-file[^\\n]*--type yaml" } }} />
       <Verify command={`lando app:config get 'tooling.test.cmds[0]' --format=json`} expect={{ stdout: { regex: "echo first" } }} />
       <Verify command={`lando app:config get 'services.web.environment["0"]' --format=json`} expect={{ stdout: { regex: "\"value\":\\s*\"zero-key\"" } }} />
       <Verify command="lando app:config get tooling.2fa.cmd --format=json" expect={{ stdout: { regex: "two-factor|echo two-factor" } }} />
@@ -1417,9 +1488,12 @@ for (const { source, includes } of sources) {
       <Verify command="lando app:config get services.web.readiness.retries --format=json" expect={{ stdout: { regex: "\"value\":\\s*30" } }} />
     </Step>
     <Step name="set-untyped-booleans">
-      <Verify command="lando app:config set services.web.environment.DEBUG true --format=json" expect={{ stdout: { regex: "\"value\":\\s*true" } }} />
-      <Verify command="lando app:config set services.web.environment.DEBUG true --type string --format=json" expect={{ stdout: { regex: "\"value\":\\s*\"true\"" } }} />
-      <Verify command="lando app:config set tooling.test.args.target.default false --format=json" expect={{ stdout: { regex: "\"value\":\\s*\"false\"" } }} />
+      <Verify command={`lando app:config set services.web.environment.DEBUG true --jq '.result | [.key, .changed, has("value")]'`} expect={{ stdout: '["services.web.environment.DEBUG",true,false]\n' }} />
+      <Verify command={`lando app:config get services.web.environment.DEBUG --source raw --jq '[.result.value[0].document]'`} expect={{ stdout: '[true]\n' }} />
+      <Run command="lando app:config set services.web.environment.DEBUG true --type string --format=json" />
+      <Verify command={`lando app:config get services.web.environment.DEBUG --source raw --jq '[.result.value[0].document]'`} expect={{ stdout: '["true"]\n' }} />
+      <Run command="lando app:config set tooling.test.args.target.default false --format=json" />
+      <Verify command={`lando app:config get tooling.test.args.target.default --source raw --jq '[.result.value[0].document]'`} expect={{ stdout: '["false"]\n' }} />
     </Step>
     <Step name="cleanup-flow-app">
       <Cleanup />
@@ -1488,7 +1562,7 @@ for (const { source, includes } of sources) {
     <Step name="preview-the-change">
       <Run command="lando app:config set services.web.port 4000 --dry-run --format=json" />
       <Verify command="lando app:config set services.web.port 4000 --dry-run --format=json" expect={{ stdout: { regex: "\"dryRun\":\\s*true" } }} />
-      <Verify command="lando app:config set services.web.port 4000 --dry-run --format=json" expect={{ stdout: { regex: "\"value\":\\s*4000" } }} />
+      <Verify command={`lando app:config set services.web.port 4000 --dry-run --jq '.result | [.key, .changed, .dryRun, has("value")]'`} expect={{ stdout: '["services.web.port",true,true,false]\n' }} />
       <Verify file="config-set-dry-run/.lando.yml" expect={{ regex: "^name: config-set-dry-run\\nincludes:\\n  - \\./fragments/web\\.yml\\nprimary: web\\n$" }} />
       <Verify file="config-set-dry-run/fragments/web.yml" expect={{ regex: "^services:\\n  web:\\n    type: \"node:22\"\\n    port: 3000\\n$" }} />
     </Step>
@@ -1586,6 +1660,24 @@ expect(result).toMatchObject({ valid: false, violations: [{
 const preview = yield* context.runCli("lando app:config set 'services.web.schedule[1].name' fresh --dry-run --format=json");
 expect(preview.exitCode, preview.stdout + preview.stderr).toBe(0);
 expect(JSON.parse(preview.stdout).warnings[0].issues[0]).not.toHaveProperty("displayPath");
+yield* Effect.promise(() => Bun.write(join(context.testDir, "job-name.txt"), "newcanary\n"));
+for (const { dryRun, changed } of [
+  { dryRun: true, changed: true },
+  { dryRun: false, changed: true },
+  { dryRun: false, changed: false },
+  { dryRun: true, changed: false },
+]) {
+  const renamed = yield* context.runCli("lando app:config set 'services.web.schedule[1].name' --value-file job-name.txt --format=json" + (dryRun ? " --dry-run" : ""));
+  expect(renamed.exitCode, renamed.stdout + renamed.stderr).toBe(0);
+  expect(renamed.stdout + renamed.stderr).not.toContain("newcanary");
+  const envelope = JSON.parse(renamed.stdout);
+  expect(envelope.result).toMatchObject({ dryRun, changed });
+  expect(envelope.result).not.toHaveProperty("value");
+  expect(envelope.warnings[0].issues[0]).toMatchObject({ path, source: { path, layer: "canonical" } });
+}
+const renamedJob = yield* context.runCli("lando app:config get 'services.web.schedule[1].name' --source raw --format=json");
+expect(renamedJob.exitCode, renamedJob.stdout + renamedJob.stderr).toBe(0);
+expect(JSON.parse(renamedJob.stdout).result.value[0].document).toBe("newcanary");
 yield* Effect.promise(() => Bun.write(file, header + report + backup));
 const set = yield* context.runCli(["lando", "app:config", "set", result.violations[0].displayPath, "@daily"]);
 expect(set.exitCode, set.stdout + set.stderr).toBe(0);
@@ -2002,12 +2094,15 @@ expect(yield* Effect.promise(() => file.text())).toBe(
       <Cleanup />
     </Step>
   </Scenario>
-  <Scenario id="config-set-secret-named-definition" render={false} reason="A write confirms a definition with a secret-looking name and masks the secrets inside it">
+  <Scenario id="config-set-secret-named-definition" render={false} reason="A write to a definition with a secret-looking name repeats none of it, and reading it back masks only the secrets inside">
     <Step name="write-secret-named-definitions">
       <UseFixture name="config-set-dry-run" />
-      <Verify command={`lando app:config set services.auth-token '{"type":"node:22","command":"sleep infinity","environment":{"API_TOKEN":"canary-value-9"}}' --type=json --dry-run --format=json`} expect={{ stdout: { regex: "\"command\":\\s*\"sleep infinity\",\\s*\"environment\":\\s*\\{\\s*\"API_TOKEN\":\\s*\"\\[redacted\\]\"" } }} />
-      <Verify command="lando app:config set tooling.reset-password 'npm run reset' --dry-run --format=json" expect={{ stdout: { regex: "\"value\":\\s*\"npm run reset\"" } }} />
-      <Verify command="lando app:config set services.web.environment.API_TOKEN canary-value-9 --dry-run --format=json" expect={{ stdout: { regex: "\"value\":\\s*\"\\[redacted\\]\"" } }} />
+      <Verify command={`lando app:config set services.auth-token '{"type":"node:22","command":"sleep infinity","environment":{"API_TOKEN":"canary-value-9"}}' --type=json --format=json`} expect={{ stdout: { regex: "\"key\":\\s*\"services\\.auth-token\"", not: { regex: "canary-value-9|sleep infinity|\\[redacted\\]" } } }} />
+      <Verify command="lando app:config get services.auth-token --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"sleep infinity\",\\s*\"environment\":\\s*\\{\\s*\"API_TOKEN\":\\s*\"\\[redacted\\]\"" } }} />
+      <Verify command={`lando app:config set tooling.reset-password 'npm run reset' --jq '.result | [.key, .changed, has("value")]'`} expect={{ stdout: '["tooling.reset-password",true,false]\n' }} />
+      <Verify command="lando app:config get tooling.reset-password --format=json" expect={{ stdout: { regex: "\"cmd\":\\s*\"npm run reset\"" } }} />
+      <Verify command="lando app:config set services.web.environment.API_TOKEN canary-value-9 --format=json" expect={{ stdout: { regex: "\"key\":\\s*\"services\\.web\\.environment\\.API_TOKEN\"", not: { regex: "canary-value-9|\\[redacted\\]" } } }} />
+      <Verify command={`lando app:config get services.web.environment.API_TOKEN --jq '[.result.value]'`} expect={{ stdout: '["[redacted]"]\n' }} />
     </Step>
     <Step name="cleanup-secret-named-app">
       <Cleanup />

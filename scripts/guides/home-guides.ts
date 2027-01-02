@@ -646,6 +646,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/github-actions/src/plan-report.ts",
       "plugins/github-actions/src/plan-schema.ts",
       "plugins/github-actions/src/plan.ts",
+      "plugins/github-actions/src/planning/compatibility.ts",
       "plugins/github-actions/src/planning/errors.ts",
       "plugins/github-actions/src/planning/events.ts",
       "plugins/github-actions/src/planning/graph.ts",
@@ -759,6 +760,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "landofile-config-writes",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: [
+      "core/src/cli/commands/config-value-file.ts",
+      "core/src/cli/commands/config-value-file-bytes.ts",
+      "core/src/cli/commands/config-value-file-path.ts",
+      "engine/src/config-write/batch-edit.ts",
+      "engine/src/config-write/batch-input.ts",
+      "engine/src/operations/app-config-batch.ts",
       "engine/src/operations/app-config-effective.ts",
       "engine/src/operations/app-config-write.ts",
       "engine/src/operations/app-config-write-document.ts",
@@ -766,8 +773,10 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/config-write/app-config-file.ts",
       "engine/src/config-write/mutation.ts",
       "engine/src/config-write/publish.ts",
+      "engine/src/config-write/set-reporting.ts",
       "engine/src/config-write/write-advice.ts",
       "engine/src/config-write/write-issues.ts",
+      "engine/src/services/landofile-replacement-diagnostics.ts",
     ],
   },
   {
@@ -1512,6 +1521,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "template-drupal-module",
     guide: "templates/drupal-module/README.mdx",
     sources: ["templates/drupal-module/template.yml", "templates/drupal-module/files/**"],
+  },
+  {
+    feature: "template-full-stack",
+    guide: "templates/full-stack/README.mdx",
+    sources: ["templates/full-stack/template.yml", "templates/full-stack/files/**"],
   },
   {
     feature: "template-ghost-theme",

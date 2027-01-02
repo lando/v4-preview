@@ -7,19 +7,31 @@ import type {
   EngineHttpResponse,
   PodmanApiClient,
 } from "@lando/container-runtime/engine-api";
-import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
 import { parseJsonOrUndefined } from "@lando/container-runtime/engine-json";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import type { ReclaimableStorageItem } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { makeRuntimeProvider as factory } from "./provider-fixture.ts";
+import { makeRuntimeProvider as factory, podmanMarkerResponse } from "./provider-fixture.ts";
 
 const makeRuntimeProvider = (options: Omit<Parameters<typeof factory>[0], "sanitizeAppliedPlan">) =>
   factory({ sanitizeAppliedPlan: (plan) => plan, ...options });
 
-const makeFakeApi = (info: unknown, options: { readonly failImageDelete?: boolean } = {}) => {
+const makeFakeApi = (
+  info: unknown,
+  options: {
+    readonly failImageDelete?: boolean;
+    readonly markerStatus?: number;
+    readonly markerChange?: { readonly inspectPath: string; readonly response: EngineHttpResponse };
+    readonly imageParent?: true;
+  } = {},
+) => {
   const requests: EngineHttpRequest[] = [];
-  const images = [{ Id: "sha256:leaf", ParentId: "", RepoTags: [], Dangling: true }];
+  const images = [
+    { Id: "sha256:leaf", ParentId: options.imageParent ? "sha256:parent" : "", RepoTags: [] },
+    ...(options.imageParent ? [{ Id: "sha256:parent", ParentId: "", RepoTags: [] }] : []),
+  ];
+  let marker =
+    options.markerStatus === undefined ? podmanMarkerResponse() : { status: options.markerStatus, body: "" };
   const volumes = new Map<string, string>([
     ["anon", JSON.stringify({ Name: "anon", Anonymous: true, Labels: {} })],
     ["legacy", JSON.stringify({ Name: "legacy", Anonymous: false, Labels: {} })],
@@ -31,6 +43,9 @@ const makeFakeApi = (info: unknown, options: { readonly failImageDelete?: boolea
       Effect.sync((): EngineHttpResponse => {
         requests.push(input);
         const url = new URL(input.path, "http://fake-engine");
+        if (input.method === "GET" && url.pathname === options.markerChange?.inspectPath)
+          marker = options.markerChange.response;
+        if (input.method === "GET" && url.pathname === "/volumes/lando-storage-identity-v1") return marker;
         if (
           input.method === "GET" &&
           url.pathname !== "/libpod/volumes/json" &&
@@ -63,7 +78,14 @@ const makeFakeApi = (info: unknown, options: { readonly failImageDelete?: boolea
           const dangling =
             isPlainRecord(filters) && Array.isArray(filters.dangling) && filters.dangling.includes("true");
           if (url.searchParams.has("all") || dangling) {
-            return { status: 200, body: JSON.stringify(images) };
+            const listed = images.map((image) => ({
+              ...image,
+              Dangling: !images.some((child) => child.ParentId === image.Id),
+            }));
+            return {
+              status: 200,
+              body: JSON.stringify(dangling ? listed.filter((image) => image.Dangling) : listed),
+            };
           }
           return { status: 200, body: "[]" };
         }
@@ -80,9 +102,13 @@ const makeFakeApi = (info: unknown, options: { readonly failImageDelete?: boolea
           return { status: 200, body: JSON.stringify({ RepoTags: [] }) };
         }
         if (input.method === "DELETE" && url.pathname.startsWith("/images/")) {
-          return options.failImageDelete === true
-            ? { status: 500, body: JSON.stringify({ message: "forced image deletion failure" }) }
-            : { status: 200, body: "[]" };
+          if (options.failImageDelete === true)
+            return { status: 500, body: JSON.stringify({ message: "forced image deletion failure" }) };
+          const id = decodeURIComponent(url.pathname.slice("/images/".length));
+          const index = images.findIndex((image) => image.Id === `sha256:${id}`);
+          if (index < 0) return { status: 404, body: "" };
+          images.splice(index, 1);
+          return { status: 200, body: "[]" };
         }
         return { status: 500, body: JSON.stringify({ message: `unhandled ${input.method} ${input.path}` }) };
       }),
@@ -112,7 +138,6 @@ const withRuntimeLayout = async <A>(
 };
 
 const engineInfo = (graphRoot: string) => ({
-  host: { hostname: "linux-host" },
   store: { graphRoot },
 });
 
@@ -169,7 +194,7 @@ test("a verified Linux managed runtime lists items and sizes through its own pro
     );
     expect(inventory).toMatchObject({
       placement: "verified",
-      engine: podmanEngineIdentity(info, socketPath),
+      engine: { fingerprint: expect.stringMatching(/^podman-storage-v1:/u), endpoint: socketPath },
       counts: { anonymousVolume: 1, danglingImage: 1 },
       reportOnlyVolumes: ["legacy"],
       items: [
@@ -204,7 +229,7 @@ test("a managed provider without a construction-time engine identity still probe
     );
     expect(inventory).toMatchObject({
       placement: "verified",
-      engine: podmanEngineIdentity(info, socketPath),
+      engine: { fingerprint: expect.stringMatching(/^podman-storage-v1:/u), endpoint: socketPath },
       counts: { anonymousVolume: 1, danglingImage: 1 },
     });
   });
@@ -242,7 +267,7 @@ test.each(["runtime", "storage"] as const)(
         detail: expect.stringContaining("symbolic link"),
       });
       expect(fake.requests).toHaveLength(before);
-      const expectedEngine = podmanEngineIdentity(info, socketPath);
+      const expectedEngine = provider.engineIdentity;
       if (expectedEngine === undefined) throw new Error("Expected an engine identity");
       const removal = await Effect.runPromise(
         provider.removeReclaimableStorage?.(
@@ -283,28 +308,33 @@ test("a different engine graph root is unverified with no list or delete request
   });
 });
 
-test("an unreadable engine identity is unverified with no list request", async () => {
-  await withRuntimeLayout(async ({ runtimeDir, storageDir, socketPath }) => {
-    const fake = makeFakeApi({});
-    const provider = await Effect.runPromise(
-      makeRuntimeProvider({
-        platform: "linux",
-        providerSocketPath: socketPath,
-        runtimeStorageDir: storageDir,
-        runtimeRunDir: join(runtimeDir, "run"),
-        runtimeConfigDir: join(runtimeDir, "config"),
-        providerPidPath: join(runtimeDir, "run", "podman.pid"),
-        podmanApi: fake.api,
-      }),
-    );
-    const before = fake.requests.length;
-    const inventory = await Effect.runPromise(
-      provider.inspectReclaimableStorage?.({ detail: "full", sizes: true }) ?? Effect.die("missing member"),
-    );
-    expect(inventory).toMatchObject({ placement: "unverified", reason: "identity-unreadable" });
-    expect(fake.requests).toHaveLength(before);
-  });
-});
+test.each([404, 500])(
+  "marker lookup HTTP %d refuses private reclaim without listing",
+  async (markerStatus) => {
+    await withRuntimeLayout(async ({ runtimeDir, storageDir, socketPath }) => {
+      const fake = makeFakeApi(engineInfo(await realpath(storageDir)), { markerStatus });
+      const provider = await Effect.runPromise(
+        makeRuntimeProvider({
+          platform: "linux",
+          providerSocketPath: socketPath,
+          runtimeStorageDir: storageDir,
+          runtimeRunDir: join(runtimeDir, "run"),
+          runtimeConfigDir: join(runtimeDir, "config"),
+          providerPidPath: join(runtimeDir, "run", "podman.pid"),
+          podmanApi: fake.api,
+        }),
+      );
+      const before = fake.requests.length;
+      const inventory = await Effect.runPromise(
+        provider.inspectReclaimableStorage?.({ detail: "full", sizes: true }) ?? Effect.die("missing member"),
+      );
+      expect(inventory).toMatchObject({ placement: "unverified", reason: "identity-unreadable" });
+      expect(fake.requests.slice(before).map(({ method, path }) => [method, path])).toEqual([
+        ["GET", "/volumes/lando-storage-identity-v1"],
+      ]);
+    });
+  },
+);
 
 test("removal requires the approved engine fingerprint and fails closed without delete requests", async () => {
   await withRuntimeLayout(async ({ runtimeDir, storageDir, socketPath }) => {
@@ -332,7 +362,9 @@ test("removal requires the approved engine fingerprint and fails closed without 
       }) ?? Effect.die("missing member"),
     );
     expect(result).toMatchObject({ placement: "unverified", reason: "engine-changed" });
-    expect(fake.requests).toHaveLength(before);
+    expect(fake.requests.slice(before).map(({ method, path }) => [method, path])).toEqual([
+      ["GET", "/volumes/lando-storage-identity-v1"],
+    ]);
   });
 });
 
@@ -351,7 +383,7 @@ test("a direct batch removal returns the completed volume outcome and failed ima
         podmanApi: fake.api,
       }),
     );
-    const expectedEngine = podmanEngineIdentity(info, socketPath);
+    const expectedEngine = provider.engineIdentity;
     if (expectedEngine === undefined) throw new Error("Expected engine identity");
     const result = await Effect.runPromise(
       provider.removeReclaimableStorage?.(
@@ -374,5 +406,69 @@ test("a direct batch removal returns the completed volume outcome and failed ima
         },
       ],
     });
+  });
+});
+
+const reclaimCases = [
+  {
+    name: "an anonymous volume whose name and metadata still match",
+    item: { kind: "anonymous-volume", id: "anon", name: "anon" },
+    inspectPath: "/libpod/volumes/anon/json",
+  },
+  {
+    name: "an image whose ID and metadata still match",
+    item: { kind: "untagged-image", id: "leaf", name: "leaf" },
+    inspectPath: "/images/leaf/json",
+  },
+  {
+    name: "a retried parent image that became dangling after deleting the leaf",
+    item: { kind: "untagged-image", id: "parent", name: "parent" },
+    inspectPath: "/images/parent/json",
+    imageParent: true,
+  },
+] as const;
+
+test.each(reclaimCases)("reclaim re-verifies the approved store before deleting $name", async (entry) => {
+  await withRuntimeLayout(async ({ runtimeDir, storageDir, socketPath }) => {
+    const fake = makeFakeApi(engineInfo(await realpath(storageDir)), {
+      ...("imageParent" in entry ? { imageParent: true } : {}),
+      markerChange: {
+        inspectPath: entry.inspectPath,
+        response:
+          entry.item.kind === "anonymous-volume"
+            ? { status: 404, body: "" }
+            : podmanMarkerResponse("2d80609e-9ae7-4860-98db-b1b54f2336ed"),
+      },
+    });
+    const provider = await Effect.runPromise(
+      makeRuntimeProvider({
+        platform: "linux",
+        providerSocketPath: socketPath,
+        runtimeStorageDir: storageDir,
+        runtimeRunDir: join(runtimeDir, "run"),
+        runtimeConfigDir: join(runtimeDir, "config"),
+        providerPidPath: join(runtimeDir, "run", "podman.pid"),
+        podmanApi: fake.api,
+      }),
+    );
+    const removal = provider.removeReclaimableStorage;
+    const expected = provider.engineIdentity;
+    if (removal === undefined || expected === undefined)
+      throw new Error("Expected a private store with identity");
+    const prerequisite: readonly ReclaimableStorageItem[] =
+      "imageParent" in entry ? [{ kind: "untagged-image", id: "leaf", name: "leaf" }] : [];
+
+    const result = await Effect.runPromise(removal([entry.item, ...prerequisite], expected));
+
+    expect(result).toMatchObject({
+      placement: "verified",
+      outcomes: [
+        { id: entry.item.id, outcome: "failed" },
+        ...prerequisite.map(({ id }) => ({ id, outcome: "removed" })),
+      ],
+    });
+    expect(fake.requests.filter(({ method }) => method !== "GET").map(({ path }) => path)).toEqual(
+      prerequisite.length === 0 ? [] : ["/images/leaf?noprune=true"],
+    );
   });
 });

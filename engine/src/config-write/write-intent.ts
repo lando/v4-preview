@@ -7,6 +7,7 @@ import { getAtPath, setAtPath, unsetAtPath } from "./dot-path";
 import type { ConfigSchemaName } from "./key-schema.ts";
 import { type Resolved, selectedEntryRefusal } from "./selected-entry";
 import { parseTypedValue, projectYamlPermissionModes } from "./value-parse";
+import { documentSizeRemediation } from "./write-advice";
 import { type ValueType, parseConfigValue, writeValidationErrorFromIssues } from "./write-core";
 import type { readEditDocument } from "./yaml-locate";
 import { authoredTreesEqual } from "./yaml-verify";
@@ -44,6 +45,9 @@ export const writeIntent = (
         file: input.file,
         path: input.key,
         issues: [{ path, reason, message }],
+        ...(reason === "document-too-large" && {
+          remediation: `${documentSizeRemediation} You can also retry with a smaller value. The file was left unchanged.`,
+        }),
       }),
     );
   }
@@ -78,6 +82,22 @@ const isTextInputDefault = ({
   );
 };
 
+export const projectSetModes = (
+  document: ReturnType<typeof readEditDocument>,
+  input: EditLocation,
+  raw: string,
+  value: unknown,
+) =>
+  input.policy === LANDOFILE_YAML_POLICY
+    ? projectYamlPermissionModes(raw, value, {
+        tree: input.tree,
+        project: (marked) => {
+          const intent = writeIntent(document, input, { operation: "set", value: marked });
+          return Result.isSuccess(intent) ? intent.success.next : undefined;
+        },
+      })
+    : value;
+
 export const setCandidates = (
   document: ReturnType<typeof readEditDocument>,
   input: EditLocation & {
@@ -85,13 +105,14 @@ export const setCandidates = (
     readonly checkedValue?: unknown;
     readonly type?: ValueType | undefined;
     readonly schema?: ConfigSchemaName | undefined;
+    readonly redactValue?: boolean | undefined;
   },
   selected: Resolved,
 ): Result.Result<readonly (WriteIntent & { readonly value: unknown })[], LandofileWriteValidationError> => {
   const inferred = input.type === undefined ? recipeOptionKind(input) : undefined;
   const value =
     input.checkedValue === undefined
-      ? parseConfigValue(input.raw, input.type ?? inferred ?? "string", input.file)
+      ? parseConfigValue(input.raw, input.type ?? inferred ?? "string", input.file, input.redactValue)
       : Result.succeed(input.checkedValue);
   if (Result.isFailure(value) && inferred !== undefined) {
     const message = `${input.key} is a ${inferred}.`;
@@ -107,16 +128,7 @@ export const setCandidates = (
     );
   }
   if (Result.isFailure(value)) return Result.fail(value.failure);
-  const modeValue = (value: unknown) =>
-    input.policy === LANDOFILE_YAML_POLICY
-      ? projectYamlPermissionModes(input.raw, value, {
-          tree: input.tree,
-          project: (marked) => {
-            const intent = writeIntent(document, input, { operation: "set", value: marked });
-            return Result.isSuccess(intent) ? intent.success.next : undefined;
-          },
-        })
-      : value;
+  const modeValue = (value: unknown) => projectSetModes(document, input, input.raw, value);
   const values = [
     input.type === "yaml" || input.type === "number" ? modeValue(value.success) : value.success,
   ];
@@ -142,13 +154,20 @@ export const setCandidates = (
   return !candidates.length && refusal ? Result.fail(refusal) : Result.succeed(candidates);
 };
 
+export type WritePathPolicy = (
+  path: ValidationIssuePath,
+  /** When supplied, the admission path may contain private keys; cite this path instead. */
+  safeIssuePath?: ValidationIssuePath,
+) => LandofileWriteValidationError | undefined;
+
 export const writePathRefusal = (
   paths: readonly ValidationIssuePath[],
   input: {
     readonly key: string;
     readonly file: string;
-    readonly checkPath?: (path: ValidationIssuePath) => LandofileWriteValidationError | undefined;
+    readonly checkPath?: WritePathPolicy;
   },
+  safeIssuePath?: ValidationIssuePath,
 ) => {
   for (const path of paths) {
     const index = path.indexOf("<<");
@@ -158,11 +177,11 @@ export const writePathRefusal = (
       return writeValidationErrorFromIssues({
         file: input.file,
         path: input.key,
-        issues: [{ reason: "tag-or-merge-key", path: path.slice(0, index + 1), message }],
+        issues: [{ reason: "tag-or-merge-key", path: safeIssuePath ?? path.slice(0, index + 1), message }],
         remediation: message,
       });
     }
-    const refusal = input.checkPath?.(path);
+    const refusal = input.checkPath?.(path, safeIssuePath);
     if (refusal) return refusal;
   }
   return undefined;

@@ -110,3 +110,8 @@ export const engineIdentity = (host: string): EngineIdentity => ({
   fingerprint: host,
   endpoint: `unix:///${host}/podman.sock`,
 });
+
+export const storageIdentity = (marker: "a" | "b"): EngineIdentity => ({
+  fingerprint: `podman-storage-v1:${marker.repeat(64)}`,
+  endpoint: "unix:///managed/podman.sock",
+});

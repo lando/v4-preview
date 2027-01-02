@@ -13,7 +13,7 @@ import type { HostProxySessionPaths } from "./transport-session.ts";
 /**
  * Ends the app's host-proxy worker. `stop` keeps what the app's stopped containers bind (the
  * container-facing directory, its generation, and the shim), so they can be read and start again;
- * `retire` removes the whole run directory.
+ * `retire` removes the whole run directory unless an exact session is held for a foreign store.
  */
 export const cleanupHostProxyRunLandoState = Effect.fnUntraced(
   function* (
@@ -24,7 +24,10 @@ export const cleanupHostProxyRunLandoState = Effect.fnUntraced(
     const privateFileAccess = yield* PrivateFileAccessService;
     const ownership = yield* Effect.promise(() => import("./worker-ownership.ts"));
     if (intent === "retire") {
-      yield* ownership.removeOwnedHostProxyWorkerState(app, paths, { privateFileAccess });
+      yield* ownership.removeOwnedHostProxyWorkerState(app, paths, {
+        privateFileAccess,
+        preserveRetained: true,
+      });
       return;
     }
     yield* ownership.stopOwnedHostProxyWorker(app, {

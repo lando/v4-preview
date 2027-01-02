@@ -1,11 +1,20 @@
 import { ScratchAppError } from "@lando/sdk/errors";
-import { type AbsolutePath, AppId, type AppPlanBase, type ResourceOwnership } from "@lando/sdk/schema";
+import {
+  type AbsolutePath,
+  AppId,
+  type AppPlanBase,
+  type ResourceOwnership,
+  planAppIdentity,
+} from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { ambiguousAppPlacement } from "../providers/app-placement.ts";
+import { ownershipMismatch } from "../providers/app-plan-identity.ts";
+import { decodeScratchExtension } from "./identity.ts";
 
 /**
- * What a scratch reap tears down: the cached plan, else the applied plan recovered from the
- * providers, else the ownership inventories that are the scratch's only remaining record.
+ * A cached plan locates the receipt and route owner. Without a receipt, check durable ownership
+ * before falling back to independently observed orphans.
  */
 export const resolveScratchTeardown = Effect.fn("ScratchApp.resolveTeardown")(function* (input: {
   readonly id: string;
@@ -36,10 +45,54 @@ export const resolveScratchTeardown = Effect.fn("ScratchApp.resolveTeardown")(fu
         remediation: "Repair the scratch plan cache, then run the same command again.",
       }),
     );
-  const recorded = plan === undefined ? undefined : yield* providers.readAppliedPlanStrict(plan);
-  const ownership: ReadonlyArray<ResourceOwnership> =
-    plan === undefined && teardown !== undefined && teardown.kind !== "absent"
-      ? (teardown.ownership ?? [])
-      : [];
-  return { plan, recorded, ownership, inventoryOnly: plan === undefined && teardown?.kind === "owned" };
+  let recorded = plan === undefined ? undefined : yield* providers.readAppliedPlanStrict(plan);
+  let expectedProvider = plan?.provider;
+  let ownership: ReadonlyArray<ResourceOwnership> =
+    teardown?.kind === "absent" ? [] : (teardown?.ownership ?? []);
+  if (input.plan !== undefined && recorded === undefined) {
+    const otherProviders = (yield* providers.list).filter((provider) => provider !== input.plan?.provider);
+    // Do not enumerate native resources until every provider the scanner could use has been checked.
+    for (const provider of otherProviders) {
+      const receipt = yield* providers.readAppliedPlanStrict({ id, provider });
+      if (receipt === undefined) continue;
+      if (recorded !== undefined)
+        return yield* ambiguousAppPlacement(
+          { kind: "scratch", id, root: input.lookupRoot },
+          input.lookupRoot,
+          [recorded.provider, provider],
+        );
+      recorded = receipt;
+      expectedProvider = provider;
+    }
+    if (recorded === undefined) {
+      const hints: ResourceOwnership[] = [];
+      for (const provider of [input.plan.provider, ...otherProviders]) {
+        const targeted = yield* providers.resourceOwnership?.(provider, input.lookupRoot) ??
+          Effect.succeed(undefined);
+        if (targeted === undefined) continue;
+        const mismatch = ownershipMismatch(targeted, provider, input.lookupRoot);
+        if (mismatch !== undefined) return yield* mismatch;
+        if (targeted.appIds.includes(id)) hints.push(targeted);
+      }
+      ownership = hints;
+    }
+  }
+  if (
+    recorded !== undefined &&
+    (recorded.id !== id ||
+      decodeScratchExtension(recorded)?.id !== id ||
+      recorded.provider !== expectedProvider ||
+      planAppIdentity(recorded).appRoot !== input.lookupRoot)
+  )
+    return yield* new ScratchAppError({
+      operation: "destroy",
+      message: "The applied scratch receipt belongs to a different provider or workspace root.",
+      remediation: "Restore the matching scratch workspace record before retrying.",
+    });
+  return {
+    plan: recorded !== undefined && recorded.provider !== plan?.provider ? recorded : plan,
+    recorded,
+    ownership,
+    inventoryOnly: recorded === undefined && (ownership.length > 0 || teardown?.kind === "owned"),
+  };
 });

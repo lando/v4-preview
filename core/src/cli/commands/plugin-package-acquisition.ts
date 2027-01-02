@@ -123,6 +123,7 @@ export const acquirePluginPackage = Effect.fn("PluginAdd.acquirePackage")(functi
     operation: PluginPackageOperationError["operation"],
     cause: unknown,
     remediation = "Correct the reported package acquisition failure and retry plugin installation.",
+    extra?: { readonly retryAfterMs?: number; readonly cause?: unknown },
   ) =>
     new PluginPackageOperationError({
       message: `Plugin package ${operation} failed for ${options.spec}.`,
@@ -132,9 +133,14 @@ export const acquirePluginPackage = Effect.fn("PluginAdd.acquirePackage")(functi
       cwd: pluginsRoot,
       detail: cause instanceof Error ? cause.message : String(cause),
       remediation,
+      ...(extra?.retryAfterMs === undefined ? {} : { retryAfterMs: extra.retryAfterMs }),
+      ...(extra?.cause === undefined ? {} : { cause: extra.cause }),
     });
   const mapSource = (phase: "resolve" | "materialize") => (error: SourceAcquisitionError) =>
-    failure(sourceOperation(error.kind, phase), error, error.remediation);
+    failure(sourceOperation(error.kind, phase), error, error.remediation, {
+      ...(error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }),
+      ...(error.cause === undefined ? {} : { cause: error.cause }),
+    });
   const stage = Effect.fnUntraced(function* (source: string, targetDir: string) {
     const { stagingRoot, createdPluginsRoot } = yield* Effect.tryPromise({
       try: async () => {

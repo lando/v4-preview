@@ -206,11 +206,19 @@ const configSelector = {
 };
 const configVerbs = {
   set: {
-    args: { ...configKey, value: Args.string({ description: "Value to set.", required: true }) },
+    args: {
+      ...configKey,
+      value: Args.string({ description: "Value to set; omit when using --value-file.", required: false }),
+    },
     flags: {
       type: Flags.string({
         description: "Value type for set; inferred from the config schema when omitted.",
         options: CONFIG_VALUE_TYPES,
+      }),
+      "value-file": Flags.string({
+        description:
+          "Read a nonempty set value from this file instead of the value argument; - reads stdin. Relative paths start in the invocation directory.",
+        allowEmpty: true,
       }),
       ...configDryRun,
     },
@@ -227,7 +235,24 @@ const localAppConfigFlag = Flags.boolean({
 });
 const appConfigVerbs = {
   ...configVerbs,
-  set: { ...configVerbs.set, flags: { ...configVerbs.set.flags, local: localAppConfigFlag } },
+  set: {
+    args: {
+      ...configVerbs.set.args,
+      key: Args.string({
+        description: "Dot-path key. Omit both arguments with --from-file.",
+        required: false,
+      }),
+    },
+    flags: {
+      ...configVerbs.set.flags,
+      "from-file": Flags.string({
+        description:
+          "Apply a YAML or JSON mapping of selectors to values in one write. Use - for stdin. Omit the key, value, --type and --value-file.",
+        allowEmpty: true,
+      }),
+      local: localAppConfigFlag,
+    },
+  },
   unset: { ...configVerbs.unset, flags: { ...configVerbs.unset.flags, local: localAppConfigFlag } },
 };
 
@@ -284,7 +309,7 @@ const configUmbrella = (verbs: ConfigVerbs) => ({
         : "Key selector for get/set/unset/describe.",
       required: false,
     }),
-    value: Args.string({ description: "Value for set.", required: false }),
+    value: Args.string({ description: "Value for set; omit when using --value-file.", required: false }),
   },
   flags: Object.fromEntries(Object.values(verbs).flatMap((verb) => Object.entries(verb.flags ?? {}))),
 });
@@ -462,7 +487,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "app:config:set",
     namespace: "app",
-    summary: "Set a value in the app's Landofile.",
+    summary: "Set a value or apply a mapping in the app's Landofile.",
     bootstrap: "plugins",
     topLevelAlias: false,
     ...appConfigVerbs.set,

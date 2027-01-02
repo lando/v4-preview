@@ -130,7 +130,9 @@ refuses those targets in a scratch event.
 If a start step fails, Lando removes the fork unless you passed
 `--keep-on-failure`. During teardown, `pre-destroy` and `pre-stop` run before
 Lando removes the containers. A failed step produces a warning and cleanup
-continues.
+continues. A destroy that only
+[forgets a record for another Podman store](./scratch-gc.mdx) stops nothing and
+runs none of these steps.
 
 A fork checks host steps against the source app's approvals. Approval given
 while starting a fork lasts only for that invocation. A later

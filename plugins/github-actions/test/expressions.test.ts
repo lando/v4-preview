@@ -10,7 +10,7 @@ import {
   validateExpression,
 } from "../src/language/expressions.ts";
 
-const source = { file: "ci.yml", line: 2 };
+const source = { file: "ci.yml", line: 2, column: 7 };
 const run = (text: string, context = new data.Dictionary()) =>
   Effect.runPromise(evaluateExpression(text, context, source));
 it.each([
@@ -78,35 +78,37 @@ interface CorpusCase {
   expr: string;
   contexts?: unknown;
   result?: { kind: string; value: unknown };
-  err?: { kind: string };
+  err?: { kind: "lexing" | "parsing" | "evaluation" };
   options?: { skip?: string[] };
 }
+const diagnosticCodes = {
+  lexing: "expression-syntax",
+  parsing: "expression-syntax",
+  evaluation: "expression-evaluation",
+} as const;
+const memoryCase = "syntax-errors.json memory-errors 0";
+const typescriptExclusions: Record<string, string | undefined> = {};
 const fixtures = new URL("./fixtures/actions-language/expressions/", import.meta.url);
 for (const file of readdirSync(fixtures).sort()) {
   const cases = JSON.parse(readFileSync(new URL(file, fixtures), "utf8")) as Record<string, CorpusCase[]>;
   for (const [name, rows] of Object.entries(cases))
     for (const [index, row] of rows.entries()) {
-      const title = `upstream ${file} ${name} ${index}`;
+      const id = `${file} ${name} ${index}`;
+      if (row.options?.skip?.includes("typescript")) typescriptExclusions[id] = row.err?.kind;
+      const title = `upstream ${id}`;
       it(title, async () => {
         const context =
           row.contexts === undefined
             ? new data.Dictionary()
             : (JSON.parse(JSON.stringify(row.contexts), data.reviver) as data.Dictionary);
         const result = await Effect.runPromise(Effect.result(evaluateExpression(row.expr, context, source)));
-        if (row.options?.skip?.includes("typescript")) {
-          // The upstream diagnostic is not a TypeScript oracle; Lando exposes
-          // a bounded syntax or resource-limit code instead.
-          const kind = row.err?.kind;
-          if (kind !== "parsing" && kind !== "evaluation")
-            throw new Error(`${title}: unknown TypeScript exclusion category ${kind}`);
-          expect(result).toMatchObject({
-            _tag: "Failure",
-            failure: { code: kind === "parsing" ? "expression-syntax" : "expression-limit" },
-          });
-          return;
-        }
         if (row.err !== undefined) {
+          const code = id === memoryCase ? "expression-limit" : diagnosticCodes[row.err.kind];
           expect(result._tag).toBe("Failure");
+          if (result._tag !== "Failure") return;
+          expect(result.failure._tag).toBe("LanguageError");
+          expect(result.failure.code).toBe(code);
+          expect(result.failure.source).toEqual(source);
           return;
         }
         expect(result._tag).toBe("Success");
@@ -118,6 +120,19 @@ for (const file of readdirSync(fixtures).sort()) {
       });
     }
 }
+
+it("accounts for every upstream TypeScript exclusion exercised by the adapter", () => {
+  expect(typescriptExclusions).toStrictEqual({
+    // Lando bounds repeated format expansion instead of relying on runner memory accounting.
+    [memoryCase]: "evaluation",
+    // Unknown env on lines 2–5 uses the normal syntax code and caller source.
+    // Upstream offsets within multiline expressions are outside the adapter contract.
+    "syntax-errors.json parsing-errors 25": "parsing",
+    "syntax-errors.json parsing-errors 26": "parsing",
+    "syntax-errors.json parsing-errors 27": "parsing",
+    "syntax-errors.json parsing-errors 28": "parsing",
+  });
+});
 
 it("admits plain values without invoking accessors and preserves shared identity", () => {
   let reads = 0;

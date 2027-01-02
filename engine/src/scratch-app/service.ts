@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { migrateAppliedPlan } from "@lando/container-runtime/applied-state";
+import { withAppStorageActivation } from "@lando/container-runtime/provider-assembly";
 import { folderAppName, landofileNameSource } from "@lando/landofile/app-name";
 import type { DesiredAppTarget, UserAppResolution } from "@lando/landofile/app-resolution";
 import { OperationDiscovery, discoveryCwd, withDiscoveryCwd } from "@lando/landofile/operation-discovery";
@@ -13,9 +14,7 @@ import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import {
   AppPlacementError,
-  type DebuggerHostUnavailableError,
   type LandofileVersionConstraintError,
-  type RouteUrlBindingError,
   ScratchAppError,
   type ScratchAppNotFoundError,
   ScratchSourceUnresolvedError,
@@ -76,6 +75,7 @@ import {
 } from "@lando/sdk/services";
 import { Context, DateTime, Effect, Layer, Option, Predicate, Schema, type Scope } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
+import { isAdmissionError } from "../execution/admission.ts";
 import { globalCreateProviderId } from "../global-app/placement.ts";
 import { loadScratchLandofileFile, makeEngineUserAppResolution } from "../landofile/app-resolution.ts";
 import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
@@ -162,7 +162,7 @@ import { openScratchPlan } from "./plan.ts";
 import { resolveScratchReference, sanitizeScratchBase, scratchAppNotFoundError } from "./reference.ts";
 import { ScratchRegistry, type ScratchRegistryEntry, makeScratchRegistry } from "./registry.ts";
 import { scratchRetainedError } from "./retained-resources.ts";
-import { applyScratchStartup } from "./startup.ts";
+import { type ScratchPlanAdmission, applyScratchStartup } from "./startup.ts";
 
 export { scratchProjectRoot } from "./identity.ts";
 
@@ -555,7 +555,7 @@ interface PreparedScratchInput {
     {
       readonly landofile: LoadScopedLandofile;
       /** Check the desired and runtime plans. This must not prompt or grant new permissions. */
-      readonly admitPlan: (plan: AppPlan) => Effect.Effect<void, ScratchAppError>;
+      readonly admitPlan: ScratchPlanAdmission;
       readonly workspace?: AdmittedWorkspace;
     },
     ScratchAppError | LandofileVersionConstraintError
@@ -750,8 +750,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       readonly plan: AppPlan;
       readonly planCache: AbsolutePath;
       readonly landofile: LoadScopedLandofile;
-      readonly admitPlan?: (plan: AppPlan) => Effect.Effect<void, ScratchAppError>;
-      readonly admitWorkspacePlan?: (plan: AppPlan) => Effect.Effect<void, ScratchAppError>;
+      readonly admitPlan?: ScratchPlanAdmission;
     },
     recordPlan: (plan: AppPlan) => void,
     hooks: { readonly preStart: PreStartEvent; readonly inline: boolean },
@@ -790,52 +789,59 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
     )
       yield* preflightGlobalPlacement;
     const provider = yield* providerRegistry.select(markedPlan).pipe(
-      Effect.tap((selected) => requireOwningEngine(selected, "scratch", [placement.plan])),
+      Effect.tap((selected) =>
+        requireOwningEngine(selected, "scratch", [placement.plan], "before-preparation"),
+      ),
       Effect.flatMap(prepareProvider),
+      Effect.tap((prepared) => requireOwningEngine(prepared, "scratch", [placement.plan])),
       mapFailures((cause) =>
         cause instanceof AppPlacementError
           ? cause
           : scratchAppError("start", `Unable to select a provider for scratch app ${scratchId}.`, cause),
       ),
     );
-    yield* writeCachedPlan(planCache, markedPlan);
-    // The pre-start event can build and run one-off containers, so compensation must know the plan.
-    recordPlan(markedPlan);
-    if (request.admitWorkspacePlan !== undefined) yield* request.admitWorkspacePlan(markedPlan);
-    yield* runScratchStartStep(markedPlan, hooks.preStart, hooks.inline);
-    const { plan: certifiedPlan, certificates } = yield* prepareServiceCertificates(markedPlan).pipe(
-      Effect.provide(context),
-      mapFailures((cause) =>
-        scratchAppError(
-          "start",
-          `Unable to prepare certificates for scratch app ${scratchId}: ${cause.message}`,
-          cause,
-        ),
-      ),
-    );
-    const credentialChanges = yield* Effect.scopedWith(
+    const start = Effect.scopedWith(
       Effect.fnUntraced(function* (scope) {
+        yield* writeCachedPlan(planCache, markedPlan);
+        // A pre-start step can build or run a one-off. The plan locates durable ownership for compensation.
+        recordPlan(markedPlan);
+        if (admitPlan !== undefined) yield* admitPlan(markedPlan);
+        yield* runScratchStartStep(markedPlan, hooks.preStart, hooks.inline);
+        const { plan: certifiedPlan, certificates } = yield* prepareServiceCertificates(markedPlan).pipe(
+          Effect.provide(context),
+          mapFailures((cause) =>
+            scratchAppError(
+              "start",
+              `Unable to prepare certificates for scratch app ${scratchId}: ${cause.message}`,
+              cause,
+            ),
+          ),
+        );
         const secrets = makeSecretCheck({ provider, app: certifiedPlan, scope });
-        yield* secrets
-          .changed({ plan: projectDebuggerOverlay(certifiedPlan, preparedOverlays), afterStop: false })
-          .pipe(
-            Effect.provideService(EnvironmentValueResolver, environmentResolver),
-            Effect.provideService(StateStore, stateStore),
-            Effect.provideService(PathsService, configuredPaths),
+        const preview = projectDebuggerOverlay(certifiedPlan, preparedOverlays);
+        if (admitPlan !== undefined) yield* admitPlan(preview);
+        yield* secrets.changed({ plan: preview, afterStop: false }).pipe(
+          Effect.provideService(EnvironmentValueResolver, environmentResolver),
+          Effect.provideService(StateStore, stateStore),
+          Effect.provideService(PathsService, configuredPaths),
+          mapFailures((cause) =>
+            isAdmissionError(cause)
+              ? cause
+              : scratchAppError("start", `Unable to start scratch app ${scratchId}.`, cause),
+          ),
+        );
+        let builtPlan = certifiedPlan;
+        if (Option.isSome(buildOrchestrator)) {
+          if (admitPlan !== undefined) yield* admitPlan(certifiedPlan);
+          builtPlan = yield* withBuildProvider(buildOrchestrator.value.build(certifiedPlan), provider).pipe(
+            Effect.map((built) => built.plan),
             mapFailures((cause) =>
-              scratchAppError("start", `Unable to start scratch app ${scratchId}.`, cause),
+              isAdmissionError(cause)
+                ? cause
+                : scratchAppError("start", `Unable to build scratch app ${scratchId}.`, cause),
             ),
           );
-        const builtPlan = yield* Option.match(buildOrchestrator, {
-          onNone: () => Effect.succeed(certifiedPlan),
-          onSome: (orchestrator) =>
-            withBuildProvider(orchestrator.build(certifiedPlan), provider).pipe(
-              Effect.map((built) => built.plan),
-              mapFailures((cause) =>
-                scratchAppError("start", `Unable to build scratch app ${scratchId}.`, cause),
-              ),
-            ),
-        });
+        }
         if (admitPlan !== undefined) yield* admitPlan(builtPlan);
         const environment = secrets.session();
         return yield* applyScratchStartup(
@@ -845,10 +851,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
             certificates,
             preparedOverlays,
             ...(environment === undefined ? {} : { environment }),
-            ...(admitPlan === undefined ? {} : { admitRuntimePlan: admitPlan }),
-            ...(request.admitWorkspacePlan === undefined
-              ? {}
-              : { admitWorkspacePlan: request.admitWorkspacePlan }),
+            ...(admitPlan === undefined ? {} : { admitPlan }),
             ...(landofileRouter === undefined ? {} : { landofileRouter }),
             ...(placement.plan === undefined ? {} : { volumeBaseline: placement.plan }),
           },
@@ -861,6 +864,15 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         ).pipe(Effect.provide(admissionContext), Effect.provideService(RouterService, router));
       }),
     );
+    const credentialChanges =
+      placement.plan !== undefined
+        ? yield* start
+        : yield* withAppStorageActivation(provider, markedPlan, Effect.exit(start)).pipe(
+            mapFailures((cause) =>
+              scratchAppError("start", `Unable to verify storage for scratch app ${scratchId}.`, cause),
+            ),
+            Effect.flatten,
+          );
     return {
       id: scratchId,
       app: { kind: "scratch", id: scratchId, root: markedPlan.root },
@@ -880,7 +892,9 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
   const runScratchStartStep = (plan: AppPlan, event: PreStartEvent | PostStartEvent, inline: boolean) => {
     const run = runAppEvent(plan, event._tag, event);
     return (inline ? run.pipe(Effect.provideService(InlineScratchInvocation, plan)) : run).pipe(
-      mapFailures((cause) => scratchAppError("start", cause.message, cause, cause.remediation)),
+      mapFailures((cause) =>
+        isAdmissionError(cause) ? cause : scratchAppError("start", cause.message, cause, cause.remediation),
+      ),
     );
   };
 
@@ -941,6 +955,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         );
         const postStart = PostStartEvent.make({ ...start, timestamp: DateTime.nowUnsafe() });
         yield* publishAcquisitionEvent(postStart);
+        if (startup.admitPlan !== undefined) yield* startup.admitPlan(startup.plan);
         yield* runScratchStartStep(startup.plan, postStart, inline);
         yield* publishAcquisitionEvent(
           PostScratchStartEvent.make({ ...planned, timestamp: DateTime.nowUnsafe() }),
@@ -976,7 +991,9 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         const { appRoot } = yield* resolveAppIdentity(root).pipe(
           mapFailures((cause) => scratchAppError("materialize", cause.message, cause)),
         );
+        const pinnedManaged = yield* pinScratchForkRoot(appRoot);
         const prepared = yield* input.prepare({ id, root: appRoot });
+        yield* pinnedManaged.verify;
         if (
           prepared.landofile.context.appRoot !== appRoot ||
           provenanceOf(prepared.landofile)?.appRoot !== appRoot
@@ -994,7 +1011,6 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
             undefined,
           );
         const workspace = prepared.workspace;
-        const pinnedManaged = workspace === undefined ? undefined : yield* pinScratchForkRoot(appRoot);
         const placement =
           workspace === undefined ? undefined : yield* placeScratchConfigWorkspace(plan, workspace.root);
         const final = yield* finalizeScratchPlan(
@@ -1003,18 +1019,13 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
           projectIdentity(prepared.landofile, appRoot),
           {},
         ).pipe(Effect.provide(context));
-        const admitWorkspacePlan =
-          workspace === undefined || placement === undefined || pinnedManaged === undefined
-            ? undefined
-            : (candidate: AppPlan) =>
-                placement
-                  .admit(candidate)
-                  .pipe(
-                    Effect.andThen(pinnedManaged.verify),
-                    Effect.andThen(prepared.admitPlan(candidate)),
-                    Effect.andThen(workspace.verify),
-                  );
-        const admitPlan = admitWorkspacePlan ?? prepared.admitPlan;
+        const admitPlan = Effect.fnUntraced(function* (candidate: AppPlan) {
+          yield* pinnedManaged.verify;
+          if (placement !== undefined) yield* placement.admit(candidate);
+          yield* prepared.admitPlan(candidate);
+          if (workspace !== undefined) yield* workspace.verify;
+          yield* pinnedManaged.verify;
+        });
         yield* admitPlan(final);
         yield* requireScratchStartApproval(final).pipe(
           mapFailures((cause) => scratchAppError("start", cause.message, cause, cause.remediation)),
@@ -1026,7 +1037,6 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
           planCache,
           landofile: prepared.landofile,
           admitPlan,
-          ...(admitWorkspacePlan === undefined ? {} : { admitWorkspacePlan }),
         };
       }),
     );
@@ -1536,12 +1546,7 @@ export const acquireScratchAppWithPlan = Effect.fn("ScratchAppService.acquireScr
   input: ScratchAcquireInput,
 ): Effect.fn.Return<
   { readonly handle: ScratchHandle; readonly plan: AppPlan },
-  | ScratchSourceUnresolvedError
-  | RouteUrlBindingError
-  | ScratchAppError
-  | AppPlacementError
-  | DebuggerHostUnavailableError
-  | LandofileVersionConstraintError,
+  ScratchAcquireError,
   ScratchAppService | StateStore | Scope.Scope
 > {
   const service = yield* ScratchAppService;

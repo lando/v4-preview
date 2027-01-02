@@ -3,7 +3,13 @@ import { mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProviderUnavailableError } from "@lando/core/errors";
-import { type AppPlan, type ProviderCapabilities, ProviderId } from "@lando/core/schema";
+import {
+  type AppPlan,
+  type AppPlanBase,
+  type ProviderCapabilities,
+  ProviderId,
+  planAppIdentity,
+} from "@lando/core/schema";
 import {
   EventService,
   type LandoEvent,
@@ -158,8 +164,28 @@ const makeRecordingLayer = (
     readonly apply?: RuntimeProviderShape["apply"];
     readonly inspect?: RuntimeProviderShape["inspect"];
     readonly events?: LandoEvent[];
+    readonly cleanedPartial?: string[];
   } = {},
 ) => {
+  let partiallyApplied: AppPlanBase | undefined;
+  const beginApply: RuntimeProviderShape["apply"] =
+    options.apply ??
+    ((plan) =>
+      Effect.sync(() => appliedPlans.push(plan)).pipe(
+        Effect.andThen(
+          options.failApply === true
+            ? Effect.fail(
+                new ProviderUnavailableError({
+                  providerId: String(providerId),
+                  operation: "apply",
+                  message: "injected apply failure",
+                  remediation:
+                    "Install or start the selected runtime provider and confirm it can perform `apply`.",
+                }),
+              )
+            : Effect.succeed({ changed: true }),
+        ),
+      ));
   const provider: RuntimeProviderShape = RuntimeProvider.of({
     ...TestRuntimeProvider,
     id: String(providerId),
@@ -175,24 +201,31 @@ const makeRecordingLayer = (
     pullArtifact: () => die("pullArtifact"),
     removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
     listArtifacts: () => Effect.succeed([]),
-    apply:
-      options.apply ??
-      ((plan) =>
-        Effect.sync(() => appliedPlans.push(plan)).pipe(
-          Effect.andThen(
-            options.failApply === true
-              ? Effect.fail(
-                  new ProviderUnavailableError({
-                    providerId: String(providerId),
-                    operation: "apply",
-                    message: "injected apply failure",
-                    remediation:
-                      "Install or start the selected runtime provider and confirm it can perform `apply`.",
-                  }),
-                )
-              : Effect.succeed({ changed: true }),
-          ),
-        )),
+    apply: (plan, applyOptions) =>
+      Effect.sync(() => {
+        partiallyApplied = plan;
+      }).pipe(
+        Effect.andThen(() => beginApply(plan, applyOptions)),
+        Effect.tap(() =>
+          Effect.sync(() => {
+            partiallyApplied = undefined;
+          }),
+        ),
+      ),
+    cleanupOwnedResources: (root, cleanup) =>
+      Effect.sync(() => {
+        const plan = partiallyApplied;
+        if (
+          plan === undefined ||
+          planAppIdentity(plan).appRoot !== root ||
+          !cleanup.appIds?.includes(plan.id) ||
+          !cleanup.volumes
+        )
+          return { servicesRemoved: [], networksRemoved: 0, volumesRemoved: { data: 0, cache: 0 } };
+        options.cleanedPartial?.push(plan.id);
+        partiallyApplied = undefined;
+        return { servicesRemoved: [], networksRemoved: 1, volumesRemoved: { data: 0, cache: 0 } };
+      }),
     restart: () => die("restart"),
     waitForExit: () => Effect.succeed({ exitCode: 0 }),
     bringDown: (target, options) =>
@@ -225,7 +258,17 @@ const makeRecordingLayer = (
   const plannerLive = AppPlannerLayer.layer.pipe(
     Layer.provide(Layer.mergeAll(pluginRegistryLive, AppCacheService.layer, LandoConfigService.layer)),
   );
-  const { registryLayer: registryLive, admissionLayer } = scratchGlobalAdmissionFixture(provider);
+  const { registryLayer: registryLive, admissionLayer } = scratchGlobalAdmissionFixture(
+    provider,
+    (id, root) =>
+      Effect.sync(() => {
+        const plan = partiallyApplied;
+        if (plan === undefined || plan.provider !== id) return undefined;
+        const identity = planAppIdentity(plan);
+        if (identity.appRoot !== root) return undefined;
+        return { ...identity, providerId: id, appIds: [plan.id] };
+      }),
+  );
   const scratchDeps = Layer.mergeAll(
     stateStoreLayer,
     admissionLayer,
@@ -304,6 +347,7 @@ describe("ScratchAppServiceLayer.layer scope-bound finalizer", () => {
     await withTempProject(async () => {
       const appliedPlans: AppPlan[] = [];
       const destroyCalls: DestroyCall[] = [];
+      const cleanedPartial: string[] = [];
       const created = Deferred.makeUnsafe<void>();
       const exit = await Effect.runPromise(
         Effect.gen(function* () {
@@ -317,6 +361,7 @@ describe("ScratchAppServiceLayer.layer scope-bound finalizer", () => {
         }).pipe(
           Effect.provide(
             makeRecordingLayer(appliedPlans, destroyCalls, {
+              cleanedPartial,
               apply: (plan) =>
                 Effect.sync(() => {
                   appliedPlans.push(plan);
@@ -327,12 +372,13 @@ describe("ScratchAppServiceLayer.layer scope-bound finalizer", () => {
       );
       expect(Exit.hasInterrupts(exit)).toBe(true);
       expect(appliedPlans).toHaveLength(1);
-      expect(destroyCalls).toHaveLength(keepOnFailure ? 0 : 3);
-      expect(
-        await directoryExists(
-          join(process.env.LANDO_USER_DATA_ROOT ?? "", "scratch", String(appliedPlans[0]?.id)),
-        ),
-      ).toBe(keepOnFailure);
+      const [plan] = appliedPlans;
+      if (plan === undefined) throw new TypeError("Expected a partial scratch apply");
+      expect(destroyCalls).toEqual([]);
+      expect(cleanedPartial).toEqual(keepOnFailure ? [] : [plan.id]);
+      expect(await directoryExists(join(process.env.LANDO_USER_DATA_ROOT ?? "", "scratch", plan.id))).toBe(
+        keepOnFailure,
+      );
     });
   });
 
@@ -422,6 +468,7 @@ describe("ScratchAppServiceLayer.layer scope-bound finalizer", () => {
     await withTempProject(async () => {
       const appliedPlans: AppPlan[] = [];
       const destroyCalls: DestroyCall[] = [];
+      const cleanedPartial: string[] = [];
       const retained = await Effect.runPromise(
         Effect.gen(function* () {
           const service = yield* ScratchAppService;
@@ -435,17 +482,20 @@ describe("ScratchAppServiceLayer.layer scope-bound finalizer", () => {
           ).pipe(Effect.result);
           const entries = yield* registry.list();
           return { outcome, entries };
-        }).pipe(Effect.provide(makeRecordingLayer(appliedPlans, destroyCalls, { failApply: true }))),
+        }).pipe(
+          Effect.provide(makeRecordingLayer(appliedPlans, destroyCalls, { failApply: true, cleanedPartial })),
+        ),
       );
 
       expect(retained.outcome._tag).toBe("Failure");
       expect(retained.entries).toHaveLength(keepOnFailure ? 1 : 0);
-      expect(destroyCalls).toHaveLength(keepOnFailure ? 0 : 3);
-      expect(
-        await directoryExists(
-          join(process.env.LANDO_USER_DATA_ROOT ?? "", "scratch", String(appliedPlans[0]?.id)),
-        ),
-      ).toBe(keepOnFailure);
+      const [plan] = appliedPlans;
+      if (plan === undefined) throw new TypeError("Expected a partial scratch apply");
+      expect(destroyCalls).toEqual([]);
+      expect(cleanedPartial).toEqual(keepOnFailure ? [] : [plan.id]);
+      expect(await directoryExists(join(process.env.LANDO_USER_DATA_ROOT ?? "", "scratch", plan.id))).toBe(
+        keepOnFailure,
+      );
     });
   });
 

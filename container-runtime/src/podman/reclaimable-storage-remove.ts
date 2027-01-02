@@ -17,6 +17,11 @@ import {
   realTags,
   sendRequest,
 } from "./reclaimable-storage-model.ts";
+import { PODMAN_STORAGE_IDENTITY_VOLUME } from "./storage-identity.ts";
+
+const isReservedVolume = (item: ReclaimableStorageItem): boolean =>
+  item.kind === "anonymous-volume" &&
+  (item.id === PODMAN_STORAGE_IDENTITY_VOLUME || item.name === PODMAN_STORAGE_IDENTITY_VOLUME);
 
 const failedOutcome = (
   ctx: ProviderErrorContext,
@@ -238,7 +243,11 @@ export const removePodmanReclaimableStorage = Effect.fn("PodmanReclaimableStorag
 > {
   if (api.request === undefined) return yield* Effect.fail(missingApi(ctx, REMOVE_OPERATION));
   const volumes = [
-    ...new Set(items.filter((item) => item.kind === "anonymous-volume").map((item) => item.id)),
+    ...new Set(
+      items
+        .filter((item) => item.kind === "anonymous-volume" && !isReservedVolume(item))
+        .map((item) => item.id),
+    ),
   ];
   const images = [...new Set(items.filter((item) => item.kind === "untagged-image").map((item) => item.id))];
   const volumeOutcomes = yield* Effect.forEach(
@@ -259,6 +268,13 @@ export const removePodmanReclaimableStorage = Effect.fn("PodmanReclaimableStorag
   for (const outcome of volumeOutcomes) byKey.set(`${outcome.kind}:${outcome.id}`, outcome);
   for (const [id, outcome] of imageOutcomes) byKey.set(`${outcome.kind}:${id}`, outcome);
   return items.map((item) => {
+    if (isReservedVolume(item))
+      return {
+        kind: item.kind,
+        id: item.id,
+        outcome: "changed",
+        reason: "Podman storage identity metadata is reserved.",
+      };
     const key = `${item.kind}:${item.id}`;
     const outcome = byKey.get(key);
     if (outcome !== undefined) return outcome;

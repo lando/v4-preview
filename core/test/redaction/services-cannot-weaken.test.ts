@@ -140,6 +140,7 @@ describe("audited services compose canonical redaction", () => {
       expect(Option.isSome(failure)).toBe(true);
       if (!Option.isSome(failure)) throw new Error("expected ShellExecError failure");
       expect(failure.value).toBeInstanceOf(ShellExecError);
+      if (!(failure.value instanceof ShellExecError)) throw failure.value;
       const error = failure.value;
 
       assertFixtureSecretsGone(JSON.stringify(events));

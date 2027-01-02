@@ -33,7 +33,7 @@ afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-test("sends GET /libpod/info once per command scope and re-queries on a new scope", async () => {
+test("reads info and the identity marker once per Podman selection scope", async () => {
   if (process.platform === "win32") return;
 
   // Given a real Unix socket answering Podman's /libpod/info and counting requests.
@@ -41,19 +41,34 @@ test("sends GET /libpod/info once per command scope and re-queries on a new scop
   tempDirs.push(dir);
   const socketPath = join(dir, "podman.sock");
   let infoRequests = 0;
-  let graphRoot = "/var/lib/containers/storage-v1";
+  let markerRequests = 0;
+  let markerUuid = "c58cacbb-4dbe-4f0b-bd86-8dc9bf9a390c";
   const server = createServer((socket) => {
     let buffer = "";
     socket.on("data", (chunk) => {
       buffer += chunk.toString("latin1");
       if (!buffer.includes("\r\n\r\n")) return;
       const firstLine = buffer.slice(0, buffer.indexOf("\r\n"));
-      if (firstLine.includes("/libpod/info")) infoRequests += 1;
-      const body = JSON.stringify({
-        version: { Version: "6.0.2" },
-        host: { arch: "amd64", hostname: "bench-host", security: { rootless: true } },
-        store: { graphRoot },
-      });
+      let body: string;
+      if (firstLine.includes("/libpod/info")) {
+        infoRequests += 1;
+        body = JSON.stringify({
+          version: { Version: "6.0.2" },
+          host: { arch: "amd64", hostname: "bench-host", security: { rootless: true } },
+          store: { graphRoot: "/var/lib/containers/storage" },
+        });
+      } else if (/^GET \S*\/volumes\/lando-storage-identity-v1 /u.test(firstLine)) {
+        markerRequests += 1;
+        body = JSON.stringify({
+          Name: "lando-storage-identity-v1",
+          Driver: "local",
+          Options: {},
+          Labels: { "dev.lando.storage-identity-version": "1", "dev.lando.storage-identity": markerUuid },
+        });
+      } else {
+        socket.end("HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return;
+      }
       socket.end(
         `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`,
       );
@@ -188,10 +203,11 @@ test("sends GET /libpod/info once per command scope and re-queries on a new scop
               first: first.engineIdentity?.fingerprint,
               fifth: fifth.engineIdentity?.fingerprint,
               requestsAfterFirstScope: infoRequests,
+              markerRequestsAfterFirstScope: markerRequests,
             };
           }),
         );
-        graphRoot = "/var/lib/containers/storage-v2";
+        markerUuid = "32f5a63e-1ffc-40ec-9823-52c4bdb13531";
         const secondScope = yield* withOperationScope(
           Effect.gen(function* () {
             const next = yield* registry.select(providerId);
@@ -199,6 +215,7 @@ test("sends GET /libpod/info once per command scope and re-queries on a new scop
             return {
               next: next.engineIdentity?.fingerprint,
               requestsAfterSecondScope: infoRequests,
+              markerRequestsAfterSecondScope: markerRequests,
             };
           }),
         );
@@ -208,9 +225,11 @@ test("sends GET /libpod/info once per command scope and re-queries on a new scop
 
     // Then the first scope issued exactly one GET /libpod/info, and the second scope observed the restarted engine.
     expect(result.firstScope.requestsAfterFirstScope).toBe(1);
+    expect(result.firstScope.markerRequestsAfterFirstScope).toBe(1);
     expect(result.firstScope.first).toBeDefined();
     expect(result.firstScope.fifth).toBe(result.firstScope.first);
     expect(result.secondScope.requestsAfterSecondScope).toBe(2);
+    expect(result.secondScope.markerRequestsAfterSecondScope).toBe(2);
     expect(result.secondScope.next).toBeDefined();
     expect(result.secondScope.next).not.toBe(result.firstScope.first);
   } finally {

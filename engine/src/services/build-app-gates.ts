@@ -1,7 +1,9 @@
 import type { ScheduleOutcome } from "@lando/container-runtime/dependency-schedule";
 import { observeTcpListener } from "@lando/container-runtime/listener-observation";
 import { type ListenerObservation, effectiveReadiness } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
+import type { AdmissionError } from "../execution/admission.ts";
+import { admissionAwareResult } from "../lifecycle/failure-compensation.ts";
 import { makeHealthcheckRunner } from "../subsystems/healthcheck/runner-factory.ts";
 import type { AppNode } from "./build-app-graph.ts";
 import type { AppBuildInput } from "./build-app-step-runner.ts";
@@ -15,7 +17,7 @@ export const runAppBuildGate = (
   input: AppBuildInput,
   gate: Extract<AppNode, { readonly _tag: "gate" }>,
   signal?: AbortSignal,
-): Effect.Effect<AppBuildGateResult> => {
+): Effect.Effect<AppBuildGateResult, AdmissionError> => {
   const service = gate.service;
   switch (gate.condition) {
     case "service_started":
@@ -32,9 +34,10 @@ export const runAppBuildGate = (
       })
         .run(readiness, input.plan.id, service, input.plan)
         .pipe(
-          Effect.catch(() => Effect.succeed({ healthy: false })),
+          admissionAwareResult,
           Effect.flatMap((result): Effect.Effect<AppBuildGateResult> => {
-            if (result.healthy) return Effect.succeed({ outcome: "succeeded" });
+            if (Result.isSuccess(result) && result.success.healthy)
+              return Effect.succeed({ outcome: "succeeded" });
             return observeTcpListener(candidate, (command) =>
               input.provider.execStream({ app: input.plan.id, service, plan: input.plan }, command),
             ).pipe(

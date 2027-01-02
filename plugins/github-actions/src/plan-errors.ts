@@ -1,5 +1,7 @@
 import { Schema } from "effect";
 
+import type { LanguageSource } from "./language/errors.ts";
+
 const message = "GitHub Actions planning could not start.";
 const reasons = [
   "invalid-options",
@@ -97,5 +99,14 @@ export const planError = (
     readonly axes?: readonly string[];
     readonly assumption?: string;
   } = {},
+  source?: LanguageSource,
 ): GithubActionsPlanError =>
-  new GithubActionsPlanError({ message, reason, remediation: remedies[reason], ...details });
+  new GithubActionsPlanError({
+    message,
+    reason,
+    remediation:
+      source?.line === undefined || source.column === undefined
+        ? remedies[reason]
+        : `At ${source.file}:${source.line}:${source.column}. ${remedies[reason]}`,
+    ...details,
+  });

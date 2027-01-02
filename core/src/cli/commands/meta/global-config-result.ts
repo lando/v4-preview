@@ -45,7 +45,6 @@ export const GlobalConfigWriteResultSchema = Schema.Union([
     subcommand: Schema.Literal("set"),
     affectedPaths: ConfigAffectedPaths,
     key: Schema.String,
-    value: Schema.Unknown.annotate(selectedValue),
     ...writeReceipt,
   }),
   Schema.Struct({

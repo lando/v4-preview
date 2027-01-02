@@ -778,7 +778,6 @@ const surfaces: ReadonlyArray<{
           file: "/tmp/demo/lando.yml",
           subcommand: "set",
           key: "name",
-          value: "demo",
           changed: true,
           editSavedLabel: "Landofile",
         },

@@ -1,4 +1,5 @@
 // allow: SIZE_OK — one purge plan/cleanup coordinator keeps preflight, sweep, and private reset ordering in one seam.
+import { engineIdentityId } from "@lando/container-runtime/engine-identity";
 import { describeEngineClaim, groupClaimsByEngine } from "@lando/container-runtime/purge-placement";
 import { makeLandoPaths, normalizeHostPlatform } from "@lando/paths";
 import {
@@ -95,7 +96,7 @@ const forgottenNote = (result: ProviderPurgeResult): readonly string[] =>
   result.forgotten === undefined || result.forgotten.length === 0
     ? []
     : [
-        `Forgot Lando's records for ${result.forgotten.map((entry) => `${entry.endpoint} (${entry.engine.slice(0, 12)})`).join(", ")}; the waiver itself removed nothing there.`,
+        `Forgot Lando's records for ${result.forgotten.map(({ engine, endpoint }) => `${endpoint} (${engineIdentityId({ fingerprint: engine, endpoint })})`).join(", ")}; the waiver itself removed nothing there.`,
       ];
 
 const claimDetail = (claims: ReadonlyArray<ProviderPurgeClaim>, providerId: string): readonly string[] =>

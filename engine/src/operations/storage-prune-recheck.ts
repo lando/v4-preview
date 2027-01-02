@@ -23,6 +23,15 @@ export type RemovedContainer = StoragePruneResult["containersRemoved"][number] &
   readonly holderName: string;
 };
 
+export const unprovenPruneEngine = ({
+  store: { name, scope },
+}: Candidate): Extract<PendingSkip, { reason: "unproven" }> => ({
+  store: name,
+  scope,
+  reason: "unproven",
+  detail: "the storage engine identity could not be reverified",
+});
+
 /** A prior approved removal can release multiple volumes in this same locked execution. */
 export const releaseCandidate = Effect.fnUntraced(function* (
   owner: StorageOwner,
@@ -33,6 +42,8 @@ export const releaseCandidate = Effect.fnUntraced(function* (
   const reported = { store: candidate.store.name, scope: candidate.store.scope };
   const keep = (skip: PendingSkip) => ({ kind: "skipped", skip }) as const;
   const changed = keep({ ...reported, reason: "not-approved" });
+  if ((yield* owningEngine(provider)) !== candidate.identity.engine)
+    return keep(unprovenPruneEngine(candidate));
   const engine = yield* volumeRemovalEngine(provider.id, candidate.identity);
   const proof = yield* proveOwnedVolume({ plan, store: candidate.store, provider }).pipe(engine.observe);
   switch (proof.kind) {
@@ -55,7 +66,7 @@ export const releaseCandidate = Effect.fnUntraced(function* (
     default:
       return proof satisfies never;
   }
-  const frozen = frozenIdentity(owningEngine(provider), proof.identity, candidate.identity.containers);
+  const frozen = frozenIdentity(candidate.identity.engine, proof.identity, candidate.identity.containers);
   if (
     approvalToken(frozen) !== approvalToken(candidate.identity) ||
     Object.hasOwn(proof.labels, AGENT_SESSION_LABEL)
@@ -92,6 +103,8 @@ export const releaseCandidate = Effect.fnUntraced(function* (
   const events = yield* EventService;
   const holderNames = new Map(holders.map(({ id, name }) => [id, name]));
   for (const [container, observation] of leftovers) {
+    if ((yield* owningEngine(provider)) !== candidate.identity.engine)
+      return keep(unprovenPruneEngine(candidate));
     const result = yield* removeObservedService(provider, observation, {
       app,
       events,

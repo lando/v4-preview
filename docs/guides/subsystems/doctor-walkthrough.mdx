@@ -466,9 +466,9 @@ lando info
 
 That finishes the attempt with its existing sync sessions and history. `lando restart` and `lando rebuild` finish it first too, then do their own work.
 
-`lando stop` and `lando destroy` work from any phase, as long as Lando can verify the attempt's sessions and sync targets belong to this app and safely recover pending file changes. Stop pauses the sessions and keeps the attempt for the next start. Destroy syncs each session's pending changes back to the project, then discards the attempt's sync sessions and sync targets. **Destroy also deletes the app's named data volumes by default.** Use `lando destroy --keep-data` to keep them.
+`lando stop` and `lando destroy` work from any phase, as long as Lando can verify the attempt's sessions, sync targets, and storage belong to this app and safely recover pending file changes. Stop pauses the sessions and keeps the attempt for the next start. Destroy syncs each session's pending changes back to the project, then discards the attempt's sync sessions and sync targets. **Destroy also deletes the app's named data volumes by default.** Use `lando destroy --keep-data` to keep them.
 
-Lando refuses to continue in five cases:
+Lando refuses to continue in these cases:
 
 | Refusal | What to do |
 | --- | --- |
@@ -477,6 +477,8 @@ Lando refuses to continue in five cases:
 | A sync session stopped itself because the project folder or its copy in the volume was emptied, deleted, or replaced | Keep the app's volumes: they may hold the only copy of some files. Lando has deleted nothing, and can't restart such a session yet. See [When sync stops itself](../setup/file-sync-mutagen.mdx#when-sync-stops-itself). |
 | You named different services with `-s` while services in the attempt were waiting for a build | Finish the attempt with `lando start`, or run `lando destroy --keep-data` before changing the selection. |
 | The engine lists a session Lando didn't record for this app | Lando leaves that session untouched. Inspect it, and clear it only once you know what owns it. |
+| On Windows with the managed `lando` provider, the Podman [storage marker](../setup/provider-selection.mdx#keep-the-podman-storage-marker) is missing, unreadable, or different from the one the attempt recorded | Keep the journal and the sync files. Reconnect to the original storage, then run `lando start`. A renamed host isn't this case: the same storage still passes. The same address, sync helper, or image doesn't prove the storage, and no destroy flag gets past the refusal. |
+| An older Lando recorded the attempt without its storage | Reconnecting can't prove which storage the attempt used. Keep the journal and the sync files. [Issue #4566](https://github.com/lando/v4-preview/issues/4566) tracks a recovery path. |
 
 Keep the journal file. It's what tells the next command which sessions and volumes belong to the attempt.
 Once the attempt finishes or its targets have been disposed of, Lando removes the
@@ -513,8 +515,9 @@ If the report says Lando cannot remove a provider's file-sync copies of a delete
 app yet, run `lando apps:gc --prune` without `--volumes`. Lando cleans up everything
 else selected by your flags and keeps data volumes, file-sync copies, and their
 ownership journals. Those copies keep appearing in doctor. Requesting `--volumes`
-for that root fails before deletion and tells you to rerun without it. This includes
-prepared file-sync targets on the bundled Windows provider.
+for that root fails before deletion and tells you to rerun without it. On Windows, the managed
+provider checks [which copies belong to the deleted project](../cli/everyday-commands.mdx#clean-up-after-deleting-an-app-folder)
+before removing them.
 
 For roots whose copies can be removed, **`--volumes` deletes data volumes and file-sync copies of app files, which may
 hold the only surviving copy.** Drop that flag to keep them. When you're ready

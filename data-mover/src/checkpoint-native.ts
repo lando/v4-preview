@@ -1,6 +1,9 @@
+import { isPodmanStorageIdentity } from "@lando/sdk/engine-placement";
+import { VolumeOperationError } from "@lando/sdk/errors";
 import { type SnapshotInfo, VolumeSnapshotInspection, type VolumeSnapshotRef } from "@lando/sdk/schema";
 import type { ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
+import { lacksPodmanSnapshotMarker, legacyPodmanSnapshotDetails } from "./snapshot-owner.ts";
 
 type NativeProvider = {
   readonly provider: RuntimeProviderShape;
@@ -15,20 +18,30 @@ export const planNativeProbe = Effect.fnUntraced(function* <E, R>(
   native: VolumeSnapshotRef,
   select: SelectNative<E, R>,
 ) {
+  const legacy = () =>
+    new VolumeOperationError({
+      providerId: native.provider,
+      operation: "inspectVolumeSnapshot",
+      ...legacyPodmanSnapshotDetails(info.id),
+    });
+  if (lacksPodmanSnapshotMarker(native)) return yield* legacy();
   if (native.digest !== info.digest || native.sizeBytes !== info.sizeBytes) return;
   const { provider, prepare } = yield* select(native);
   if (provider.id !== native.provider) return;
+  if (lacksPodmanSnapshotMarker(native, provider)) return yield* legacy();
   const { inspectVolumeSnapshot, listVolumeSnapshots } = provider;
   if (inspectVolumeSnapshot)
     return Effect.gen(function* () {
       yield* prepare;
       const observed = yield* inspectVolumeSnapshot.call(provider, native);
       if (!Schema.is(VolumeSnapshotInspection)(observed)) return;
+      if (isPodmanStorageIdentity(observed.engine) && !isPodmanStorageIdentity(native.engine))
+        return yield* legacy();
       if (native.engine && observed.engine.fingerprint !== native.engine.fingerprint) return;
       return observed;
     });
   // A listing can prove presence for an unbound third-party artifact, never engine identity or absence.
-  if (native.engine || native.provider === "lando" || !listVolumeSnapshots) return;
+  if (native.engine || !listVolumeSnapshots) return;
   return Effect.gen(function* () {
     yield* prepare;
     const artifacts = yield* listVolumeSnapshots.call(provider);

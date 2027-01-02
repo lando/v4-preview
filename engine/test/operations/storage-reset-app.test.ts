@@ -276,6 +276,39 @@ test("a confirmation whose volumes are unchanged under the lock resets them", as
   expect(await app.generation(dbStore)).not.toBe(before);
 });
 
+test("a reviewed reset cannot delete the same volume generation on a different Docker engine", async () => {
+  const provider = resetProvider();
+  const source = { endpoint: "/engine.sock", fingerprint: "original" };
+  let engineIdentity = source;
+  const app = fixture({
+    provider,
+    harness: {
+      selectProvider: () =>
+        Effect.sync(() => ({
+          ...provider,
+          id: String(desired.provider),
+          engineIdentity,
+        })),
+    },
+  });
+  await app.seed();
+  const before = await app.generation(dbStore);
+  const reviewed = await app.preview();
+  engineIdentity = { ...source, fingerprint: "replacement" };
+
+  const result = await Effect.runPromise(
+    Effect.result(
+      resetAppStorage(resetDb, app.target, undefined, { reviewed }).pipe(Effect.provide(app.layer)),
+    ),
+  );
+
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "ServiceStorageResetError", reason: "selection-changed" },
+  });
+  expect(await app.generation(dbStore)).toBe(before);
+});
+
 test("a preview that cannot establish a volume's presence refuses instead of treating it as absent", async () => {
   const provider = resetProvider();
   const app = fixture({

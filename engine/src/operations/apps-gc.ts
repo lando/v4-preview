@@ -1,5 +1,6 @@
 import { dataRootStateOf } from "@lando/container-runtime/data-root-state";
 import type { DestroyAppOptions } from "@lando/sdk/app";
+import { readCurrentEngine } from "@lando/sdk/engine-placement";
 import { BuiltImageCleanup, ProviderId } from "@lando/sdk/schema";
 import { FileSystem, PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
@@ -434,7 +435,21 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
       });
       continue;
     }
-    const reclaimed = yield* reclaimOrphanedRoot({ remove }, resources, paths.platform);
+    const reclaimed = yield* reclaimOrphanedRoot(
+      {
+        remove: (resource, stillOrphaned) =>
+          remove(
+            resource,
+            readCurrentEngine(selected.success).pipe(
+              Effect.flatMap((engine) =>
+                engine?.fingerprint === freshRow.engine.fingerprint ? stillOrphaned : Effect.succeed(false),
+              ),
+            ),
+          ),
+      },
+      resources,
+      paths.platform,
+    );
     orphans.push({
       dataRoot: freshRow.dataRoot,
       provider: freshRow.provider,

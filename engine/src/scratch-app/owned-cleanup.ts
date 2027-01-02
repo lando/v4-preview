@@ -1,19 +1,26 @@
 import { volumeRemovalEngine } from "@lando/container-runtime/volume-removal-engine";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
+import { isPodmanStorageIdentity } from "@lando/sdk/engine-placement";
 import { ScratchAppError } from "@lando/sdk/errors";
 import {
   AppId,
   type AppPlanBase,
+  type AppliedAppPlan,
+  type EngineIdentity,
+  type ProviderId,
   type ResourceOwnership,
   planAppIdentity,
   planDataId,
 } from "@lando/sdk/schema";
-import { type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
+import { RuntimeProviderRegistry, type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
 import { withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
 import { Effect, Option } from "effect";
 import { isGlobalCache, sameVolumeLocation } from "../lifecycle/volume-location.ts";
 import { settleAbsentVolume } from "../lifecycle/volume-removal.ts";
-import { prepareOwnedResourceCleanupFrom } from "../operations/owned-resource-teardown.ts";
+import { hasConnectedInventory } from "../operations/connected-inventory.ts";
+import { prepareOwnedResourceTeardown } from "../operations/owned-resource-teardown.ts";
+import { checkOwnedRecordsRetirement, unknownStorageRetirement } from "../operations/ownership-retirement.ts";
+import { ownershipMismatch } from "../providers/app-plan-identity.ts";
 
 const scratchCleanupError = (cause: unknown): ScratchAppError =>
   cause instanceof ScratchAppError
@@ -26,30 +33,6 @@ const scratchCleanupError = (cause: unknown): ScratchAppError =>
           causeRemediation(cause) ?? "Repair the provider or volume state, then run the same command again.",
       });
 
-// Shared caches outlive the scratch, so only its inventory member goes.
-const cleanupInventory = Effect.fnUntraced(function* (
-  ownership: ResourceOwnership,
-  ownerId: AppId,
-  keepVolumes: boolean,
-  explicit: boolean,
-) {
-  // Only an explicit scratch destroy decides another engine's records; a gc pass, a reap after a
-  // failed acquire, and poweroff all keep them, exactly as they keep a user app's.
-  const cleanup = yield* prepareOwnedResourceCleanupFrom(
-    [ownership],
-    ownership.appRoot,
-    {
-      volumes: !keepVolumes,
-      releaseCaches: true,
-    },
-    {
-      owner: { kind: "scratch", id: ownerId },
-      ...(explicit ? { forgetForeign: true } : {}),
-    },
-  );
-  return (yield* cleanup).skipped ?? [];
-});
-
 /** Returns what the provider left in place. */
 export const cleanupScratchOwnedState = Effect.fn("ScratchApp.cleanupOwnedState")(
   function* (input: {
@@ -58,23 +41,28 @@ export const cleanupScratchOwnedState = Effect.fn("ScratchApp.cleanupOwnedState"
     readonly keepVolumes: boolean;
     /** A `scratch:destroy` the user asked for, which owns another engine's records for this id. */
     readonly explicit: boolean;
+    readonly prepared?: Pick<Effect.Success<ReturnType<typeof prepareScratchInventory>>, "finish">;
   }) {
     const { plan, provider, keepVolumes, explicit } = input;
     const ownerRoot = plan.identity?.appRoot ?? plan.root;
-    const skipped =
-      provider.cleanupOwnedResources === undefined
-        ? []
-        : yield* cleanupInventory(
-            {
-              appRoot: ownerRoot,
-              ownerKey: planAppIdentity(plan).ownerKey,
-              providerId: plan.provider,
-              appIds: [plan.id],
-            },
-            plan.id,
+    const inventory =
+      input.prepared ??
+      (provider.cleanupOwnedResources === undefined
+        ? undefined
+        : yield* prepareScratchInventory({
+            id: plan.id,
             keepVolumes,
             explicit,
-          );
+            ownership: [
+              {
+                appRoot: ownerRoot,
+                ownerKey: planAppIdentity(plan).ownerKey,
+                providerId: plan.provider,
+                appIds: [plan.id],
+              },
+            ],
+          }));
+    const skipped = inventory === undefined ? [] : yield* inventory.finish;
     if (keepVolumes) return skipped;
     const store = yield* Effect.serviceOption(StateStore);
     if (Option.isNone(store)) return skipped;
@@ -116,11 +104,10 @@ export const cleanupScratchOwnedState = Effect.fn("ScratchApp.cleanupOwnedState"
 );
 
 /**
- * A planless teardown's only record of what a scratch still owns is its inventories; each is
- * cleaned up for that scratch id alone, even where it shares a root with another app. Returns what
- * the providers left in place.
+ * Each inventory is scoped to this scratch ID. Shared caches outlive it, and only explicit
+ * destroy may retire another engine's records. The orphan scanner must use that same decision.
  */
-export const cleanupScratchInventory = Effect.fn("ScratchApp.cleanupInventory")(
+export const prepareScratchInventory = Effect.fn("ScratchApp.prepareInventory")(
   function* (input: {
     readonly id: string;
     readonly ownership: ReadonlyArray<ResourceOwnership>;
@@ -129,10 +116,94 @@ export const cleanupScratchInventory = Effect.fn("ScratchApp.cleanupInventory")(
   }) {
     const id = AppId.make(input.id);
     const owned = input.ownership.filter((hints) => hints.appIds.includes(id));
-    const skipped = yield* Effect.forEach(owned, (hints) =>
-      cleanupInventory({ ...hints, appIds: [id] }, id, input.keepVolumes, input.explicit),
+    const prepared = yield* Effect.forEach(owned, (hints) =>
+      prepareOwnedResourceTeardown(
+        [{ ...hints, appIds: [id] }],
+        hints.appRoot,
+        { volumes: !input.keepVolumes, releaseCaches: true },
+        {
+          owner: { kind: "scratch", id },
+          ...(input.explicit ? { forgetForeign: true } : {}),
+        },
+      ).pipe(
+        Effect.map(({ recordOnly, storageFor, ...teardown }) => ({
+          ...teardown,
+          storage: storageFor(hints.providerId),
+          excludedProvider: recordOnly(hints.providerId, id) ? hints.providerId : undefined,
+        })),
+      ),
     );
-    return skipped.flat();
+    const recordOnlyProviders: ReadonlySet<ProviderId> = new Set(
+      prepared.flatMap(({ excludedProvider }) => (excludedProvider === undefined ? [] : [excludedProvider])),
+    );
+    return {
+      recordOnlyProviders,
+      storageFor: (providerId: ProviderId) =>
+        prepared.find(({ storage }) => storage?.providerId === providerId)?.storage,
+      recordOnly:
+        prepared.length > 0 && prepared.every(({ excludedProvider }) => excludedProvider !== undefined),
+      finish: Effect.forEach(prepared, ({ forget, cleanup }) =>
+        forget.pipe(
+          Effect.andThen(cleanup),
+          Effect.map(({ skipped }) => skipped ?? []),
+        ),
+      ).pipe(
+        Effect.map((skipped) => skipped.flat()),
+        mapFailures(scratchCleanupError),
+      ),
+    };
   },
   (effect) => effect.pipe(mapFailures(scratchCleanupError)),
 );
+
+/** Classify only the inventory of the already selected scratch owner. */
+export const prepareExplicitAppliedScratchInventory = Effect.fnUntraced(function* (input: {
+  readonly plan: AppliedAppPlan;
+  readonly provider: RuntimeProviderShape;
+  readonly keepVolumes: boolean;
+  readonly placement:
+    | { readonly kind: "connected" }
+    | { readonly kind: "retiring"; readonly current: EngineIdentity | undefined };
+}) {
+  const { plan, provider, placement } = input;
+  const registry = yield* RuntimeProviderRegistry;
+  const { appRoot: root, ownerKey } = planAppIdentity(plan);
+  const appIds = [plan.id];
+  const identity = placement.kind === "connected" ? plan.engineIdentity : placement.current;
+  if (placement.kind === "retiring") {
+    yield* checkOwnedRecordsRetirement({ providerId: plan.provider, root, appIds, current: identity });
+    if (provider.readEngineIdentity === undefined || !isPodmanStorageIdentity(identity)) return undefined;
+    const summary = yield* registry.resourceOwnership?.(plan.provider, root) ?? Effect.succeed(undefined);
+    if (summary !== undefined) {
+      const mismatch = ownershipMismatch(summary, plan.provider, root);
+      if (mismatch !== undefined) return yield* mismatch;
+    }
+    if (!(yield* hasConnectedInventory({ providerId: plan.provider, root, appId: plan.id, identity })))
+      return undefined;
+  } else if (provider.cleanupOwnedResources === undefined) {
+    return undefined;
+  }
+  const storage =
+    provider.readEngineIdentity !== undefined && isPodmanStorageIdentity(identity)
+      ? { providerId: plan.provider, identity }
+      : undefined;
+  // Use the same provider handle that proved placement, not a newly selected client.
+  const teardown = yield* prepareOwnedResourceTeardown(
+    [{ appRoot: root, ownerKey, providerId: plan.provider, appIds }],
+    root,
+    { volumes: !input.keepVolumes, releaseCaches: true },
+    { owner: { kind: "scratch", id: plan.id }, forgetForeign: true, priorStorage: () => storage },
+  ).pipe(
+    Effect.provideService(RuntimeProviderRegistry, { ...registry, select: () => Effect.succeed(provider) }),
+  );
+  if (placement.kind === "retiring" && teardown.recordOnly(plan.provider, plan.id))
+    return yield* unknownStorageRetirement(plan.provider);
+  return {
+    ...teardown,
+    storage,
+    finish: teardown.cleanup.pipe(
+      Effect.map(({ skipped }) => skipped ?? []),
+      mapFailures(scratchCleanupError),
+    ),
+  };
+});

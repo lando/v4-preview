@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { APP_ROOT_LABEL } from "@lando/container-runtime/labels";
+import { appStorageActivationMember } from "@lando/container-runtime/provider-assembly";
 import { reservedAppNameError } from "@lando/landofile/app-resolution";
 import { loadLandofileLayers } from "@lando/landofile/service";
 import { AppIdCollisionError } from "@lando/sdk/errors";
@@ -10,6 +11,7 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type EngineIdentity,
   LANDO_DATA_ROOT_LABEL,
   type LandofileLayer,
   PortablePath,
@@ -33,6 +35,7 @@ import { haltAppRuntime } from "../../src/operations/stop.ts";
 import { resetAppStorage } from "../../src/operations/storage-reset-app.ts";
 import { readAppDataIdentity, recordAppDataIdentity } from "../../src/planner/data-identity.ts";
 import { approvedTypeScriptFixture } from "../_support/project-typescript-approval.ts";
+import { podmanStorage } from "../support/podman-storage.ts";
 import { unstamped, versionedPlan } from "./data-version-support.ts";
 import { landofileNamed } from "./landofile-name-support.ts";
 import { changedPlan, rotationHarness, targetFor } from "./start-file-sync-rotation-support.ts";
@@ -108,10 +111,11 @@ const collide = async (options: {
   readonly evidence?: "containers" | "volumes";
   readonly named?: Named;
   readonly landofile?: DesiredAppTarget["landofile"];
-  readonly applied?: readonly AppPlan[];
+  readonly applied?: readonly (AppPlan & { readonly engineIdentity?: EngineIdentity })[];
   readonly recordedName?: string;
   readonly source?: DesiredAppTarget["source"];
   readonly runtime?: "idle";
+  readonly storageMarker?: EngineIdentity;
   readonly provider?: ReturnType<typeof resetProvider>;
 }) => {
   const { mine, owner } = options;
@@ -150,6 +154,14 @@ const collide = async (options: {
     onPublish: (event) => Effect.sync(() => void mutations.push(event._tag)),
     providerOverrides: {
       ...(options.runtime === undefined ? {} : { getStatus: Effect.succeed({ state: options.runtime }) }),
+      ...(options.storageMarker === undefined
+        ? {}
+        : {
+            readEngineIdentity: Effect.succeed(options.storageMarker),
+            ...appStorageActivationMember((_plan, body) =>
+              Effect.sync(() => mutations.push("initialize storage")).pipe(Effect.andThen(body)),
+            ),
+          }),
       list: (filter) => {
         if (mutations.length === 0) listsBeforeFirstEvent += 1;
         return provider.list(filter);
@@ -894,23 +906,36 @@ test("a start with this app's own record asks the engine for no extra container 
   expect(cold.listsBeforeFirstEvent()).toBe(1);
 });
 
-test("an app keeps its name while its containers are gone but Lando still records it", async () => {
-  const parent = workspace();
-  const owner = appPlan({ root: directory(parent, "shop"), store: "elsewhere" });
-  const provider = resetProvider();
-  const app = await collide({
-    owner,
-    mine: appPlan({ root: directory(parent, "shop-feature") }),
-    applied: [owner],
-    provider: { ...provider, list: () => Effect.succeed([]) },
-  });
+test.each(["ordinary", "marker-reading"] as const)(
+  "an app keeps its recorded name after its containers are gone on a %s provider",
+  async (providerKind) => {
+    const parent = workspace();
+    const owner = appPlan({ root: directory(parent, "shop"), store: "elsewhere" });
+    const provider = resetProvider();
+    const storageMarker =
+      providerKind === "marker-reading" ? podmanStorage("unix:///podman.sock").identity : undefined;
+    const recorded = storageMarker === undefined ? owner : { ...owner, engineIdentity: storageMarker };
+    const app = await collide({
+      owner,
+      mine: appPlan({ root: directory(parent, "shop-feature") }),
+      applied: [recorded],
+      provider: { ...provider, list: () => Effect.succeed([]) },
+      ...(storageMarker === undefined ? {} : { storageMarker }),
+    });
 
-  const error = await app.refuse();
+    const error = await app.run(Effect.flip(startApp({}, app.target)));
 
-  expect(error).toMatchObject({ ownerRoot: owner.root, resource: "container", suggested: "shop-feature" });
-  expect(app.mutations).toEqual([]);
-  expect(await app.dataIdentity()).toBeNull();
-});
+    expect(error).toMatchObject({
+      _tag: "AppIdCollisionError",
+      ownerRoot: owner.root,
+      resource: "container",
+      suggested: "shop-feature",
+    });
+    expect(app.mutations).toEqual([]);
+    expect(await app.engineState()).toEqual(app.before);
+    expect(await app.dataIdentity()).toBeNull();
+  },
+);
 
 test("a container that is removed while Lando looks does not hold the name", async () => {
   const parent = workspace();

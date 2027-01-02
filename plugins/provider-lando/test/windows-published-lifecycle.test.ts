@@ -21,7 +21,7 @@ import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixtur
 import { Effect } from "effect";
 import { loadPublishedContainerReceipt, savePublishedContainerReceipt } from "../src/windows-nft-receipt.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
-import { makeRuntimeProvider } from "./provider-fixture.ts";
+import { makeRuntimeProvider, podmanMarkerResponse } from "./provider-fixture.ts";
 
 const deferred = () => {
   let resolve!: () => void;
@@ -57,6 +57,8 @@ describe("managed Windows published lifecycle", () => {
       info: Effect.succeed({}),
       ping: Effect.void,
       request: (request) => {
+        if (request.method === "GET" && request.path === "/volumes/lando-storage-identity-v1")
+          return Effect.succeed(podmanMarkerResponse());
         calls.push(`${request.method} ${request.path}`);
         return Effect.succeed({ status: 204, body: "" });
       },
@@ -82,6 +84,7 @@ describe("managed Windows published lifecycle", () => {
         },
       }),
     );
+    calls.length = 0;
     const global = makePlan("global");
     const blocked = await Effect.runPromise(
       Effect.result(windows.restart({ app: global.id, service: serviceName, plan: global })),
@@ -156,6 +159,8 @@ describe("managed Windows published lifecycle", () => {
         info: Effect.succeed({}),
         ping: Effect.void,
         request: (request) => {
+          if (request.method === "GET" && request.path === "/volumes/lando-storage-identity-v1")
+            return Effect.succeed(podmanMarkerResponse());
           calls.push(`${request.method} ${request.path}`);
           if (request.method === "GET" && request.path.startsWith("/containers/json?")) {
             return Effect.succeed({
@@ -246,7 +251,11 @@ describe("managed Windows published lifecycle", () => {
         },
         primaryService: stale.primaryService,
       });
-      await Effect.runPromise(persistAppliedPlan(stateStore, stale));
+      const engineIdentity = provider.engineIdentity;
+      if (engineIdentity === undefined) throw new Error("missing placement for seeded applied plans");
+      const persistPlaced = (plan: AppPlan) =>
+        Effect.runPromise(persistAppliedPlan(stateStore, appliedPlanRecord({ ...plan, engineIdentity })));
+      await persistPlaced(stale);
       const portReceipt = (service: string) =>
         Effect.runPromise(loadPublishedContainerReceipt(stateStore, "global", service));
       const savePortReceipt = (service: string, containerId: string) =>
@@ -266,6 +275,7 @@ describe("managed Windows published lifecycle", () => {
         );
       await savePortReceipt(serviceName, "lando-global--traefik-id");
       await savePortReceipt(extraName, "a-replacement-container");
+      calls.length = 0;
       const hold = Effect.runPromise(
         baseState.withLock(
           "windows-published-lifecycle",
@@ -287,7 +297,7 @@ describe("managed Windows published lifecycle", () => {
               );
         await teardownWaiting.promise;
         expect(calls).toEqual([]);
-        await Effect.runPromise(persistAppliedPlan(stateStore, newer));
+        await persistPlaced(newer);
         releaseLock.resolve();
         const receipt = await teardown;
         expect(receipt.shutdownObservations).toEqual(
@@ -302,7 +312,7 @@ describe("managed Windows published lifecycle", () => {
         if (action === "quiesce") return;
         // A retry that finds the containers already gone drops the receipts an earlier attempt left.
         removed = true;
-        await Effect.runPromise(persistAppliedPlan(stateStore, newer));
+        await persistPlaced(newer);
         await savePortReceipt(serviceName, "lando-global--traefik-id");
         const retried = await Effect.runPromise(
           provider.bringDown({ app: stale.id, plan: newer }, { containers: "remove", volumes: false }),
@@ -338,6 +348,8 @@ describe("managed Windows published lifecycle", () => {
       request: (request) =>
         Effect.gen(function* (): Effect.fn.Return<EngineHttpResponse> {
           const path = request.path;
+          if (request.method === "GET" && path === "/volumes/lando-storage-identity-v1")
+            return podmanMarkerResponse();
           const container = path.match(/^\/containers\/([^/?]+)(?:\/([^?]+))?/u);
           const name = container === null ? "" : decodeURIComponent(container[1] ?? "");
           const action = container?.[2];

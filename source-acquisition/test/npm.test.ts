@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFile, utimes } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { DownloadFetchError, RecipeSourceError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { sourceRecords } from "../src/records.ts";
 import { withTestSources } from "../src/testing.ts";
@@ -336,6 +337,50 @@ describe("source-acquisition npm", () => {
         expect(pin.registry).not.toContain("secret");
         expect(pin.registry).not.toContain("user:");
         expect(pin.registry).toContain("registry.example");
+      }),
+    );
+  });
+
+  test("preserves DownloadFetchError cause and retryAfterMs across npm phase rewrapping", async () => {
+    const downloadError = new DownloadFetchError({
+      message: "Couldn't download pkg.tgz from https://registry.example: HTTP 429.",
+      urlOrigin: "https://registry.example",
+      reason: "http-status",
+      status: 429,
+      retryAfterMs: 3_600_000,
+      attempts: 1,
+      remediation: "The origin asked Lando to wait 1 hour before retrying; wait at least that long.",
+    });
+    const tarball = "https://registry.example/pkg/-/pkg-1.0.0.tgz";
+    const npm = makeFakeNpmRegistry({ registry: "https://registry.example/npm/" });
+    npm.setPackument(
+      "pkg",
+      npmVersion({
+        name: "pkg",
+        version: "1.0.0",
+        dist: { tarball, integrity: sriSha512(new Uint8Array([1])) },
+      }),
+    );
+    const transport = {
+      ...npm.transport,
+      tarball: async () => {
+        throw new RecipeSourceError({
+          message: "Could not download npm tarball for pkg.",
+          source: "pkg",
+          kind: "download-failed",
+          remediation: downloadError.remediation,
+          retryAfterMs: downloadError.retryAfterMs,
+          cause: downloadError,
+        });
+      },
+    };
+    await withTestSources({ npmRegistry: transport }, ({ session }) =>
+      Effect.gen(function* () {
+        const pin = yield* session.resolveNpm({ name: "pkg", selector: "1.0.0" });
+        const failure = yield* Effect.flip(session.materializeNpm(pin));
+        expect(failure.phase).toBe("download");
+        expect(failure.retryAfterMs).toBe(3_600_000);
+        expect(failure.cause).toBe(downloadError);
       }),
     );
   });

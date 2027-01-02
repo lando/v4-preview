@@ -25,6 +25,7 @@ import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk
 import { Effect } from "effect";
 import { decodeNetworkCreate } from "./network-fixture.ts";
 import { bringUp, makeProviderLayer } from "./provider-fixture.ts";
+import { snapshotStoragePath, snapshotStorageResponse } from "./snapshot-storage-fixture.ts";
 
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("inspectapp");
@@ -156,7 +157,9 @@ const makeFakeApi = () => {
         if (request.method === "GET" && request.path.startsWith("/containers/json?")) {
           return { status: 200, body: "[]" };
         }
-        return { status: 500, body: `unexpected ${request.method} ${request.path}` };
+        return request.method === "GET" && request.path === snapshotStoragePath
+          ? snapshotStorageResponse("original")
+          : { status: 500, body: `unexpected ${request.method} ${request.path}` };
       }),
   };
 

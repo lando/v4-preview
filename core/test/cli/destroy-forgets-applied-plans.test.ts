@@ -25,6 +25,7 @@ import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Exit, Layer, Schema } from "effect";
 import { listServices } from "../../src/cli/commands/list.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
+import { podmanFixtureIdentity, podmanMarker, podmanMarkerPath } from "./destroy-snapshot-fixture.ts";
 
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("us586-verify-lando");
@@ -50,12 +51,13 @@ const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
 const missingPodmanApi = {
   info: Effect.void,
   ping: Effect.void,
-  request: (request: EngineHttpRequest) =>
-    Effect.succeed(
-      request.method === "GET" && request.path.startsWith("/containers/json?")
-        ? { status: 200, body: "[]" }
-        : { status: 404, body: "" },
-    ),
+  request: ({ method, path }: EngineHttpRequest) => {
+    if (method === "GET" && path === podmanMarkerPath)
+      return Effect.succeed({ status: 200, body: JSON.stringify(podmanMarker) });
+    if (method === "GET" && path.startsWith("/containers/json?"))
+      return Effect.succeed({ status: 200, body: "[]" });
+    return Effect.succeed({ status: 404, body: "" });
+  },
 };
 
 const withUserDataRoot = async <T>(run: (userDataRoot: string) => Promise<T>): Promise<T> => {
@@ -72,6 +74,7 @@ const liveAppliedState = (userDataRoot: string) => {
   const pluginStateDir = paths.pluginStateDir("@lando/provider-lando");
   return {
     pluginStateDir,
+    socketPath: paths.providerSocketPath,
     stateDir: `${userDataRoot}/providers`,
     appliedPlanState: makePluginStateStore(
       makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
@@ -130,7 +133,7 @@ const makeProvider = async (userDataRoot: string, withApi: boolean) => {
           stateDir: live.stateDir,
           appliedPlanState: live.appliedPlanState,
           appliedPlanStateDir: live.pluginStateDir,
-          ...(withApi ? { podmanApi: missingPodmanApi } : {}),
+          ...(withApi ? { podmanApi: missingPodmanApi, socketPath: live.socketPath } : {}),
         }),
       ),
     ),
@@ -139,7 +142,9 @@ const makeProvider = async (userDataRoot: string, withApi: boolean) => {
 
 const persistLivePlan = async (userDataRoot: string): Promise<void> => {
   const live = liveAppliedState(userDataRoot);
-  await Effect.runPromise(persistAppliedPlan(live.appliedPlanState, plan));
+  const engineIdentity = podmanFixtureIdentity(live.socketPath);
+  const applied: AppliedAppPlan = { ...plan, engineIdentity };
+  await Effect.runPromise(persistAppliedPlan(live.appliedPlanState, applied));
 };
 
 describe("provider-lando destroy vs apps:list inventory", () => {

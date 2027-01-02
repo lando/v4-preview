@@ -2,6 +2,11 @@ import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { redactProviderError } from "@lando/redaction/provider-error";
 import type { Redactor } from "@lando/sdk/secrets";
+import {
+  type VolumeReservationRuntime,
+  isReservedVolume,
+  requireAppVolume,
+} from "./app-volume-reservation.ts";
 import { requireBorrowableMounts } from "./borrowed-mounts.ts";
 import { boundedDiagnostic, makeCompletionDiagnosticContext } from "./completion-diagnostic.ts";
 import { removeRuntimeContainer } from "./container-removal.ts";
@@ -173,9 +178,8 @@ export interface DataPlaneApiClient {
   readonly stream?: (request: DataPlaneHttpRequest) => Stream.Stream<Uint8Array, ProviderError>;
 }
 
-export interface ProviderDataPlaneOptions {
+export interface ProviderDataPlaneOptions extends VolumeReservationRuntime {
   readonly dialect?: LifecycleDialect;
-  readonly providerId: string;
   readonly endpointNamespace?: string;
   /**
    * Acquires a pinned helper image with the `missing` pull policy and reports
@@ -682,6 +686,7 @@ const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")
   serviceCreate?: ServiceRunCreate,
 ) {
   const source = spec.mountsFrom;
+  for (const mount of spec.mounts ?? []) yield* requireAppVolume(options, "run.volume", mount.store);
   // Podman drops VolumeOptions.Subpath when resolving VolumesFrom. Refuse before
   // create rather than silently exposing a volume root in place of its subpath.
   if (spec.mountsFrom !== undefined) {
@@ -690,7 +695,7 @@ const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")
       path: `/containers/${encodeURIComponent(spec.mountsFrom.containerId)}/json`,
     });
     yield* ensureEphemeral2xx(options, spec, { operation: "run.mountsFrom", response: inspected });
-    yield* requireBorrowableMounts(options.providerId, inspected.body);
+    yield* requireBorrowableMounts(options, inspected.body);
   }
   const name = ephemeralContainerName(options.providerId);
   // A failed create leaves nothing live under this name, whatever its cleanup does.
@@ -1658,7 +1663,7 @@ const withStagedArchive = <A, E, R>(
 
 export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
   // Each data-plane owns its sweep even when callers reuse the same options object.
-  const options = { ...input };
+  const options = { ...input, podman: input.podman === true || input.dialect?.engine === "libpod" };
   const snapshotEngine = (store: string) => ({ ...options, store });
   const { onHelperEngine, onObservationEngine } = helperEngineGuards(options);
   const onRecoveryEngine = onPublicationEngine(options);
@@ -1808,26 +1813,23 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
         onRecoveryEngine,
       ),
     volumeHolders: ((ref, lookup?) => {
-      const read = readVolumeHolders(
-        (input) => request(options, "volumeHolders", input),
-        volumeName(ref.store),
-        options.providerId,
-      ).pipe(
-        Effect.flatMap((inventory) =>
-          inventory.kind === "complete"
-            ? Effect.succeed(inventory.holders)
-            : Effect.fail(
-                volumeError(
-                  options,
-                  "volumeHolders",
-                  `Lando couldn't determine which containers mount ${ref.store}: ${inventory.kind === "unavailable" ? inventory.detail : "incomplete container list"}.`,
-                  undefined,
-                  undefined,
-                  ref.store,
-                ),
-              ),
-        ),
-      );
+      const read = Effect.gen(function* () {
+        yield* requireAppVolume(options, "volumeHolders", ref.store);
+        const inventory = yield* readVolumeHolders(
+          (input) => request(options, "volumeHolders", input),
+          volumeName(ref.store),
+          options.providerId,
+        );
+        if (inventory.kind === "complete") return inventory.holders;
+        return yield* volumeError(
+          options,
+          "volumeHolders",
+          `Lando couldn't determine which containers mount ${ref.store}: ${inventory.kind === "unavailable" ? inventory.detail : "incomplete container list"}.`,
+          undefined,
+          undefined,
+          ref.store,
+        );
+      });
       if (lookup?.reclaimStaleHelpers !== true) return read.pipe(onRecoveryEngine);
       return read.pipe(
         Effect.flatMap((holders) => {
@@ -1876,6 +1878,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
               return yield* Effect.fail(unsupportedVolumeArchive(options, "exportVolume"));
             }
             const nativeName = volumeName(ref.store);
+            yield* requireAppVolume(options, "exportVolume", nativeName);
             yield* ensureHelperImage(options, "exportVolume", dataHelperImage);
             const use = yield* observeVolumeUse(options, "exportVolume", ref.store);
             const stderr = { text: "" };
@@ -1933,6 +1936,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
           if (spec.fill !== undefined && options.capabilities.volumeSubpath !== true) {
             return yield* Effect.fail(unsupportedVolumeSubpath(options, operation));
           }
+          yield* requireAppVolume(options, operation, spec.target.store);
           yield* ensureHelperImage(options, operation, dataHelperImage);
           yield* withStagedArchive(
             options,
@@ -1960,14 +1964,18 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       if (options.capabilities.volumeSnapshot !== "native") {
         return Effect.fail(unsupportedSnapshot("snapshotVolume"));
       }
-      return captureSnapshotImage(snapshotEngine(store), spec, (commit, confirmEngine) =>
+      const capture = captureSnapshotImage(snapshotEngine(store), spec, (commit, confirmEngine) =>
         Effect.gen(function* () {
           yield* ensureHelperImage(options, "snapshotVolume", dataHelperImage);
           yield* confirmEngine;
           const use = yield* observeVolumeUse(options, "snapshotVolume", store);
           return yield* withSnapshotHelper(options, store, use, commit);
         }).pipe(onHelperEngine(confirmEngine)),
-      ).pipe(redactFailures(options.redactor));
+      );
+      return requireAppVolume(options, "snapshotVolume", store).pipe(
+        Effect.andThen(capture),
+        redactFailures(options.redactor),
+      );
     }) satisfies RuntimeProviderShape["snapshotVolume"],
     listVolumeSnapshots: () => listNativeSnapshots(options).pipe(redactFailures(options.redactor)),
     removeVolumeSnapshot: Effect.fn("ProviderDataPlane.removeVolumeSnapshot")(function* (
@@ -2071,13 +2079,14 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
           (staged) => stagedRestore(staged, image),
         );
       });
-      return restoreSnapshotImage(snapshotEngine(store), spec.snapshot).pipe(
-        redactFailures(options.redactor),
-        Effect.flatMap(({ image, confirmEngine }) =>
-          restore(image).pipe(onHelperEngine(confirmEngine), withHelperMountVolumes([targetGuard])),
-        ),
-        onPublicationEngine(options, "import"),
-      );
+      const restoreTarget = Effect.gen(function* () {
+        const { image, confirmEngine } = yield* restoreSnapshotImage(
+          snapshotEngine(store),
+          spec.snapshot,
+        ).pipe(redactFailures(options.redactor));
+        yield* restore(image).pipe(onHelperEngine(confirmEngine), withHelperMountVolumes([targetGuard]));
+      }).pipe(onPublicationEngine(options, "import"));
+      return requireAppVolume(options, "restoreVolume", name).pipe(Effect.andThen(restoreTarget));
     }) satisfies RuntimeProviderShape["restoreVolume"],
     listVolumes: ((filter, callOptions?) =>
       request(options, "listVolumes", { method: "GET", path: "/volumes" }).pipe(
@@ -2113,27 +2122,31 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
               ),
             );
           const volumes = "Volumes" in parsed ? (parsed.Volumes ?? []) : parsed;
-          return Effect.forEach(volumes, (volume) => {
-            const { Labels, CreatedAt, ...fields } = volume;
-            const entry = Labels === null || Labels === undefined ? fields : { ...fields, Labels };
-            const info =
-              volumeInfoFromEngineVolume(entry, filter) ?? legacyVolumeInfoFromEngineVolume(entry, filter);
-            if (info === undefined) return Effect.succeed(info);
-            const createdAt =
-              typeof CreatedAt === "string" ? Option.getOrUndefined(DateTime.make(CreatedAt)) : undefined;
-            const exact = filter.app !== undefined && filter.store !== undefined;
-            return resolveNativeVolumeIdentity(
-              observation,
-              volume,
-              exact ? { _tag: "named" } : undefined,
-            ).pipe(
-              Effect.map((resolution) => ({
-                ...info,
-                ...(createdAt === undefined ? {} : { createdAt }),
-                ...(resolution.identity === undefined ? {} : { identity: resolution.identity }),
-              })),
-            );
-          }).pipe(
+          return Effect.forEach(
+            volumes,
+            Effect.fnUntraced(function* (volume) {
+              const { Labels, CreatedAt, ...fields } = volume;
+              const entry = Labels === null || Labels === undefined ? fields : { ...fields, Labels };
+              const info =
+                volumeInfoFromEngineVolume(entry, filter) ?? legacyVolumeInfoFromEngineVolume(entry, filter);
+              if (info === undefined) return undefined;
+              if (yield* isReservedVolume(options, volume.Name)) return undefined;
+              const createdAt =
+                typeof CreatedAt === "string" ? Option.getOrUndefined(DateTime.make(CreatedAt)) : undefined;
+              const exact = filter.app !== undefined && filter.store !== undefined;
+              return yield* resolveNativeVolumeIdentity(
+                observation,
+                volume,
+                exact ? { _tag: "named" } : undefined,
+              ).pipe(
+                Effect.map((resolution) => ({
+                  ...info,
+                  ...(createdAt === undefined ? {} : { createdAt }),
+                  ...(resolution.identity === undefined ? {} : { identity: resolution.identity }),
+                })),
+              );
+            }),
+          ).pipe(
             Effect.map((resolved) =>
               resolved.filter((volume): volume is NonNullable<typeof volume> => volume !== undefined),
             ),
@@ -2145,6 +2158,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
     removeVolume: ((ref, expectedGeneration) =>
       removeProviderVolume(
         {
+          reservation: options,
           request: guardHelperRemoval((input) => request(options, "removeVolume", input)),
           providerId: options.providerId,
           redactor: options.redactor,

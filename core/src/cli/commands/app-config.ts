@@ -328,7 +328,6 @@ export const presentAppConfigResult = (
         dryRun: result.dryRun,
         merged: "merged" in result ? result.merged : undefined,
         editSavedLabel: "Landofile",
-        value: "value" in result ? result.value : undefined,
       }) ?? presentTable(result)
     );
   }

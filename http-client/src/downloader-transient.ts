@@ -5,7 +5,7 @@ export const isTransientHttpStatus = (status: number | undefined): boolean =>
   status !== undefined &&
   (status === 408 || status === 429 || (status >= 500 && status !== 501 && status !== 505 && status !== 511));
 
-export const isTransientDownloadFailure = (error: DownloadFetchError): boolean => {
+export const isTransientDownloadFailure = (error: Pick<DownloadFetchError, "reason" | "status">): boolean => {
   switch (error.reason ?? "transport") {
     case "connection-reset":
     case "connection-refused":

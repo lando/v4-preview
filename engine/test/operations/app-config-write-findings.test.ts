@@ -2,26 +2,19 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeLandoPaths } from "@lando/paths";
-import { PathsService, PluginRegistry, type StateStore } from "@lando/sdk/services";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { makeTestStateStore } from "@lando/state-store/testing";
+import { PluginRegistry } from "@lando/sdk/services";
 import { Deferred, Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
-import { bundledPluginModules } from "../../src/composition.ts";
 import { appConfigEdit, appConfigSet, appConfigUnset } from "../../src/operations/app-config-write.ts";
-import * as Plugins from "../../src/plugins/registry.ts";
-import { captureCommandWarnings } from "../../src/services/command-warnings.ts";
-import * as Events from "../../src/services/event-service.ts";
 import { layer as processRunnerLayer } from "../../src/services/process-runner.ts";
+import { appConfigWarningFixture, bundledConfigPlugins, php } from "./app-config-warning-fixture.ts";
 
 const LINT_CODE = "LANDO_CONFIG_LINT_FINDINGS";
-const bundled = Plugins.layerWith({ app: false, user: false }, bundledPluginModules());
 const registryListing = (list: PluginRegistry["Service"]["list"]) =>
   Layer.effect(
     PluginRegistry,
     Effect.map(PluginRegistry, (registry) => PluginRegistry.of({ ...registry, list })),
-  ).pipe(Layer.provide(bundled));
+  ).pipe(Layer.provide(bundledConfigPlugins));
 
 let root = "";
 beforeEach(async () => {
@@ -29,19 +22,7 @@ beforeEach(async () => {
 });
 afterEach(() => rm(root, { recursive: true, force: true }));
 
-const file = () => Bun.file(join(root, ".lando.yml"));
-const seed = (services: string) => Bun.write(file(), `name: findings\nservices:\n${services}`);
-const warned = <A, E>(
-  write: Effect.Effect<A, E, StateStore | PathsService | PrivateFileAccessService>,
-  registry: Layer.Layer<PluginRegistry> = bundled,
-) =>
-  captureCommandWarnings(write).pipe(
-    Effect.provide(registry),
-    Effect.provide(Events.layerRuntime),
-    Effect.provide(makeTestStateStore().layer),
-    Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: join(root, ".state") })),
-    Effect.provide(PrivateFileAccessService.layer),
-  );
+const { file, seed, warned } = appConfigWarningFixture(() => root);
 const set = async (key: string, value: string, dryRun = false) =>
   (await Effect.runPromise(warned(appConfigSet({ cwd: root, key, value, dryRun })))).warnings;
 const unset = async (key: string) =>
@@ -53,7 +34,6 @@ const edit = async (content: string) =>
     )
   ).warnings;
 
-const php = "  app:\n    type: php:8.3\n    xdebug: debug\n";
 const mode = 'services.app.ini["xdebug.mode"]';
 const refusedMode = { path: ["services", "app", "ini", "xdebug.mode"], reason: "settings.managed-key" };
 const lowPost = "  other:\n    type: php:8.3\n    ini:\n      upload_max_filesize: 256M\n";

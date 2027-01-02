@@ -21,7 +21,8 @@ test.each([
   const same = await Effect.runPromise(runSetVerb({ ...input, key: "web.image", raw: "alpine" }));
   expect(same).toMatchObject({ changed: false, affectedPaths: [] });
   const inferred = await Effect.runPromise(runSetVerb({ ...input, key: "web.count", raw: "2" }));
-  expect(inferred).toMatchObject({ changed: false, affectedPaths: [], value: 2 });
+  expect(inferred).toMatchObject({ changed: false, affectedPaths: [] });
+  expect(inferred).not.toHaveProperty("value");
   const absent = await Effect.runPromise(runUnsetVerb({ ...input, key: "web.missing" }));
   expect(absent).toMatchObject({ changed: false, affectedPaths: [] });
   const different = await Effect.runPromise(

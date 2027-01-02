@@ -26,6 +26,7 @@ export const includeError = (input: {
   readonly kind: LandofileIncludeError["kind"];
   readonly remediation?: string;
   readonly path?: LandofileIncludeError["path"];
+  readonly retryAfterMs?: number;
 }): LandofileIncludeError =>
   new LandofileIncludeError({
     message: displaySource(withoutControlBytes(input.message)),
@@ -33,6 +34,7 @@ export const includeError = (input: {
     kind: input.kind,
     remediation: displaySource(withoutControlBytes(input.remediation ?? INCLUDE_REMEDIATION)),
     path: input.path,
+    ...(input.retryAfterMs === undefined ? {} : { retryAfterMs: input.retryAfterMs }),
   });
 
 export const attributeIncludeError = <E>(
@@ -48,6 +50,7 @@ export const attributeIncludeError = <E>(
         path: error.path ?? provenance?.path,
         file: error.file ?? provenance?.file,
         layer: error.layer ?? provenance?.layer,
+        ...(error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }),
       })
     : error;
 

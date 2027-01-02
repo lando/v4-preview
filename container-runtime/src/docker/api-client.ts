@@ -278,10 +278,11 @@ const sendAndLearn = async (
   used: ResolvedDockerApiPrefix,
   ctx: ProviderErrorContext,
   send: (prefix: string) => Promise<DockerHttpResponse>,
+  retry = true,
 ): Promise<DockerHttpResponse> => {
   const response = await send(used.prefix);
   const learned = learnFromResponse(session, used, response, ctx);
-  if (!learned.retry) return response;
+  if (!retry || !learned.retry) return response;
   const retriedUsed = resolvedPrefix(learned.prefix, "negotiated");
   const retried = await send(learned.prefix);
   learnFromResponse(session, retriedUsed, retried, ctx);
@@ -324,16 +325,20 @@ const requestWithNegotiatedPrefix = async (
   input: DockerHttpRequest & { readonly signal: AbortSignal },
   send: (prefix: string, request: DockerHttpRequest) => Promise<DockerHttpResponse>,
 ): Promise<DockerHttpResponse> => {
+  const dispatch = (used: ResolvedDockerApiPrefix) =>
+    sendAndLearn(session, used, ctx, (prefix) => send(prefix, input), input.retryApiVersion !== false);
+  // A checked write must not wait for another request's prefix flight before dispatch.
+  if (input.retryApiVersion === false) return dispatch(initialPrefix(session, ctx));
   if (isDockerWaitRequest(input)) {
     const settled = await settlePreferredPrefix(session, ctx, input.signal, send);
-    return sendAndLearn(session, settled, ctx, (prefix) => send(prefix, input));
+    return dispatch(settled);
   }
   const used = initialPrefix(session, ctx);
-  if (used.source !== "preferred") return sendAndLearn(session, used, ctx, (prefix) => send(prefix, input));
+  if (used.source !== "preferred") return dispatch(used);
   return runDockerApiPrefixFlight(
     session.endpointKey,
-    () => sendAndLearn(session, used, ctx, (prefix) => send(prefix, input)),
-    () => sendAndLearn(session, initialPrefix(session, ctx), ctx, (prefix) => send(prefix, input)),
+    () => dispatch(used),
+    () => dispatch(initialPrefix(session, ctx)),
     input.signal,
   );
 };

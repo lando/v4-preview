@@ -9,14 +9,15 @@ import {
 const nodeAction = "name: fixture\ndescription: fixture\nruns:\n  using: node24\n  main: main.js\n";
 
 /** A fixture-verified action source for `owner/fixture` at a fixed commit, with the given metadata. */
-export const verifiedFixture = async (metadata = nodeAction) => {
+export const verifiedFixture = async (metadata = nodeAction, subpath = "") => {
   const commit = "a".repeat(40);
-  const uses = `owner/fixture@${commit}`;
+  const metadataPath = subpath || "action.yml";
+  const uses = `owner/fixture${subpath ? `/${subpath}` : ""}@${commit}`;
   const reference = await Effect.runPromise(parseActionReference(uses, { file: "ci.yml" }));
   if (reference.kind !== "repository") throw new Error("expected repository");
   const resolved = await Effect.runPromise(resolveFixtureReference(reference));
   const files = [
-    { path: "action.yml", bytes: new TextEncoder().encode(metadata) },
+    { path: metadataPath, bytes: new TextEncoder().encode(metadata) },
     { path: "LICENSE", bytes: new TextEncoder().encode("MIT fixture license\n") },
   ];
   const verified = await Effect.runPromise(
@@ -26,8 +27,8 @@ export const verifiedFixture = async (metadata = nodeAction) => {
         origin: "https://github.com",
         repository: "owner/fixture",
         commit,
-        subpath: "",
-        metadataPath: "action.yml",
+        subpath,
+        metadataPath,
         files: files.map((file) => ({
           path: file.path,
           size: file.bytes.length,

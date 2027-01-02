@@ -83,8 +83,12 @@ describe("meta config set (S4)", () => {
     // When
     const result = await run(config({ subcommand: "set", key, value, configPath: configPath() }));
     // Then
-    expect(result.value).toEqual(expected);
-    expect((await run(config({ subcommand: "validate", configPath: configPath() }))).valid).toBe(true);
+    expect(result).toMatchObject({ key, changed: true, affectedPaths: [key.split(".")[0]] });
+    expect(result).not.toHaveProperty("value");
+    const stored = await run(config({ subcommand: "get", source: "raw", key, configPath: configPath() }));
+    expect(stored.subcommand === "get" ? stored.value : undefined).toEqual(expected);
+    const validation = await run(config({ subcommand: "validate", configPath: configPath() }));
+    expect(validation.subcommand === "validate" && validation.valid).toBe(true);
   });
 
   test("writes a scalar to config.yml", async () => {
@@ -135,6 +139,59 @@ describe("meta config set (S4)", () => {
     expect(await readConfig()).toBe(before);
   });
 
+  test.each([
+    { mode: "write", previous: "before", dryRun: false, changed: true, saved: "quiet-canary" },
+    { mode: "dry run", previous: "before", dryRun: true, changed: true, saved: "before" },
+    { mode: "no-op", previous: "quiet-canary", dryRun: false, changed: false, saved: "quiet-canary" },
+  ])("a $mode reports the file-sourced mapping without exposing its contents", async (testCase) => {
+    const { previous, dryRun, changed, saved } = testCase;
+    await seed(`serviceDefaults:\n  environment:\n    TEAM: ${previous}\n`);
+    const result = await run(
+      config({
+        subcommand: "set",
+        key: "serviceDefaults.environment",
+        value: "TEAM: quiet-canary",
+        type: "yaml",
+        redactValue: true,
+        dryRun,
+        configPath: configPath(),
+      }),
+    );
+    expect(result).toMatchObject({
+      subcommand: "set",
+      key: "serviceDefaults.environment",
+      configPath: configPath(),
+      changed,
+      dryRun,
+      affectedPaths: changed ? ["serviceDefaults.environment"] : [],
+    });
+    expect(result).not.toHaveProperty("value");
+    expect(Bun.YAML.parse(await readConfig())).toEqual({ serviceDefaults: { environment: { TEAM: saved } } });
+  });
+
+  test.each([
+    { key: "defaultRenderer", value: "quiet-canary", type: "string" },
+    { key: "router", value: "quiet-canary: true", type: "yaml" },
+    { key: "serviceDefaults.environment", value: '"quiet-canary has whitespace": true', type: "yaml" },
+  ] as const)(
+    "a refusal for file-sourced $key does not expose its contents",
+    async ({ key, value, type }) => {
+      const before = "defaultRenderer: json\n";
+      await seed(before);
+      const result = await run(
+        Effect.result(
+          config({ subcommand: "set", key, value, type, redactValue: true, configPath: configPath() }),
+        ),
+      );
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "LandofileWriteValidationError", path: key, file: configPath() },
+      });
+      expect(JSON.stringify(result)).not.toContain("quiet-canary");
+      expect(await readConfig()).toBe(before);
+    },
+  );
+
   test("array values written by set can be validated by the global config reader", async () => {
     await run(
       config({
@@ -146,7 +203,7 @@ describe("meta config set (S4)", () => {
       }),
     );
     const result = await run(config({ subcommand: "validate", configPath: configPath() }));
-    expect(result.valid).toBe(true);
+    expect(result.subcommand === "validate" && result.valid).toBe(true);
     expect(await readConfig()).toContain("- a.com");
   });
 
@@ -248,7 +305,7 @@ describe("meta config validate", () => {
   test("valid config returns valid:true", async () => {
     await seed("defaultRenderer: json\n");
     const result = await run(config({ subcommand: "validate", configPath: configPath() }));
-    expect(result.valid).toBe(true);
+    expect(result.subcommand === "validate" && result.valid).toBe(true);
   });
 
   test("invalid config fails with issues", async () => {
@@ -536,6 +593,32 @@ describe("meta config writer lock", () => {
 });
 
 describe("meta config hostEvents hand-edit", () => {
+  test.each(["policycanary", "services"])(
+    "a file-sourced mapping does not disclose the propagated %s key",
+    async (field) => {
+      const source = "serviceDefaults:\n  labels: &base {}\n<<: *base\n";
+      await seed(source);
+      const options = {
+        subcommand: "set",
+        key: "serviceDefaults.labels",
+        configPath: configPath(),
+        type: "json",
+        value: JSON.stringify({ [field]: "valuecanary" }),
+      } as const;
+      const positional = await run(Effect.result(config(options)));
+      const result = await run(Effect.result(config({ ...options, redactValue: true })));
+
+      expect(positional).toMatchObject({ _tag: "Failure", failure: { issues: [{ path: [field] }] } });
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { issues: [{ path: ["serviceDefaults", "labels"] }] },
+      });
+      expect(JSON.stringify(result)).not.toContain(field);
+      expect(JSON.stringify(result)).not.toContain("valuecanary");
+      expect(await readConfig()).toBe(source);
+    },
+  );
+
   test.each(["set", "unset"] as const)(
     "%s permits an unrelated write when existing hostEvents are invalid",
     async (subcommand) => {

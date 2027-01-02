@@ -29,7 +29,10 @@ const layer = Layer.mergeAll(
 const output = "left-fiber-secret right-fiber-secret";
 const failShell = Effect.flatMap(ShellRunner, (shell) => shell.exec(`printf '${output}'; exit 7`)).pipe(
   Effect.flip,
-  Effect.map((error) => error.stdout),
+  Effect.map((error) => {
+    if (error._tag !== "ShellExecError") throw error;
+    return error.stdout;
+  }),
 );
 
 describe("shell redaction fiber-local tokens", () => {

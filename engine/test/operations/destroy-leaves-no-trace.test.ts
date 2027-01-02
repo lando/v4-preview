@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { FilePermissionError, StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, ProviderId, appIdentityKey, appliedPlanRecord } from "@lando/sdk/schema";
@@ -19,6 +19,7 @@ import { COMMAND_INDEX_SCHEMA_VERSION } from "../../src/cache/command-index.ts";
 import { appCommandCachePath, appToolingCompilationCachePath } from "../../src/cache/paths.ts";
 import { prepareAppsGc } from "../../src/operations/apps-gc.ts";
 import { destroyApp, destroyAppAtRoot } from "../../src/operations/destroy.ts";
+import { retainForeignArtifacts } from "../../src/operations/retain-foreign-artifacts.ts";
 import { appDataIdentityBucketSpecForKey } from "../../src/planner/data-identity.ts";
 import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { keptWithFolder, seedAppRecords, tracesOf } from "./app-trace-support.ts";
@@ -127,6 +128,57 @@ const exists = async (paths: Readonly<Record<string, string>>): Promise<Readonly
     .sort();
 
 describe("a destroyed app whose folder is gone leaves nothing that names it", () => {
+  test.each(["worker", "copy"] as const)(
+    "apps:gc prunes the missing folder's caches without touching an intentionally retained %s",
+    async (artifact) => {
+      const f = await fixture();
+      const worker = join(f.paths.hostProxyRunDir(f.target.app.id, f.root), "worker.json");
+      const retained = artifact === "copy" ? f.records.copy : worker;
+      if (artifact === "worker") {
+        await mkdir(dirname(worker), { recursive: true, mode: 0o700 });
+        await writeFile(
+          worker,
+          JSON.stringify({
+            appId: f.target.app.id,
+            appRoot: f.root,
+            providerId: lando,
+            protocolVersion: 4,
+            transport: "unix-socket",
+            socketPath: join(dirname(worker), "unused.sock"),
+            pid: 2_147_483_647,
+            controlToken: "control",
+            shimPath: "shim",
+            startedAt: "2026-01-01T00:00:00Z",
+            sessionId: "session",
+            token: "token",
+            configDigest: "digest",
+          }),
+          { mode: 0o600 },
+        );
+        await rm(f.records.copy);
+      }
+      await Effect.runPromise(
+        retainForeignArtifacts(f.root, lando, [f.target.app.id]).pipe(Effect.provide(f.layer)),
+      );
+      const original = await Bun.file(retained).text();
+      await rm(f.root, { recursive: true });
+      const pruneMissing = prepareAppsGc({ volumes: true }, { prune: true }).pipe(
+        Effect.flatMap(({ prune }) => prune),
+        Effect.provide(f.layer),
+      );
+
+      const first = await Effect.runPromise(pruneMissing);
+      const second = await Effect.runPromise(pruneMissing);
+
+      expect({
+        first: first.roots.map(({ outcome }) => outcome),
+        second: second.roots.map(({ outcome }) => outcome),
+        cache: await Bun.file(f.records.commands ?? "").exists(),
+        artifact: await Bun.file(retained).text(),
+      }).toEqual({ first: ["destroyed"], second: [], cache: false, artifact: original });
+    },
+  );
+
   test.each([{ applied: true }, { applied: false }])("destroy --root (applied=$applied)", async (options) => {
     const f = await fixture(options);
     // Every seeded record is one the walk can see, so an empty walk later means removal.

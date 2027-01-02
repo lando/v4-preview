@@ -1,9 +1,10 @@
 import { posix } from "node:path";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
-import { HostProxyOpenUrlSchemeError } from "@lando/sdk/errors";
+import { ExecutionPolicyError, HostProxyOpenUrlSchemeError } from "@lando/sdk/errors";
 import { ProcessRunner } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
+import { ExecutionAdmission } from "../execution/admission.ts";
 
 export interface HostOpenerCapabilityInput {
   readonly platform: NodeJS.Platform;
@@ -40,11 +41,21 @@ export class HostProxyOpenerError extends Schema.TaggedError<HostProxyOpenerErro
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
 }) {}
 
+// Desktop handlers can launch other applications. No managed operation grants that authority.
+export const requireUnmanagedHostOpen = Effect.gen(function* () {
+  if ((yield* ExecutionAdmission) !== undefined)
+    return yield* new ExecutionPolicyError({
+      message: "Managed execution cannot open a desktop application.",
+      remediation: "Open the URL or path outside the managed invocation.",
+    });
+});
+
 const runHostOpener = Effect.fn("HostOpener.run")(function* (
   target: string,
   argv: readonly [string, ...string[]],
   operation: HostProxyOpenerError["operation"],
 ) {
+  yield* requireUnmanagedHostOpen;
   const redaction = yield* Effect.serviceOption(RedactionService);
   const [cmd, ...args] = argv;
   const runner = yield* ProcessRunner;
@@ -110,7 +121,11 @@ const parseScheme = (url: string): string | undefined => {
 export const openUrl = Effect.fn("HostOpener.openUrl")(function* (
   url: string,
   options?: OpenUrlOptions,
-): Effect.fn.Return<void, HostProxyOpenUrlSchemeError | HostProxyOpenerError, ProcessRunner> {
+): Effect.fn.Return<
+  void,
+  HostProxyOpenUrlSchemeError | HostProxyOpenerError | ExecutionPolicyError,
+  ProcessRunner
+> {
   const protocol = parseScheme(url);
   if (protocol === undefined || !OPENABLE_SCHEMES.has(protocol)) {
     return yield* Effect.fail(

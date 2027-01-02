@@ -26,7 +26,7 @@ test.each(["publish", "dispose"])(
         const cmd = engine.containers.history.at(-1)?.config.Cmd ?? [];
         if (classifyVolumeArchiveCommand(cmd).kind !== phase) return;
         afterCleanup = engine.requests.length;
-        engine.fail("engine.info", down);
+        engine.fail("storage.identity", down);
       });
       const mover = f.mover({ ...provider, exportVolume: exporter.plane.exportVolume });
       const result = await runScoped(
@@ -51,7 +51,7 @@ test.each(["publish", "dispose"])(
         expect(result._tag).toBe("Success");
         expect(pending).toBeNull();
         expect(
-          engine.requests.slice(afterCleanup).filter(({ operation }) => operation === "engine.info"),
+          engine.requests.slice(afterCleanup).filter(({ operation }) => operation === "storage.identity"),
         ).toEqual([]);
       }
     }),
@@ -82,21 +82,21 @@ test.each([
         ? "Run `lando doctor` to check the runtime socket."
         : "Run `lando setup` to restart the Lando runtime, then try again.",
     });
-    if (when === "initial observation") engine.fail("engine.info", down);
+    if (when === "initial observation") engine.fail("storage.identity", down);
     if (when === "locator recheck") {
       engine.observers.set("volume.inspect", () => {
-        if (connection.probes > 0) engine.fail("engine.info", down);
+        if (connection.probes > 0) engine.fail("storage.identity", down);
       });
     }
-    if (when === "nested loader") loader.engine.fail("engine.info", down);
+    if (when === "nested loader") loader.engine.fail("storage.identity", down);
     if (when === "publish" || when === "dispose") {
       importer.engine.observers.set("container.wait", () => {
         const cmd = importer.engine.containers.history.at(-1)?.config.Cmd ?? [];
-        if (classifyVolumeArchiveCommand(cmd).kind === when) importer.engine.fail("engine.info", down);
+        if (classifyVolumeArchiveCommand(cmd).kind === when) importer.engine.fail("storage.identity", down);
       });
     }
     const outage = Effect.sync(() => {
-      importer.engine.fail("engine.info", down);
+      importer.engine.fail("storage.identity", down);
     });
     const mover = f.mover({
       ...provider,
@@ -162,7 +162,7 @@ test("a failed caller check keeps its own error even if the importer goes down d
         f.mover(provider).upgradeVolume(store, () => Effect.void, {
           expectedGeneration: generation,
           beforeCommit: Effect.suspend(() => {
-            engine.fail("engine.info", outage);
+            engine.fail("storage.identity", outage);
             return Effect.fail("caller-refused" as const);
           }),
         }),

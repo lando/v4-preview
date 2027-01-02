@@ -107,7 +107,6 @@ const appConfigSuccessValues = new Map<string, AppConfigResult>([
       subcommand: "set",
       filePath: "/demo/.lando.yml",
       key: "name",
-      value: "demo-app",
       affectedPaths: ["name"],
       changed: true,
       dryRun: false,
@@ -144,7 +143,6 @@ const globalConfigSuccessValues = new Map<string, unknown>([
     {
       subcommand: "set",
       key: "name",
-      value: "global",
       affectedPaths: ["name"],
       changed: true,
       dryRun: false,

@@ -187,12 +187,10 @@ describe("Engine package seam", () => {
       ["jsonc-parser", "3.3.1"],
       // The range moves with dependency updates; the seam only requires semver 7 at runtime.
       ["semver", expect.stringMatching(/^\^7\./)],
-    ]);
-    expect(nonWorkspaceDevDependencies).toEqual([
-      ["@types/semver", "^7.8.0"],
-      // Global dist round-trips need an independent YAML reader, not only Lando's own parser.
+      // Batch input needs ordered YAML/JSON pairs and source spans. The SDK rejects nonempty flow roots.
       ["yaml", "2.9.1"],
     ]);
+    expect(nonWorkspaceDevDependencies).toEqual([["@types/semver", "^7.8.0"]]);
   });
 
   test("runs the package seam test in CI unit shards", async () => {

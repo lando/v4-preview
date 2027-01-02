@@ -27,6 +27,7 @@ import {
   silentProviders,
   withRecordedOwners,
   workspaceDetails,
+  workspaceFolderProblem,
   workspaceHead,
   workspaceObserver,
 } from "./local/observe.ts";
@@ -37,6 +38,8 @@ import {
   removeWorkspace,
 } from "./local/remove-workspace.ts";
 import { unavailable } from "./receipts.ts";
+import { activeRemovalId } from "./selectors.ts";
+import { type TargetState, openWorkspaceTarget } from "./state.ts";
 import { makeWorkspaceTarget } from "./target.ts";
 
 export { type WorkspaceListResult, WorkspaceListResultSchema } from "./client-list.ts";
@@ -180,6 +183,14 @@ const warnUnconfirmed = Effect.fnUntraced(function* (
 const scopeKey = (scope: WorkspaceScope) =>
   JSON.stringify([scope.installationId, scope.projectId, scope.offer?.label, scope.offer?.generation]);
 
+const describeFolder = Effect.fnUntraced(function* <A extends WorkspaceInfo>(
+  state: TargetState | null,
+  row: A,
+) {
+  const problem = yield* workspaceFolderProblem(state, row);
+  return problem === undefined ? row : { ...row, reason: `${problem.message} ${problem.remediation}` };
+});
+
 const listRead = (project: string, env: Readonly<Record<string, string | undefined>>, paths: LandoPaths) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -226,7 +237,8 @@ const listRead = (project: string, env: Readonly<Record<string, string | undefin
         };
       });
       yield* warnUnconfirmed(workspaces, inventory, retryCommand);
-      return { workspaces };
+      const state = yield* (yield* openWorkspaceTarget).get;
+      return { workspaces: yield* Effect.forEach(workspaces, (row) => describeFolder(state, row)) };
     }),
   );
 
@@ -251,10 +263,14 @@ const statusRead = (
         lifecycle: lifecycleCapability(observer),
       });
       const origin = { origin: "native", surface: "cli", repositoryRoot: project } as const;
+      const { workspaceId } = (yield* client.lookup(selector)).info;
+      const state = yield* (yield* openWorkspaceTarget).get;
+      const removalId = requestId === undefined ? activeRemovalId(state, workspaceId) : undefined;
+      const removal = removalId === undefined ? undefined : yield* client.request(removalId);
       const answer = yield* client.status(
-        selector,
+        workspaceId,
         (query) => target.status({ origin, ...query }),
-        requestId,
+        requestId ?? removal?.intent.requestId,
       );
       const root = answer.workspace?.directory;
       const routes =
@@ -268,7 +284,9 @@ const statusRead = (
         inventory,
         retryCommand,
       );
-      return result;
+      return result.workspace === undefined
+        ? result
+        : { ...result, workspace: yield* describeFolder(state, result.workspace) };
     }),
   );
 

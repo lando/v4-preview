@@ -1,5 +1,6 @@
 import { Effect, Graph, Option } from "effect";
 import type { LanguageSource } from "../language/errors.ts";
+import { jobLimits } from "./compatibility.ts";
 import { type PlanningError, planningError } from "./errors.ts";
 
 export interface GraphJob {
@@ -8,11 +9,12 @@ export interface GraphJob {
   readonly source?: LanguageSource;
 }
 const check = (jobs: readonly GraphJob[], source?: LanguageSource): PlanningError | undefined => {
-  if (jobs.length > 256) return planningError("job-limit", source);
+  if (jobs.length > jobLimits.graph.jobs) return planningError("job-limit", source);
   const ids = new Set<string>();
   for (const job of jobs) {
     if (ids.has(job.id)) return planningError("duplicate-job", job.source ?? source);
-    if (job.id.length > 256 || job.needs.length > 256) return planningError("job-limit", source);
+    if (job.id.length > jobLimits.graph.idLength || job.needs.length > jobLimits.graph.needs)
+      return planningError("job-limit", source);
     ids.add(job.id);
   }
   for (const job of jobs)

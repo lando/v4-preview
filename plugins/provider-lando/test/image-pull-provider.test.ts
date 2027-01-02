@@ -22,7 +22,7 @@ import { type EventService, RuntimeProvider } from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Stream } from "effect";
 import { liveIntegrationEligibility, liveIntegrationTestName } from "./live-integration.ts";
-import { makeProviderLayer } from "./provider-fixture.ts";
+import { makeProviderLayer, podmanMarkerResponseFor } from "./provider-fixture.ts";
 
 const imagePullEligibility = liveIntegrationEligibility([
   {
@@ -58,6 +58,8 @@ describe("provider pullArtifact", () => {
                 info: Effect.succeed({ host: { arch: "x64" } }),
                 ping: Effect.void,
                 request: (request) => {
+                  const marker = podmanMarkerResponseFor(request);
+                  if (marker !== undefined) return Effect.succeed(marker);
                   requests.push(request);
                   return Effect.succeed({
                     status: 200,
@@ -78,7 +80,9 @@ describe("provider pullArtifact", () => {
       // Then
       expect(artifact).toEqual({ providerId: applyProviderId, ref, digest: `sha256:${"a".repeat(64)}` });
       expect(requests).toEqual([
-        ...(policy === "always" ? [libpodPullDialect.request(ref)] : []),
+        ...(policy === "always"
+          ? [{ ...libpodPullDialect.request(ref), retryApiVersion: false as const }]
+          : []),
         { method: "GET", path: `/libpod/images/${encodeURIComponent(ref)}/json` },
       ]);
     },
@@ -115,9 +119,10 @@ describe("provider pullArtifact", () => {
     await Effect.runPromise(provider.pullArtifact({ ref, policy: "always", platform: "linux/arm64" }));
 
     // Then
-    expect(requests).toContainEqual(
-      buildImagePullRequest(ref, libpodPullDialect, { platform: "linux/arm64" }),
-    );
+    expect(requests).toContainEqual({
+      ...buildImagePullRequest(ref, libpodPullDialect, { platform: "linux/arm64" }),
+      retryApiVersion: false,
+    });
   });
 
   test("reuses a present local image when policy is missing without a registry pull", async () => {
@@ -292,6 +297,8 @@ const makeApplyApi = (inspectStatus = 404) => {
     info: Effect.succeed({ host: { arch: "x64" }, version: { Version: "6.0.0" } }),
     ping: Effect.void,
     request: (request: EngineHttpRequest) => {
+      const marker = podmanMarkerResponseFor(request);
+      if (marker !== undefined) return Effect.succeed(marker);
       requests.push(`${request.method} ${request.path}`);
       const response = ((): EngineHttpResponse => {
         if (request.path.startsWith("/containers/json?")) return { status: 200, body: "[]" };
@@ -401,9 +408,7 @@ describe("provider-lando apply image pull", () => {
     const fake = makeApplyApi();
     await applyPlan(makeApplyPlan(makeApplyService()), fake.api);
 
-    const inspect = fake.requests.findIndex(
-      (entry) => entry === `GET /libpod/images/${encodeURIComponent(applyRef)}/json`,
-    );
+    const inspect = fake.requests.indexOf(`GET /libpod/images/${encodeURIComponent(applyRef)}/json`);
     const pull = fake.requests.findIndex((entry) =>
       entry.startsWith(`POST ${buildImagePullRequest(applyRef, libpodPullDialect).path}`),
     );
