@@ -16,9 +16,13 @@ services:
       PGUSER: "{{ services.db.creds.user }}"
       PGPASSWORD: "{{ services.db.creds.password }}"
       PGCONNECT_TIMEOUT: "5"
+    readiness: test -f /tmp/boot-select
     entrypoint: [/bin/sh, -c]
     command:
       - |
-        psql -X -w -h db -d credential_demo -tAc 'SELECT 2616;' >/tmp/boot-select 2>&1
-        printf 'boot-select status=%s\n' "$?" >>/tmp/boot-select
+        {
+          psql -X -w -h db -d credential_demo -tAc 'SELECT 2616;'
+          printf 'boot-select status=%s\n' "$?"
+        } >/tmp/boot-select.tmp 2>&1 || exit 1
+        mv /tmp/boot-select.tmp /tmp/boot-select || exit 1
         exec sleep infinity
