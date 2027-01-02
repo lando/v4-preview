@@ -17,7 +17,7 @@ import { PHP_FEATURE_ID } from "./php-feature.ts";
 import { phpLocalLauncher } from "./php-local-launcher.ts";
 import { assertPhpComposerCompatible, resolvePhpComposer } from "./php-prerequisites.ts";
 import { PHP_RUNTIME_POLICY_KEY, resolvePhpRuntimePolicy } from "./php-runtime-policy.ts";
-import { validatePhpConfigFile, validatePhpIni } from "./php-settings.ts";
+import { validatePhpIni } from "./php-settings.ts";
 import { assertPhpViaKeys, phpListenPort, phpLogSources, phpPlannedPort, resolvePhpVia } from "./php-via.ts";
 import { phpXdebugTooling, resolvePhpXdebug } from "./php-xdebug.ts";
 import { phpXhprofStart, phpXhprofTooling, resolvePhpXhprof } from "./php-xhprof.ts";
@@ -106,8 +106,7 @@ const makePhpServiceType = (version: SupportedPhpVersion): ServiceType => ({
       const allowOverride = input.service.allowOverride ?? false;
       const policy = resolvePhpRuntimePolicy(input.service, resolvedVersion, via);
       resolvePhpExtensions({ extensions: input.service.extensions, version: resolvedVersion, policy });
-      validatePhpIni({ ini: input.service.ini, policy, xdebug });
-      validatePhpConfigFile(input.service.configFiles, policy);
+      validatePhpIni({ ini: input.service.ini, xdebug });
       const installsComposer = policy.artifactSource === "stock" && composer !== false;
       resolvePhpXhprof(input.service, policy);
       const xhprof = phpXhprofStart(input.service);

@@ -88,11 +88,12 @@ and stderr remain available, and authored log sources still apply.
 Explicit `composer.packages` still installs packages using the image's Composer;
 Xdebug environment and tooling still apply, but the image supplies the extension.
 `extensions:` and `xhprof:` are refused there: the image owns its extensions.
+`ini:`, `configFiles.php`, and Mailpit's mail settings work there too: Lando mounts them in
+`/usr/local/share/lando/php` and adds that directory to the end of `PHP_INI_SCAN_DIR`.
 See [Replace the PHP image](../../docs/guides/services/php-customization.mdx#replace-the-image).
 
-PHP computes artifact ownership, process ownership, base-family evidence, and
-log mode once during service-type resolution. Its service feature and app
-features consume those facts rather than guessing from a later image reference.
+PHP computes artifact ownership, process ownership, and log mode once during
+service-type resolution. Its service feature and app features consume those facts rather than guessing from a later image reference.
 Canonical aliases of the catalog Apache reference retain stock ownership;
 another namespace does not. An authored `command:` or `entrypoint:` keeps stock
 installers but owns startup, so it gets no generated launcher, Apache process
@@ -124,19 +125,7 @@ Presets never start an application server. Python, Ruby, Go, and .NET keep `tail
 
 ## Capture PHP mail
 
-Add a `mailpit` service and run `lando rebuild` to wire PHP's `mail()` to the app inbox. Omitted `mailFrom` selects every resolved PHP service; `false` selects none; a list selects only those PHP services, with duplicates removed in authored order. Unknown and non-PHP targets fail before provider action. Selected services receive `msmtp` plus a PHP `sendmail_path` setting. Other services keep their mail configuration. Run `lando info` to find the inbox URL and verify a message from a selected PHP service there.
-
-A selected PHP service with `build.context` fails with
-`MailpitMsmtpBaseFamilyError`, reason `replacement-build`: the Dockerfile
-controls the result, so a reference cannot prove its Debian family. Exclude
-it with `mailFrom: false` or a list of other PHP services, or use a known image
-without a replacement build. Reason `unproven-image-family` instead calls for
-a canonical reference or sender exclusion. The error carries `service`, `reason`,
-and optional `image`; all selected senders are validated before wiring mutations.
-Canonical upstream
-`php:` images ending in `-bookworm`, `-bullseye`, or `-trixie` remain supported
-without a contextual build; additive build scripts alone do not change that
-selection.
+Add a `mailpit` service and run `lando start` to wire PHP's `mail()` to the app inbox. Omitted `mailFrom` selects every resolved PHP service; `false` selects none; a list selects only those PHP services, with duplicates removed in authored order. Unknown and non-PHP targets fail before provider action, as does a PHP service that two Mailpit services select. Selected services receive a PHP `sendmail_path` setting that runs the mail client Lando mounts in every container, so nothing is installed and any PHP image or build can send. Other services keep their mail configuration. Run `lando info` to find the inbox URL and verify a message from a selected PHP service there.
 
 ## Catalog boundaries
 

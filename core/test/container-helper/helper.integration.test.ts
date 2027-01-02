@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { CONTAINER_HELPER_FILE, logFileHelperExecArgv } from "@lando/container-runtime/container-helper";
+import {
+  CONTAINER_HELPER_FILE,
+  CONTAINER_HELPER_SENDMAIL,
+  logFileHelperExecArgv,
+} from "@lando/container-runtime/container-helper";
 import { resolveContainerHelper } from "@lando/container-runtime/container-helper/assets";
 import { containerHelperDistPath } from "@lando/container-runtime/container-helper/source";
 import { AGENT_CONTEXT_ENV_ALLOWLIST } from "@lando/engine/config/agent-env";
@@ -282,6 +287,64 @@ describe.skipIf(process.platform !== "linux")("log-file role", () => {
       eof: true,
     });
     expect(close).toEqual({ ok: true });
+  });
+});
+
+describe.skipIf(process.platform !== "linux")("sendmail role", () => {
+  test("delivers a message over SMTP through /bin/sh with an empty environment", async () => {
+    const received = Promise.withResolvers<string>();
+    const server = createTcpServer((socket) => {
+      let transcript = "";
+      socket.setEncoding("utf8");
+      socket.on("error", received.reject);
+      socket.on("data", (chunk: string) => {
+        const wasData = transcript.includes("\r\nDATA\r\n");
+        transcript += chunk;
+        if (transcript.endsWith("\r\nQUIT\r\n")) {
+          socket.end("221 bye\r\n");
+          received.resolve(transcript);
+        } else if (chunk === "DATA\r\n") socket.write("354 go\r\n");
+        else if (!wasData || transcript.endsWith("\r\n.\r\n")) socket.write("250 ok\r\n");
+      });
+      socket.write("220 catcher\r\n");
+    });
+    try {
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const address = server.address();
+      if (address === null || typeof address === "string") throw new TypeError("Expected TCP address");
+      const link = join(dirname(dirname(await helperPath())), "engines", CONTAINER_HELPER_SENDMAIL);
+      const sendmailPath = `${link} sendmail --host 127.0.0.1 --port ${address.port} -t -i`;
+      const proc = Bun.spawn({
+        cmd: ["/bin/sh", "-c", `${sendmailPath} -f'app@example.com'`],
+        env: {},
+        stdin: new Blob(["To: a@example.com\nBcc: b@example.com\nDate: now\nSubject: hi\n\none\n.\ntwo\n"]),
+        stderr: "pipe",
+        signal: AbortSignal.timeout(10_000),
+      });
+      const [exitCode, stderr] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
+      expect(stderr).toBe("");
+      expect(exitCode).toBe(0);
+      expect((await received.promise).split("\r\n")).toEqual([
+        "EHLO localhost",
+        "MAIL FROM:<app@example.com>",
+        "RCPT TO:<a@example.com>",
+        "RCPT TO:<b@example.com>",
+        "DATA",
+        "From: app@example.com",
+        "To: a@example.com",
+        "Date: now",
+        "Subject: hi",
+        "",
+        "one",
+        "..",
+        "two",
+        ".",
+        "QUIT",
+        "",
+      ]);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
 

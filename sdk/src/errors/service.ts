@@ -133,23 +133,6 @@ export class PhpMyAdminHostsCredsError extends Schema.TaggedError<PhpMyAdminHost
   { message: Schema.String, feature: Schema.String, remediation: Remediation },
 ) {}
 
-/**
- * Mailpit cannot pin msmtp for a selected PHP sender because the service's
- * image has no provable base image family. Raised before any provider action
- * rather than guessing a package source.
- */
-export class MailpitMsmtpBaseFamilyError extends Schema.TaggedError<MailpitMsmtpBaseFamilyError>()(
-  "MailpitMsmtpBaseFamilyError",
-  {
-    message: Schema.String,
-    feature: Schema.String,
-    service: Schema.String,
-    reason: Schema.Literals(["replacement-build", "unproven-image-family"]),
-    image: Schema.optionalKey(Schema.String),
-    remediation: Remediation,
-  },
-) {}
-
 export class AppFeatureCloneError extends Schema.TaggedError<AppFeatureCloneError>()("CloneError", {
   message: Schema.String,
   feature: Schema.String,
@@ -173,7 +156,6 @@ export type AppFeatureError =
   | AppFeatureMutationConflictError
   | AppFeatureUndeclaredMutationError
   | AppFeatureCycleError
-  | MailpitMsmtpBaseFamilyError
   | PhpMyAdminHostsCredsError
   | AppFeatureCloneError;
 

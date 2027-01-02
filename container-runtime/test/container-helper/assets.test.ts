@@ -21,6 +21,8 @@ import {
   CONTAINER_HELPER_PROFILE_STUB,
   CONTAINER_HELPER_SCHEDULER,
   CONTAINER_HELPER_SCHEDULER_EXECUTABLE,
+  CONTAINER_HELPER_SENDMAIL,
+  CONTAINER_HELPER_SENDMAIL_EXECUTABLE,
   CONTAINER_HELPER_SERVICE_RUN,
   containerHelperCommandShim,
 } from "../../src/container-helper.ts";
@@ -205,12 +207,17 @@ describe("resolveContainerHelper", () => {
     );
     // Then each role link names that helper: publication never probes the binary, so the
     // sidecar's own start (`schedule-serve`) is what proves the contract.
-    for (const name of [CONTAINER_HELPER_SERVICE_RUN, CONTAINER_HELPER_SCHEDULER]) {
+    for (const name of [
+      CONTAINER_HELPER_SERVICE_RUN,
+      CONTAINER_HELPER_SCHEDULER,
+      CONTAINER_HELPER_SENDMAIL,
+    ]) {
       const engine = join(cacheRoot, "linux-x64", "engines", name);
       expect(await readFile(engine, "utf8")).toBe(stub);
       expect((await stat(engine)).mode & 0o777).toBe(0o755);
     }
     expect(CONTAINER_HELPER_SCHEDULER_EXECUTABLE).toBe("/run/lando/helper/engines/lando-scheduler");
+    expect(CONTAINER_HELPER_SENDMAIL_EXECUTABLE).toBe("/run/lando/helper/engines/lando-sendmail");
   });
 
   test("publishes the profile stub and replaces a stale hook body at its stable path", async () => {

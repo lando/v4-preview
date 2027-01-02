@@ -1,5 +1,4 @@
-# lando-lint: expect-invalid app:config:lint landofile.validation@appFeatures
-name: mailpit-replacement-sender
+name: mailpit-own-image-sender
 services:
   app:
     type: php:8.3

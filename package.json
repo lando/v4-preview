@@ -121,7 +121,6 @@
     "codegen:docker-cli-versions": "bun run scripts/build-docker-cli-versions.ts",
     "codegen:schema-deprecations": "bun run scripts/build-schema-deprecations.ts",
     "codegen:mutagen-versions": "bun run scripts/build-mutagen-versions.ts",
-    "codegen:php-msmtp-pins": "bun run scripts/build-php-msmtp-pins.ts",
     "codegen:github-actions-pins": "bun run scripts/build-github-actions-pins.ts",
     "codegen:tomcat-catalog": "bun run scripts/build-tomcat-catalog.ts",
     "update:mutagen": "bun run scripts/update-mutagen.ts",

@@ -123,7 +123,7 @@ Keep `upload_max_filesize` below `post_max_size`, and `post_max_size` below `mem
 
 `lando app:config:lint` warns when `post_max_size` is below `upload_max_filesize`, or `memory_limit` is below `post_max_size`. It counts the values you didn't set, too. If you only raise `upload_max_filesize` to 256M, lint warns because the baseline's `post_max_size` is still 128M. The warning names both values and the one to change, and it doesn't stop `lando start`.
 
-`post_max_size: 0` and `memory_limit: -1` mean no limit, so they don't warn. Lint skips `via: cli` services, which don't receive uploads. It doesn't read your `configFiles.php`, so when you use one, lint compares only the limits you set under `ini:`. It doesn't read ini files you mount yourself either.
+`post_max_size: 0` and `memory_limit: -1` mean no limit, so they don't warn. Lint skips `via: cli` services, which don't receive uploads. Lint can't see the limits in your `configFiles.php`, or in an image other than Lando's stock one and the official `php:` images. With either, it compares only the limits you set under `ini:`. It doesn't read ini files you mount yourself either.
 
 ## Change Xdebug settings
 
@@ -161,9 +161,30 @@ The other directives still come from `.lando.yml`. Run `lando restart` to apply 
 
 ## Use `ini:` with your own image
 
-`ini:` works on Lando's stock PHP images and official `php:` images with a tag ending in `-bookworm`, `-bullseye`, or `-trixie`, such as `image: php:8.4-fpm-bookworm`. These images read `/usr/local/etc/php/conf.d/`.
+`ini:` works on any PHP image: another official tag such as `image: php:8.4-fpm-alpine`, an image from another registry, or one you build from your own Dockerfile with `build.context`. Write it the same way:
 
-Lando refuses `ini:` on any other `image:`, and on a service that builds its own image from a `build.context`, because it can't tell which directory that PHP reads. Mount your own `.ini` file into your image's scan directory with `mounts:`, or bake the settings into the image.
+```yaml
+services:
+  appserver:
+    type: php:8.4
+    build:
+      context: ./docker
+    ini:
+      memory_limit: 222M
+```
+
+On these images Lando mounts its files in `/usr/local/share/lando/php` and adds that directory to the end of `PHP_INI_SCAN_DIR`. PHP reads your image's own ini files first, including a directory your Dockerfile or `environment:` already names in `PHP_INI_SCAN_DIR`. Then it reads `configFiles.php`, then Lando's mail settings, then `ini:`. Your image's settings still load, `configFiles.php` overrides them, and `ini:` wins over both. Lando does the same on its stock image when the service sets `PHP_INI_SCAN_DIR` itself.
+
+After `lando start`, list the files PHP loaded and read a value:
+
+```sh
+lando exec appserver -- php --ini
+lando exec appserver -- php -r 'echo ini_get("memory_limit"), PHP_EOL;'
+```
+
+The list ends with `/usr/local/share/lando/php/zzz-landofile.ini`, and the value is `222M`.
+
+PHP finds Lando's directory through its environment, so the program that starts PHP has to pass the environment on. The official images' entrypoints, Apache's `apachectl` and `apache2-foreground`, PHP-FPM, and `lando exec` do. Debian and Ubuntu's `service apache2 start`, and `sudo` without `-E`, clear it, and a PHP started that way reads none of Lando's files. If `lando exec` shows your value and a web request doesn't, start the web server in your image with `apache2-foreground` or `apachectl` instead.
 
 `ini:` is for PHP services. On another service type, remove it or mount a file.
 
@@ -203,12 +224,10 @@ lando app:config:lint
 | `ini sets auto_prepend_file, which Lando manages while xhprof: is set.` | Remove the key and load that file from your app's `index.php`, or set `xhprof: false`. See [Profile PHP requests with XHProf and XHGui](../tooling/xhprof-xhgui.mdx#fix-a-request-that-isnt-profiled) |
 | `ini sets open_basedir without /usr/local/etc/php/conf.d, which PHP must read while xhprof: is set. Every web request would fail.` | Set `open_basedir` to the value the message gives, or set `xhprof: false` |
 | `An authored mount at /usr/local/etc/php/conf.d would replace /usr/local/etc/php/conf.d/zzz-landofile.ini, where Lando writes this service's ini: settings.` | Mount single files into that directory instead of the whole directory, or move the settings into your mounted file and remove `ini:` |
-| `This PHP service runs an image Lando cannot prove is an official php:<version>-<variant>-<debian-suite> image` | Mount your own `.ini` file into your image's scan directory, or remove `image:` to use Lando's PHP image |
-| `This PHP service builds its own image` | The same: mount your own file, or remove the build context |
 
 One value has no literal php.ini spelling: text that holds both a single quote and `${`. Lando refuses it; drop one of the two.
 
-If a value doesn't change after a restart, look for a later override. Run `lando exec appserver -- php --ini` to list the files PHP loaded, and check your code for `ini_set()`.
+If a value doesn't change after a restart, look for a later override. Run `lando exec appserver -- php --ini` to list the files PHP loaded, and check your code for `ini_set()`. On your own image, also check that [the web server passes its environment to PHP](#use-ini-with-your-own-image).
 
 <Guide>
   <Scenario id="ini-plan" render={false} reason="The page's Landofile lints clean, and app:config:set writes flat ini keys, including the bracket form and typed values">
@@ -357,27 +376,68 @@ If a value doesn't change after a restart, look for a later override. Run `lando
     </Step>
   </Scenario>
 
-  <Scenario id="custom-image" render={false} reason="ini is refused on an image or build Lando cannot prove official, and accepted on an official PHP image">
-    <Step name="unproven-image">
+  <Scenario id="own-image-plan" render={false} reason="ini plans on an image from another registry, an official Alpine tag, and a service's own Dockerfile, in Lando's own ini directory; a mount over that directory is refused">
+    <Step name="other-registry">
       <UseFixture name="php-ini" />
       <Run command="lando app:config:set services.appserver.image ghcr.io/acme/php:8.4" />
-      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"settings\\.unproven-runtime\"[^}]*\"message\":\\s*\"This PHP service runs an image Lando cannot prove is an official php:<version>-<variant>-<debian-suite> image[^\"]*\",\\s*\"suggestion\":\\s*\"Mount your own \\.ini file into your image's PHP ini scan directory with mounts:, or remove image: or the build context to use Lando's PHP image\\.\"" } }} />
-      <Run command="lando app:cache:refresh" expectExit={1} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "invalid values" }} />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Run command="lando app:cache:refresh" />
+      <Verify command={`lando info --jq '[.result.services[] | select(.service == "appserver") | .mounts[] | select(.target | endswith(".ini")) | .target] | join(",")'`} expect={{ stdout: "/usr/local/share/lando/php/zzz-landofile.ini\n" }} />
+      <Verify command={`lando info --create-config --jq '[.result.services[] | select(.service == "appserver") | .createConfig.environment[] | select(.name == "PHP_INI_SCAN_DIR") | .kind]'`} expect={{ stdout: "[\"extends-image\"]\n" }} />
+      <Run command="lando app:config:set services.appserver.environment.PHP_INI_SCAN_DIR /etc/acme/php" />
+      <Verify command={`lando info --create-config --jq '[.result.services[] | select(.service == "appserver") | .createConfig.environment[] | select(.name == "PHP_INI_SCAN_DIR") | .kind]'`} expect={{ stdout: "[\"literal\"]\n" }} />
+      <Run command="lando app:config:unset services.appserver.environment" />
     </Step>
-    <Step name="official-image">
-      <Run command="lando app:config:set services.appserver.image php:8.4-fpm-bookworm" />
+    <Step name="unknown-limits">
+      <Run command="lando app:config:unset services.appserver.ini.post_max_size" />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.settings")] | length'`} expect={{ stdout: "0\n" }} />
+      <Run command="lando app:config:set services.appserver.ini.post_max_size 200M" />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.settings") | .reason] | join(",")'`} expect={{ stdout: "settings.upload-exceeds-post\n" }} />
+      <Run command="lando app:config:unset services.appserver.ini.post_max_size" />
+    </Step>
+    <Step name="alpine-tag">
+      <Run command="lando app:config:set services.appserver.image php:8.4-fpm-alpine" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"settings\\.upload-exceeds-post\",\\s*\"severity\":\\s*\"warning\"[\\s\\S]*post_max_size is 8M by default, below upload_max_filesize at 256M\\." } }} />
       <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
-      <Run command="lando app:config:set services.appserver.image docker.io/library/php:8.4-fpm-trixie" />
+      <Run command="lando app:cache:refresh" />
+      <Verify command={`lando info --jq '[.result.services[] | select(.service == "appserver") | .mounts[] | select(.target | endswith(".ini")) | .target] | join(",")'`} expect={{ stdout: "/usr/local/share/lando/php/zzz-landofile.ini\n" }} />
+    </Step>
+    <Step name="reserved-directory">
+      <Run command={`lando app:config:set 'services.appserver.mounts[+]' '{"source":"./php","target":"/usr/local/share/lando/php"}' --type json`} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"settings\\.reserved-mount\"[^}]*\"path\":\\s*\\[\"services\",\\s*\"appserver\",\\s*\"ini\"\\],\\s*\"message\":\\s*\"An authored mount at /usr/local/share/lando/php would replace /usr/local/share/lando/php/zzz-landofile\\.ini, where Lando writes this service's ini: settings\\.\",\\s*\"suggestion\":\\s*\"Mount individual files into /usr/local/share/lando/php instead of the directory" } }} />
+    </Step>
+    <Step name="own-dockerfile">
+      <UseFixture name="own-image" />
       <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Run command="lando app:cache:refresh" />
+      <Verify command={`lando info --jq '[.result.services[] | select(.service == "appserver") | .mounts[] | select(.target | endswith(".ini")) | .target] | sort | join(",")'`} expect={{ stdout: "/usr/local/share/lando/php/zz-config-files.ini,/usr/local/share/lando/php/zz-lando-mailpit.ini,/usr/local/share/lando/php/zzz-landofile.ini\n" }} />
     </Step>
   </Scenario>
 
-  <Scenario id="own-build" render={false} reason="ini is refused on a PHP service that builds its own image from a context">
-    <Step name="lint">
-      <UseFixture name="php-ini" />
-      <Run command={`lando app:config:set services.appserver.build '{"context":"."}' --type json`} />
-      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"settings\\.unproven-runtime\"[^}]*\"message\":\\s*\"This PHP service builds its own image" } }} />
+  <Scenario id="own-image-live" layer="e2e" timeout={600000} platforms={["linux"]} render={false} reason="A service built from its own Alpine Dockerfile, which sets PHP_INI_SCAN_DIR for its own ini directory, gets ini and configFiles.php over the image's values, keeps the image's other values, and sends mail() to Mailpit">
+    <Step name="start">
+      <UseFixture name="own-image" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="which-setting-wins">
+      <Verify command={`lando exec appserver -- php -r 'echo ini_get("memory_limit"), " ", ini_get("default_socket_timeout"), " ", ini_get("user_agent"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)222M 33 from-image\\r?\\n" } }} />
+      <Verify command={`lando exec appserver -- php -r 'echo ini_get("memory_limit"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)222M\\r?\\n" } }} />
+      <Verify command="lando exec appserver -- php --ini" expect={{ stdout: { regex: "/etc/acme/php/acme\\.ini[\\s\\S]*/usr/local/share/lando/php/zz-config-files\\.ini[\\s\\S]*/usr/local/share/lando/php/zz-lando-mailpit\\.ini[\\s\\S]*/usr/local/share/lando/php/zzz-landofile\\.ini" } }} />
+    </Step>
+    <Step name="cleared-environment">
+      <Verify command={`lando exec appserver -- env -i /usr/local/bin/php -r 'echo ini_get("memory_limit"), " ", ini_get("user_agent"), "|", PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)128M \\|\\r?\\n" } }} />
+    </Step>
+    <Step name="mail">
+      <Run command={`lando exec appserver -- php -r 'exit(mail("you@example.test", "Own image", "It works.") ? 0 : 1);'`} />
+      <Verify command={`lando exec appserver -- php -r 'echo file_get_contents("http://inbox:8025/api/v1/messages");'`} expect={{ stdout: { regex: "\"Address\":\"you@example[.]test\"[\\s\\S]*\"Subject\":\"Own image\"" } }} />
+    </Step>
+    <Step name="mail-without-inbox">
+      <Run command="lando stop -s inbox" />
+      <Verify command={`lando exec appserver -- php -r 'var_dump(mail("you@example.test", "No inbox", "Not sent."));'`} expect={{ stdout: { regex: "bool\\(false\\)" }, stderr: { regex: "Lando could not send this mail to inbox:1025: [\\s\\S]*Run `lando start` to start the mail service" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --purge" />
     </Step>
   </Scenario>
 

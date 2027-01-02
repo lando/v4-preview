@@ -109,6 +109,7 @@ const expectRejectsToThrow = async (promise: Promise<unknown>, pattern: RegExp):
 
 const unusedMutators = {
   addEnv: () => undefined,
+  addExtension: () => undefined,
   addMount: () => undefined,
   setAppMount: () => undefined,
   addStorage: () => undefined,

@@ -71,7 +71,7 @@ const contracts = {
 export type Repository = keyof typeof contracts | "postgres";
 
 /** Whether a reference names Docker's official image of that repository, at any tag or digest. */
-export const isOfficialImage = (image: string, repository: Repository): boolean =>
+export const isOfficialImage = (image: string, repository: Repository | "php"): boolean =>
   canonicalImageRepository(image) === `docker.io/library/${repository}`;
 
 /** Images built on an official one that keep its entrypoint and default command. */

@@ -58,11 +58,6 @@ test.each([
   expect(policy).toMatchObject({ artifactSource: source, processAuthority: authority, logMode });
   expect(Object.isFrozen(policy)).toBe(true);
   const parsed = Schema.decodeUnknownSync(PhpRuntimePolicy)(policy);
-  expect(
-    Object.isFrozen(
-      policy !== null && typeof policy === "object" && "baseFamily" in policy ? policy.baseFamily : undefined,
-    ),
-  ).toBe(true);
   expect(resolution.features.find(({ id }) => id === PHP_FEATURE_ID)?.config?.policy).toBe(policy);
   expect(
     parsed.logMode === "console-only"
@@ -72,11 +67,6 @@ test.each([
 });
 
 const aliases = ["php", "docker.io/library/php", "index.docker.io/php", "registry-1.docker.io/library/php"];
-const externalFamilies = [
-  ["bookworm", "8.3"],
-  ["bullseye", "8.2"],
-  ["trixie", "8.2"],
-] as const;
 for (const via of ["apache", "fpm", "cli"] satisfies readonly PhpVia[]) {
   test.each(aliases)(`preserves the catalog Apache stamp for ${via} through %s`, (repository) => {
     // Given
@@ -91,7 +81,6 @@ for (const via of ["apache", "fpm", "cli"] satisfies readonly PhpVia[]) {
     expect(policy).toMatchObject({
       artifactSource: "stock",
       reference: phpImageFor("8.3", via),
-      baseFamily: { evidence: "stock" },
     });
   });
   test.each(aliases)(`takes the catalog's own ${via} image as stock through %s`, (repository) => {
@@ -106,18 +95,14 @@ for (const via of ["apache", "fpm", "cli"] satisfies readonly PhpVia[]) {
       reference: phpImageFor("8.3", via),
     });
   });
-  test.each(
-    aliases.flatMap((repository) =>
-      externalFamilies.map(([suite, tagVersion]) => [suite, tagVersion, repository] as const),
-    ),
-  )(
-    `proves external %s family without claiming ${via} process authority through %s`,
-    (suite, tagVersion, repository) => {
+  test.each(aliases)(
+    `leaves an official ${via} image of another release to its author through %s`,
+    (repository) => {
       // Given
       const service = Schema.decodeUnknownSync(ServiceConfig)({
         type: "php:8.3",
         via,
-        image: `${repository}:${tagVersion}-${via}-${suite}`,
+        image: `${repository}:8.2-${via}-bullseye`,
       });
       // When
       const policy = resolvePhpRuntimePolicy(service, "8.3", via);
@@ -126,7 +111,6 @@ for (const via of ["apache", "fpm", "cli"] satisfies readonly PhpVia[]) {
         artifactSource: "image",
         processAuthority: "image-default",
         logMode: "console-only",
-        baseFamily: { kind: "known", family: `debian-${suite}`, evidence: "canonical-reference" },
       });
     },
   );

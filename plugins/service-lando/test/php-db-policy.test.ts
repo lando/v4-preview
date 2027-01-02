@@ -51,7 +51,7 @@ const apply = (services: readonly PhpDraft[]) =>
     },
   });
 
-test.each([undefined, {}, { [PHP_RUNTIME_POLICY_KEY]: { baseFamily: "private-secret-payload" } }])(
+test.each([undefined, {}, { [PHP_RUNTIME_POLICY_KEY]: { artifactSource: "private-secret-payload" } }])(
   "DB clients reject missing/malformed policy before touching earlier senders %j",
   async (resolutionMetadata) => {
     // Given

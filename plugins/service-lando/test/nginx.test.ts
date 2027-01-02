@@ -569,6 +569,7 @@ describe("nginx PHP FastCGI preset", () => {
 describe("nginx PHP FPM app-feature wire", () => {
   const unusedMutators = {
     addEnv: () => undefined,
+    addExtension: () => undefined,
     addMount: () => undefined,
     setAppMount: () => undefined,
     addBuildStep: () => undefined,

@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { taggedErrorJson } from "@lando/sdk/command-result";
 import {
+  AppFeatureCloneError,
   AppFeatureMutationConflictError,
   LandofileValidationError,
-  MailpitMsmtpBaseFamilyError,
   ServiceFeatureError,
   ServiceTypeError,
 } from "@lando/sdk/errors";
@@ -28,12 +28,13 @@ const wrappers = [
 ];
 
 test.each([
-  new MailpitMsmtpBaseFamilyError({
-    feature: "service-lando.mailpit.wire",
+  new AppFeatureCloneError({
+    feature: "synthetic",
     service: "web",
-    reason: "replacement-build",
-    message: "The replacement build controls the sender filesystem.",
-    remediation: "Exclude web with mailFrom: false, or use a known image without a replacement build.",
+    from: "app",
+    reason: "unsupported-image",
+    message: "The image of app has no shell.",
+    remediation: "Choose an image that includes sh.",
   }),
   new AppFeatureMutationConflictError({
     feature: "synthetic",

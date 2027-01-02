@@ -77,13 +77,25 @@ describe("PHP ini size warnings", () => {
     ]);
   });
 
-  test("compare with PHP's own defaults on an official image, which has no Lando baseline", async () => {
-    const image = "php:8.4-fpm-trixie";
-    expect(await findings({ via: "fpm", image, ini: { memory_limit: "64M" } })).toEqual([]);
-    expect(await findings({ via: "fpm", image, ini: { upload_max_filesize: "64M" } })).toEqual([
-      ["ini.upload_max_filesize", UPLOAD],
-    ]);
-  });
+  test.each(["php:8.4-fpm-bookworm", "docker.io/library/php:8.4-fpm-alpine"])(
+    "compare with PHP's own defaults on the official image %s, which has no Lando baseline",
+    async (image) => {
+      expect(await findings({ via: "fpm", image, ini: { memory_limit: "64M" } })).toEqual([]);
+      expect(await findings({ via: "fpm", image, ini: { upload_max_filesize: "64M" } })).toEqual([
+        ["ini.upload_max_filesize", UPLOAD],
+      ]);
+    },
+  );
+
+  test.each([{ image: "ghcr.io/acme/php:8.4" }, { build: { context: "." } }])(
+    "compare only limits ini sets on %j, whose own limits Lando does not know",
+    async (runtime) => {
+      expect(await findings({ ...runtime, ini: { upload_max_filesize: "64M" } })).toEqual([]);
+      expect(
+        await findings({ ...runtime, ini: { upload_max_filesize: "300M", post_max_size: "256M" } }),
+      ).toEqual([["ini.post_max_size", UPLOAD]]);
+    },
+  );
 
   test.each([
     { name: "the upload limit", ini: { upload_max_filesize: "256M" } },
@@ -94,7 +106,7 @@ describe("PHP ini size warnings", () => {
     async ({ ini }) => {
       const configFiles = { php: "./config/php.ini" };
       expect(await findings({ configFiles, ini })).toEqual([]);
-      expect(await findings({ via: "fpm", image: "php:8.4-fpm-trixie", configFiles, ini })).toEqual([]);
+      expect(await findings({ via: "fpm", image: "php:8.4-fpm-bookworm", configFiles, ini })).toEqual([]);
     },
   );
 

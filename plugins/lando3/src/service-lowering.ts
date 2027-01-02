@@ -104,7 +104,7 @@ import {
 } from "./recipe-conflicts.ts";
 import { mapping } from "./recipe-layer-choices.ts";
 import { type RecipePrefixFacts, isDefaultRoute } from "./recipe-prefix-facts.ts";
-import { phpSettingsMount, replacesImage } from "./service-config-mount.ts";
+import { PHP_SETTINGS, replacesImage } from "./service-config-mount.ts";
 import {
   droppedServiceKey,
   needsReviewServiceKey,
@@ -877,12 +877,12 @@ export const lowerServiceViews = (
       const inherited = { ...below(name), ...held };
       const { php } = mapping(established.get(name)?.configFiles);
       const written = [name, "config", "php"];
-      // Beside an image of the app's own both are mounts, so nothing else compares them.
+      // A file outside the app is a mount, so nothing else compares it with configFiles.php.
       if (
         php !== undefined &&
         asList(patch.mounts).some((mount) => {
           const { source, target } = mapping(mount);
-          return target === phpSettingsMount(String(php)).target && source !== php;
+          return target === PHP_SETTINGS && source !== php;
         }) &&
         provenance.occurrenceAt(["services", ...written])?.keyPath[0] === "config"
       )

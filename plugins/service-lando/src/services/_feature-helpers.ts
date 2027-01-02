@@ -86,9 +86,10 @@ const issueFields = (cause: unknown, fallbackRemediation: string) => {
   };
 };
 
-const featureError = (feature: string, cause: unknown, fallback: string) =>
+export const featureError = (feature: string, cause: unknown, fallback: string, service?: string) =>
   new ServiceFeatureError({
     feature,
+    ...(service === undefined ? {} : { service }),
     message: cause instanceof Error ? cause.message : fallback,
     cause,
     ...issueFields(cause, `Correct the ${feature} feature configuration in the Landofile, then re-run.`),

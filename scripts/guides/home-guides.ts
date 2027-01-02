@@ -888,6 +888,8 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "php-settings",
     guide: "docs/guides/services/php-settings.mdx",
     sources: [
+      "container-runtime/src/environment-path-entries.ts",
+      "plugins/service-lando/src/services/php-ini-delivery.ts",
       "plugins/service-lando/src/services/php-settings.ts",
       "sdk/src/schema/settings.ts",
       "sdk/src/settings/index.ts",
@@ -1293,6 +1295,8 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/service-lando/src/services/mailpit.ts",
       "plugins/service-lando/src/services/mailhog.ts",
       "plugins/service-lando/src/app-features/mailpit.ts",
+      "plugins/service-lando/src/services/php-mail.ts",
+      "core/container-helper/sendmail.go",
       "plugins/service-lando/src/mailpit-constants.ts",
     ],
   },

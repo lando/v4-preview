@@ -654,7 +654,7 @@ bun run scripts/check-php-extensions-build.ts 8.3:redis 8.4:redis,igbinary
 bun run scripts/check-php-extensions-build.ts 8.6:all
 ```
 
-Each argument is one image build that runs Lando's own install command, then fails if an extension does not load, loads at another version, calls a function PHP does not have, or makes PHP print a startup warning. `<php>:all` builds every extension that PHP version supports in one image, and Xdebug in another. It also compares the extensions the image loads before that with the table in `php-extension-catalog.ts`.
+Each argument is one image build that runs Lando's own install command, then fails if an extension does not load, loads at another version, calls a function PHP does not have, or makes PHP print a startup warning. `<version>:all` builds every extension that PHP version supports in one image, and Xdebug in another. It also compares the extensions the image loads before that with the table in `php-extension-catalog.ts`.
 
 `--changed-since` builds the pins your branch changed since it left that revision. If the recipes, the install command, Lando's PHP layer, or Xdebug's build step changed, it also builds everything on the oldest, default, and newest PHP versions. A recipe change that affects only another version isn't covered by that, so name that build yourself. The `php-extension-builds-linux-x64` CI job runs `--changed-since` on every `providers` pull request, and builds nothing when nothing about PHP extensions changed. On a push to `main` it covers only the last commit, so the nightly job below is what checks merged changes together.
 
@@ -800,7 +800,7 @@ bun run test:selection recipes
 
 ## In-container helper
 
-Every compiled `lando` embeds a static Go helper for `linux-x64` and `linux-arm64`. Inside a container it is the host-proxy `lando` client and the reader behind `lando logs --source`. You don't need Go installed: the helper builds with Lando itself, in the pinned `golang` image from `core/container-helper/.lando.yml`.
+Every compiled `lando` embeds a static Go helper for `linux-x64` and `linux-arm64`. Inside a container it is the host-proxy `lando` client, the reader behind `lando logs --source`, and the `sendmail` client that hands PHP mail to Mailpit. You don't need Go installed: the helper builds with Lando itself, in the pinned `golang` image from `core/container-helper/.lando.yml`.
 
 Run `bun run bootstrap` first. When it reports the helper as `current` or `restored`, you're done: some checkout on this machine already built the helper for these sources. Otherwise configure a working provider with `lando setup` before building. If default setup fails on Linux, use `lando setup --provider=docker` with a working system Docker. No host Go installation is needed.
 

@@ -64,3 +64,14 @@ test.each(cases)("names the entrypoint when the request %s", (_, process, text) 
     { label: "entrypoint", value: text },
   ]);
 });
+
+test("says an environment value extends the image's own", () => {
+  const info = describedService({ entrypointSource: "image" });
+  if (info.createConfig?.status !== "described") throw new Error("expected a described request");
+  const environment = [
+    { name: "PLAIN", kind: "literal" as const },
+    { name: "APP_PATH", kind: "extends-image" as const },
+  ];
+  const fields = createConfigFields({ ...info, createConfig: { ...info.createConfig, environment } });
+  expect(fields).toContainEqual({ label: "env", value: "PLAIN, APP_PATH (extends-image)" });
+});

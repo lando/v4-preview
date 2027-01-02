@@ -1,15 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
+import { buildKeyForService } from "@lando/engine/services/build-key";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
-import { LandofileShape, ServiceConfig, ServiceName } from "@lando/sdk/schema";
+import { LandofileShape, ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { mailpitServiceType } from "../src/services/mailpit.ts";
 import { compileTestLandofile } from "./support/compiled-landofile.ts";
 
-const planEffect = (mailFrom: unknown, php = true, firstOverrides: Record<string, unknown> = {}) =>
+const first = ServiceName.make("first");
+
+const planEffect = (
+  mailFrom: unknown,
+  php = true,
+  firstOverrides: Record<string, unknown> = {},
+  more: Record<string, unknown> = {},
+) =>
   planWithCapabilities(
     compileTestLandofile(
       Schema.decodeUnknownSync(LandofileShape)({
@@ -29,6 +37,7 @@ const planEffect = (mailFrom: unknown, php = true, firstOverrides: Record<string
               }
             : {}),
           cache: { type: "redis" },
+          ...more,
         },
       }),
     ),
@@ -40,31 +49,12 @@ const planEffect = (mailFrom: unknown, php = true, firstOverrides: Record<string
 const plan = (mailFrom: unknown, php = true, firstOverrides: Record<string, unknown> = {}) =>
   Effect.runPromise(planEffect(mailFrom, php, firstOverrides));
 
-const plannedService = (
-  result: {
-    readonly services: Readonly<Record<string, { readonly extensions: Readonly<Record<string, unknown>> }>>;
-  },
-  name: string,
-) => {
-  const service = result.services[ServiceName.make(name)];
-  if (service === undefined) throw new Error(`missing planned service ${name}`);
-  return service;
-};
-
-interface PlannedBuildStep {
-  readonly id?: string;
-  readonly command: string;
-  readonly buildKeyInputs?: Record<string, unknown>;
-}
-
-const msmtpStep = (service: { readonly extensions: Readonly<Record<string, unknown>> }): PlannedBuildStep => {
-  const features = service.extensions["@lando/core/service-features"] as
-    | { readonly buildSteps?: ReadonlyArray<PlannedBuildStep> }
-    | undefined;
-  const step = features?.buildSteps?.find((candidate) => candidate.id === "service-lando.php:mailpit");
-  if (step === undefined) throw new Error("no mailpit build step on the selected service");
-  return step;
-};
+const sendmailMounts = (service: ServicePlan | undefined) =>
+  (service?.mounts ?? []).flatMap((mount) =>
+    mount.type === "inline" && mount.content.includes("sendmail_path")
+      ? [{ target: String(mount.target), content: mount.content }]
+      : [],
+  );
 
 describe("Mailpit selected PHP senders", () => {
   test.each([
@@ -127,7 +117,13 @@ describe("Mailpit selected PHP senders", () => {
     );
     expect(wired.map((service) => String(service.name))).toEqual(expected);
     for (const service of wired) {
-      expect(JSON.stringify(service.extensions)).toContain("sendmail_path");
+      expect(sendmailMounts(service)).toEqual([
+        {
+          target: "/usr/local/etc/php/conf.d/zz-lando-mailpit.ini",
+          content:
+            'sendmail_path = "/run/lando/helper/engines/lando-sendmail sendmail --host mail --port 1025 -t -i"\n',
+        },
+      ]);
       expect(service.dependsOn).toContainEqual({
         service: ServiceName.make("mail"),
         condition: "service_started",
@@ -137,7 +133,7 @@ describe("Mailpit selected PHP senders", () => {
     const selected = new Set<string>(expected);
     for (const service of Object.values(result.services)) {
       if (selected.has(String(service.name))) continue;
-      expect(JSON.stringify(service.extensions)).not.toContain("sendmail_path");
+      expect(sendmailMounts(service)).toEqual([]);
     }
   });
 
@@ -150,63 +146,49 @@ describe("Mailpit selected PHP senders", () => {
     },
   );
 
-  test("installs msmtp from a pinned snapshot source rather than the live archive", async () => {
-    // Given / When
-    const result = await plan(undefined);
-    const step = msmtpStep(plannedService(result, "first"));
-    // Then
-    expect(step.command).not.toMatch(/install -y --no-install-recommends msmtp(?!=)/u);
-    expect(step.command).toContain("https://snapshot.debian.org/archive/debian/");
-    expect(step.command).toContain(" trixie main");
-    expect(step.command).toContain("-o Dir::Etc::SourceParts=-");
-    expect(step.command).toContain("msmtp=1.8.28-3");
-    expect(step.command).toContain('sendmail_path = "/usr/bin/msmtp --host=mail --port=1025');
-    expect(step.buildKeyInputs).toMatchObject({
-      mailpit: { host: "mail", port: 1025 },
-      msmtp: { family: "debian-trixie", suite: "trixie", version: "1.8.28-3" },
-    });
-    expect(step.buildKeyInputs?.msmtp).not.toHaveProperty("families");
-  });
-
-  test("pins a custom bullseye-tagged PHP image to the bullseye family", async () => {
-    // Given / When
-    const result = await plan(["first"], true, { image: "php:8.3-cli-bullseye", home: false });
-    const step = msmtpStep(plannedService(result, "first"));
-    // Then
-    expect(step.command).toContain(" bullseye main");
-    expect(step.command).toContain("msmtp=1.8.11-2.1");
-    expect(step.command).not.toContain("trixie");
-    expect(step.buildKeyInputs).toMatchObject({ msmtp: { family: "debian-bullseye" } });
-  });
-
-  test("fails planning closed when a selected PHP image has no provable base family", async () => {
-    // Given / When
-    const result = await Effect.runPromise(
-      Effect.result(planEffect(undefined, true, { image: "my-registry.example/php:8.3", home: false })),
-    );
-    // Then
-    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "LandofileValidationError" } });
-    if (result._tag !== "Failure") return;
-    expect(result.failure.message).toContain("first");
-    expect(result.failure.message).toContain("my-registry.example/php:8.3");
-  });
-
-  test("an unprovable image still plans when mailFrom excludes it", async () => {
-    // Given / When
-    const result = await plan(["second"], true, { image: "my-registry.example/php:8.3", home: false });
-    // Then
-    expect(msmtpStep(plannedService(result, "second")).command).toContain("msmtp=1.8.28-3");
-    expect(JSON.stringify(plannedService(result, "first").extensions)).not.toContain("sendmail_path");
-  });
-
   test("accepts omitted targets when no PHP service resolves", async () => {
     // Given / When
     const result = await plan(undefined, false);
     // Then
-    expect(
-      Object.values(result.services).some((service) =>
-        JSON.stringify(service.extensions).includes("sendmail_path"),
-      ),
-    ).toBe(false);
+    expect(Object.values(result.services).flatMap(sendmailMounts)).toEqual([]);
+  });
+
+  test("refuses a mount over the directory that holds the mail settings, unless mailFrom leaves the service out", async () => {
+    // Given
+    const mounts = ["./conf.d:/usr/local/etc/php/conf.d"];
+    // When / Then
+    const refused = await Effect.runPromise(Effect.result(planEffect(undefined, true, { mounts })));
+    expect(refused).toMatchObject({
+      _tag: "Failure",
+      failure: { issues: [{ path: ["services", "first"], reason: "settings.reserved-mount" }] },
+    });
+    expect(sendmailMounts((await plan(["second"], true, { mounts })).services[first])).toEqual([]);
+  });
+
+  test("keeps a sender on the image it has without mail", async () => {
+    // Given / When
+    const keyOf = async (mailFrom: unknown) => {
+      const service = (await plan(mailFrom)).services[first];
+      if (service === undefined) throw new Error("missing planned service first");
+      return Effect.runPromise(buildKeyForService(TestRuntimeProvider, service));
+    };
+    // Then
+    expect(await keyOf(["first"])).toBe(await keyOf(false));
+  });
+
+  test("refuses a PHP service that two inboxes select", async () => {
+    // Given / When
+    const refused = await Effect.runPromise(
+      Effect.result(planEffect(undefined, true, {}, { other: { type: "mailpit" } })),
+    );
+    // Then
+    expect(refused).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        context: { _tag: "MutationConflict", service: "first", field: "mailFrom" },
+        message: expect.stringMatching(/mail and other.*first/u),
+        remediation: expect.stringContaining("services.mail.mailFrom and services.other.mailFrom"),
+      },
+    });
   });
 });

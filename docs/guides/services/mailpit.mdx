@@ -97,38 +97,24 @@ lando exec web -- php -r 'mail("you@example.test", "Mailpit check", "Hello from 
 lando info
 ```
 
-Open the inbox URL printed by `lando info` and check for the message. For the
-PHP services selected by `mailFrom`, Lando installs a pinned `msmtp` from a
-`snapshot.debian.org` snapshot matched to the PHP image's Debian family, then
-sets PHP's `sendmail_path`. Here, `worker` keeps its existing mail configuration.
+Open the inbox URL printed by `lando info` and check for the message. Here,
+`worker` keeps its existing mail configuration.
 
-Stock Lando PHP images use Trixie. A custom `image:` qualifies when it is a
-canonical upstream PHP tag ending in `-bookworm`, `-bullseye`, or `-trixie`, for
-example `php:8.3-fpm-bookworm` or `docker.io/library/php:8.3-fpm-bookworm`. A
-similarly named image under another namespace does not prove its family. Each
-supported family has its own pin. Additive `build.artifact` and `build.app`
-steps alone keep the stock-family selection.
+Lando points PHP's `sendmail_path` on each selected service at a mail client it
+already mounts in every container. Nothing is installed, so adding Mailpit
+doesn't rebuild a PHP image. It works on any PHP image: Lando's stock ones,
+another `image:`, or one you build from your own Dockerfile. On an image other
+than the stock one, the setting reaches PHP the same way `ini:` does. See
+[Use `ini:` with your own image](./php-settings.mdx#use-ini-with-your-own-image)
+if a web request doesn't send.
 
-If planning says it cannot pin msmtp for a PHP service, choose the recovery
-that matches the cause:
-
-- `replacement-build`: your Dockerfile controls the resulting image, so an
-  `image:` reference cannot prove its family, even if the Dockerfile starts
-  from an official PHP image. Exclude the sender with `mailFrom: false` or a
-  list of other PHP services, or use a known image **without** a replacement build.
-- `unproven-image-family`: use a canonical upstream PHP reference ending in
-  `-bookworm`, `-bullseye`, or `-trixie`, or exclude that sender with `mailFrom`.
-
-The underlying `MailpitMsmtpBaseFamilyError` carries the PHP `service`, `reason`,
-and `image` when a reference is available. The CLI reports this planning failure
-as `LandofileValidationError`, preserving the specific recovery and the source
-error's identifiers in `error.context`. Lando validates all selected senders before adding any mail wiring;
-an unsupported sender fails planning before provider action. After changing
-the selection, run `lando app:cache:refresh --format=json` from the app directory
-to check planning without starting containers.
+If the inbox is stopped, `mail()` returns `false`, and the error says to run
+`lando start`.
 
 Duplicate names are removed in first-occurrence order. Unknown names and
-non-PHP targets also fail planning. An app with no PHP services needs no opt-out.
+non-PHP targets fail planning. So does a PHP service that two Mailpit services
+select, because it can send to only one: split the senders between them with
+`mailFrom`. An app with no PHP services needs no opt-out.
 
   <Scenario id="selected-php" render>
     <Step name="plan-senders">
@@ -136,6 +122,11 @@ non-PHP targets also fail planning. An app with no PHP services needs no opt-out
       <Run command="lando app:cache:refresh" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"mailFrom\"" } }} />
     </Step>
+    <Hidden reason="Only the listed sender gets the mail settings, in the stock image's own ini directory">
+      <Step name="selected-only">
+        <Verify command={`lando info --jq '[.result.services[] | select(.service == "web" or .service == "worker") | .service + "=" + ([.mounts[] | select(.target | endswith("-mailpit.ini")) | .target] | join(","))] | sort | join(" ")'`} expect={{ stdout: "web=/usr/local/etc/php/conf.d/zz-lando-mailpit.ini worker=\n" }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup"><Cleanup /></Step>
   </Scenario>
   <Scenario id="reject-non-php" render={false} reason="Reject non-PHP senders before provider actions">
@@ -146,47 +137,37 @@ non-PHP targets also fail planning. An app with no PHP services needs no opt-out
     </Step>
     <Step name="cleanup"><Cleanup /></Step>
   </Scenario>
-  <Scenario id="reject-replacement-sender" render={false} reason="A selected replacement build cannot prove its msmtp base family">
-    <Step name="reject-context-build">
-      <UseFixture name="replacement-sender" />
+  <Scenario id="own-image-sender" render={false} reason="A sender built from its own Dockerfile plans with the mail settings in Lando's ini directory, mailFrom false leaves it without them, and a mount over that directory is refused. php-settings own-image-live sends the mail on real containers">
+    <Step name="plan">
+      <UseFixture name="own-image-sender" />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Run command="lando app:cache:refresh" />
+      <Verify command={`lando info --jq '[.result.services[] | select(.service == "app") | .mounts[] | select(.target | endswith(".ini")) | .target] | join(",")'`} expect={{ stdout: "/usr/local/share/lando/php/zz-lando-mailpit.ini\n" }} />
+    </Step>
+    <Step name="reserved-directory">
+      <Run command={`lando app:config:set 'services.app.mounts[+]' '{"source":"./php","target":"/usr/local/share/lando/php"}' --type json`} />
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
       <Verify errorTag="LandofileValidationError" />
-      <Verify command="lando app:cache:refresh --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"MailpitMsmtpBaseFamilyError\"" } }} />
-      <Verify command="lando app:cache:refresh --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"replacement-build\"" } }} />
-      <Verify command="lando app:cache:refresh --format=json" expectExit={1} expect={{ stdout: { regex: "\"remediation\":\\s*\"[^\"]*mailFrom" } }} />
+      <Verify command="lando app:cache:refresh --format=json" expectExit={1} expect={{ stdout: { regex: "An authored mount at /usr/local/share/lando/php would replace /usr/local/share/lando/php/zz-lando-mailpit\\.ini, where Lando points PHP's mail at inbox\\." } }} />
+      <Verify command="lando app:cache:refresh --format=json" expectExit={1} expect={{ stdout: { regex: "leave app out of inbox's mailFrom" } }} />
+    </Step>
+    <Step name="excluded">
+      <Run command="lando app:config:set services.inbox.mailFrom false" />
+      <Run command="lando app:cache:refresh" />
+      <Verify command={`lando info --jq '[.result.services[] | select(.service == "app") | .mounts[] | select(.target | endswith(".ini")) | .target] | join(",")'`} expect={{ stdout: "\n" }} />
     </Step>
     <Step name="cleanup"><Cleanup /></Step>
   </Scenario>
-  <Scenario id="official-image-sender" render={false} reason="A selected sender plans on an official trixie image and fails on an image with no supported Debian family">
-    <Step name="plan-trixie-sender">
+  <Scenario id="reject-shared-sender" render={false} reason="A PHP service selected by two Mailpit services fails planning and names mailFrom as the fix">
+    <Step name="two-inboxes">
       <UseFixture name="selected-php" />
-      <Run command="lando app:config:set services.web.image php:8.3-cli-trixie" />
-      <Verify command={`lando app:cache:refresh --jq '.result.services[] | select(.service == "web") | .artifact.ref'`} expect={{ stdout: "php:8.3-cli-trixie\n" }} />
-    </Step>
-    <Step name="reject-unproven-family">
-      <Run command="lando app:config:set services.web.image php:8.3-cli-alpine" />
+      <Run command={`lando app:config:set services.second '{"type":"mailpit"}' --type json`} />
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
       <Verify errorTag="LandofileValidationError" />
-      <Verify command="lando app:cache:refresh --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"unproven-image-family\"" } }} />
-      <Verify command="lando app:cache:refresh --format=json" expectExit={1} expect={{ stdout: { regex: "\"remediation\":\\s*\"[^\"]*php:<version>-<via>-trixie" } }} />
+      <Verify command="lando app:cache:refresh --format=json" expectExit={1} expect={{ stdout: { regex: "Both inbox and second receive mail from web, which can send to only one of them\\." } }} />
+      <Verify command="lando app:cache:refresh --format=json" expectExit={1} expect={{ stdout: { regex: "services\\.inbox\\.mailFrom and services\\.second\\.mailFrom" } }} />
     </Step>
     <Step name="cleanup"><Cleanup /></Step>
-  </Scenario>
-  <Scenario id="trixie-mail-delivery" layer="e2e" timeout={600000} render={false} reason="Mail from an official trixie image reaches Mailpit through the msmtp pinned for that Debian release">
-    <Step name="start">
-      <UseFixture name="selected-php" />
-      <Run command="lando app:config:set services.web.image php:8.3-cli-trixie" />
-      <Run command="lando app:config:set services.web.command 'sleep infinity'" />
-      <Run command="lando start" />
-    </Step>
-    <Step name="send">
-      <Verify command={`lando exec web -- php -r 'exit(mail("you@example.test", "Hello from trixie", "Hi") ? 0 : 1);'`} />
-      <Verify command={`lando exec web -- php -r 'echo file_get_contents("http://inbox:8025/api/v1/messages");'`} expect={{ stdout: { regex: "\"Subject\":\"Hello from trixie\"" } }} />
-    </Step>
-    <Step name="cleanup">
-      <Cleanup />
-      <Run command="lando destroy -y --purge" />
-    </Step>
   </Scenario>
   <Scenario id="moved-http-listener" render={false} reason="Permit SMTP on the old UI port when the Mailpit HTTP listener moves">
     <Step name="plan-listeners">

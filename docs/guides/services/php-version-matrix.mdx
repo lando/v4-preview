@@ -9,7 +9,7 @@ tags: [docs, php, service, runtime]
 
 In `.lando.yml`, set the service `type: php:<version>` to `8.1`, `8.2`, `8.3`, `8.4`, `8.5`, or `8.6`. Every other version, including `8.0`, fails Landofile validation before any build or container work happens.
 
-Each supported version runs the official image `php:<version>-apache-trixie`, built on Debian 13 (Trixie), unless you change the serving mode with `via:`. This Landofile pins PHP 8.1:
+Each supported version resolves to an official image built on Debian 13 (Trixie): `php:<version>-apache-trixie`, unless `via:` selects another variant:
 
 ```yaml
 name: php-version-matrix-demo
@@ -147,13 +147,14 @@ services:
     type: php:8.2
 ```
 
-To run PHP-FPM or a CLI-only container instead of Apache, set `via:`, not
-`image:`. Lando keeps its own PHP setup on the matching image. See
-[Pick a serving mode](./php.mdx#pick-a-serving-mode).
+To run PHP-FPM or a CLI worker instead of Apache, set
+[`via:`](./php.mdx#pick-a-serving-mode).
 
-To run a different official PHP tag, such as one built on another Debian
-release, set `image:`. Lando then treats the image as yours and skips its PHP setup.
-[Replace the image](./php-customization.mdx#replace-the-image) lists what you take on.
+Set `image:` only when you need a different tag, such as one built on another
+Debian release. `ini:`, `configFiles.php`, and Mailpit mail still work on it.
+Lando doesn't install its PHP extensions, Composer, database client, or Xdebug
+there, and it leaves the web server's setup to your image, including the
+document root. See [Replace the image](./php-customization.mdx#replace-the-image).
 
 </Guide>
 

@@ -31,9 +31,10 @@ import { PHP_COMPOSER_CACHE } from "./php-composer-cache.ts";
 import { phpExtensionListFile } from "./php-composer-extension-hint.ts";
 import { phpComposerPackagesBuildStep, resolvePhpComposerPackages } from "./php-composer-packages.ts";
 import { phpExtensionsBuildStep, resolvePhpExtensions } from "./php-extensions.ts";
+import { phpIniDirectory, scanPhpIniDirectory } from "./php-ini-delivery.ts";
 import { PHP_COMPOSER_STEP_ID, phpPrerequisiteBuildSteps, resolvePhpComposer } from "./php-prerequisites.ts";
 import { PhpRuntimePolicy } from "./php-runtime-policy.ts";
-import { addPhpConfigFileMount, phpIniMount, phpIniWarnings } from "./php-settings.ts";
+import { addPhpConfigFileMount, hasPhpIniFiles, phpIniMount, phpIniWarnings } from "./php-settings.ts";
 import {
   PHP_CLI_KEEP_ALIVE,
   PHP_LISTENERS,
@@ -106,9 +107,13 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
     composerStepId: PHP_COMPOSER_STEP_ID,
   });
   if (packages !== undefined) ctx.addBuildStep(packages);
-  addPhpConfigFileMount(ctx);
-  const iniMount = phpIniMount(service.ini, ctx.authoredMounts);
-  if (iniMount !== undefined) ctx.addMount(iniMount);
+  if (hasPhpIniFiles(service)) {
+    const directory = phpIniDirectory(policy, service.environment);
+    scanPhpIniDirectory(ctx, directory);
+    addPhpConfigFileMount(ctx, directory);
+    const iniMount = phpIniMount(service.ini, directory, ctx.authoredMounts);
+    if (iniMount !== undefined) ctx.addMount(iniMount);
+  }
   const xhprof = phpXhprofStart(service);
   if (xhprof !== undefined) {
     for (const mount of phpXhprofMounts(xhprof, ctx.authoredMounts)) ctx.addMount(mount);

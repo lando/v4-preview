@@ -16,6 +16,7 @@ import { COMMAND_SUPERVISION_EXTENSION_KEY } from "../src/command-supervision.ts
 import { CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE } from "../src/container-helper.ts";
 import { type LifecycleDialect, dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
 import type { EngineHttpRequest } from "../src/engine-api.ts";
+import { ENVIRONMENT_PATH_ENTRIES_EXTENSION_KEY } from "../src/environment-path-entries.ts";
 import { APP_LABEL } from "../src/labels.ts";
 import { describeServiceCreate } from "../src/service-create-description.ts";
 import { field, networkApi, networkPlan } from "./authored-network-fixture.ts";
@@ -74,6 +75,7 @@ const corpus = (fileSource: string): Readonly<Record<string, CaseFields>> => ({
     command: "node worker.js",
     extensions: {
       [COMMAND_SUPERVISION_EXTENSION_KEY]: "service-run",
+      [ENVIRONMENT_PATH_ENTRIES_EXTENSION_KEY]: { APP_PATH: "/lando" },
       compose: { deploy: { resources: { limits: { memory: "64m", pids: 50 } } } },
     },
   },

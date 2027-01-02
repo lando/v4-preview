@@ -28,9 +28,10 @@ import { APP_MOUNT_TARGET as NODE_APP_MOUNT, NODE_LISTENER } from "./services/no
 import { OPENSEARCH_LISTENER } from "./services/opensearch.ts";
 import { APP_MOUNT_TARGET as PHP_APP_MOUNT, PHP_LISTENER } from "./services/php.ts";
 import { installablePhpExtensions, phpLoadedExtensions } from "./services/php-extension-catalog.ts";
+import { STOCK_PHP_INI_DIRECTORY } from "./services/php-ini-delivery.ts";
 import { phpComposerFacts } from "./services/php-prerequisites.ts";
 import { phpArtifactSource } from "./services/php-runtime-policy.ts";
-import { PHP_CONFIG_FILE_PATH } from "./services/php-settings.ts";
+import { PHP_CONFIG_FILE } from "./services/php-settings.ts";
 import { PHP_LISTENERS } from "./services/php-via.ts";
 import { PHPMYADMIN_LISTENER } from "./services/phpmyadmin.ts";
 import { POSTGRES_CONFIG_TARGET, POSTGRES_DEFAULT_VERSION, POSTGRES_LISTENER } from "./services/postgres.ts";
@@ -175,7 +176,7 @@ export const buildServiceTypeFacts = (
     php: {
       ...http(PHP_LISTENER),
       appMountTarget: PHP_APP_MOUNT,
-      configTargets: { php: PHP_CONFIG_FILE_PATH },
+      configTargets: { php: `${STOCK_PHP_INI_DIRECTORY}/${PHP_CONFIG_FILE}` },
       composer: phpComposerFacts,
       phpExtensions,
     },

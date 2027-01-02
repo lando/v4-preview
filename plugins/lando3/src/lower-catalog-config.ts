@@ -91,7 +91,7 @@ export const lowerCatalogConfig = (
         if (file.patch !== undefined) serverFiles.push({ ...emptyPatch, patch: file.patch });
         continue;
       }
-      const mounted = serviceConfigTarget(catalog, key, value, ctx.hasOwnImage === true);
+      const mounted = serviceConfigTarget(catalog, key, value);
       const slot = catalog.entry?.configKeys?.[key];
       if (typeof value === "string" && !isInline && mounted !== undefined) {
         cursor.take(["config", key]);
@@ -118,8 +118,10 @@ export const lowerCatalogConfig = (
   if (Object.keys(configFiles).length > 0) {
     patch.configFiles = configFiles;
     const targets = ctx.serviceFacts[catalog.id]?.configTargets ?? {};
+    // Lando picks another directory in an image of the app's own.
+    const isElsewhere = catalog.id === "php" && ctx.hasOwnImage === true;
     const destinations = Object.entries(targets).flatMap(([slot, target]) =>
-      Object.hasOwn(configFiles, slot) ? [target] : [],
+      !isElsewhere && Object.hasOwn(configFiles, slot) ? [target] : [],
     );
     rewrite(
       ["config"],

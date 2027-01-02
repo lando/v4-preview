@@ -16,6 +16,7 @@ import { artifactIdentity, createArtifactIdentity } from "./artifact-input.ts";
 import { processOwnedKnobs, serviceProcessIdentity, serviceProcessIntent } from "./command-supervision.ts";
 import { acceleratedMountVolume } from "./container-mounts.ts";
 import { containerHealthcheck } from "./create-values.ts";
+import { environmentPathEntries } from "./environment-path-entries.ts";
 import {
   AGENT_SESSION_LABEL,
   CREATE_CONFIG_LABEL,
@@ -140,6 +141,8 @@ const createConfigProjection = (
             !(agentEnvironment[key] === value && (key === "SSH_AUTH_SOCK" ? sshAgentActive : gpgAgentActive)),
         ),
       ),
+      // The image's part of each list stays out: another image already makes another container.
+      pathEntries: environmentPathEntries(service),
       mounts: yield* Result.all(
         service.mounts
           .filter((mount) => !sessionMountTargets.has(mount.target))
