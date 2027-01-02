@@ -2036,3 +2036,61 @@ fixture(
     expect(await readFile(join(admin, "locked"), "utf8")).toBe("initializing");
   },
 );
+
+for (const failure of [
+  "before creation",
+  "partial write",
+  "lost acknowledgement",
+  "competing entry",
+] as const) {
+  fixture(
+    `preserves the worktree when backlink publication fails (${failure})`,
+    async ({ parent, root, head, git, host, run }) => {
+      const path = join(parent, "attempted");
+      const admin = join(root, ".git", "worktrees", "attempted");
+      const backlink = join(admin, "gitdir");
+      const write = fs.writeFile;
+      let attempted = false;
+      const spy = spyOn(fs, "writeFile").mockImplementation((async (
+        ...args: Parameters<typeof fs.writeFile>
+      ) => {
+        const [file, , options] = args;
+        if (basename(String(file)) !== "gitdir") return write(...args);
+        attempted = true;
+        await write(join(path, "late.txt"), "keep\n");
+        if (failure === "competing entry") {
+          await write(backlink, "other\n", { flag: "wx" });
+          return write(...args);
+        }
+        if (failure === "partial write") await write(file, "partial", options);
+        if (failure === "lost acknowledgement") await write(...args);
+        throw new Error("injected backlink write failure");
+      }) as typeof fs.writeFile);
+      try {
+        const exit = await run(Effect.exit(gitAddWorktree(host, { root, path, branch: "attempted" })));
+        expect(attempted).toBe(true);
+        expect(exit._tag).toBe("Failure");
+        if (exit._tag === "Failure")
+          expect(failureOutcomeFromCause(exit.cause).error).toMatchObject({
+            _tag: "AppWorktreeError",
+            reason: "changed",
+            remediation: expect.stringContaining("git worktree list"),
+          });
+      } finally {
+        spy.mockRestore();
+      }
+      await expectDirectoryHandles([path, admin], false);
+      expect(await readFile(join(path, "late.txt"), "utf8")).toBe("keep\n");
+      expect(await readFile(join(admin, "locked"), "utf8")).toBe("initializing");
+      expect(await git(root, "rev-parse", "refs/heads/attempted")).toBe(head);
+      const expected = {
+        "before creation": undefined,
+        "competing entry": "other\n",
+        "partial write": "partial",
+        "lost acknowledgement": `${gitPath(join(path, ".git"))}\n`,
+      }[failure];
+      if (expected === undefined) expect(await exists(backlink)).toBe(false);
+      else expect(await readFile(backlink, "utf8")).toBe(expected);
+    },
+  );
+}

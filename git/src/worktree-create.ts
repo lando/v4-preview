@@ -212,7 +212,7 @@ export const gitAddWorktree = Effect.fnUntraced(function* <E = never>(
       let destinationParent: OwnedDirectory | undefined;
       let build: PrivateBuild | undefined;
       let moved = false;
-      let published = false;
+      let publicationAttempted = false;
       let removedDestination:
         | { readonly parent: OwnedDirectory; readonly name: string; readonly mode: number }
         | undefined;
@@ -226,11 +226,10 @@ export const gitAddWorktree = Effect.fnUntraced(function* <E = never>(
       const cleanup = Effect.uninterruptible(
         Effect.gen(function* () {
           if (createdAdmin !== undefined) {
-            if (!published) yield* removeWorktreeAdmin(createdAdmin).pipe(Effect.ignore);
+            if (!publicationAttempted) yield* removeWorktreeAdmin(createdAdmin).pipe(Effect.ignore);
             yield* createdAdmin.close;
           }
-          // After the backlink is visible even cancellation must preserve late files and refs.
-          if (published) return;
+          if (publicationAttempted) return;
           if (moved && build !== undefined) yield* build.directory.close;
           if (build !== undefined && destinationParent !== undefined)
             yield* rollbackPrivateBuild({ build, destinationParent, destinationName, moved }).pipe(
@@ -361,8 +360,19 @@ export const gitAddWorktree = Effect.fnUntraced(function* <E = never>(
                 message: "The worktree destination parent changed before registration.",
                 remediation: "Check the destination parent and retry from the original checkout.",
               });
-            yield* publishWorktreeGitdir(admin, path);
-            published = true;
+            // An exclusive write can fail after creating the backlink or encounter another writer.
+            // Neither a failed write nor a later absence proves rollback is safe.
+            publicationAttempted = true;
+            yield* publishWorktreeGitdir(admin, path).pipe(
+              mapFailures(() =>
+                worktreeProblem(path, {
+                  reason: "changed",
+                  message: "Lando could not confirm that Git registered the new worktree.",
+                  remediation:
+                    "Keep the checkout and branch. Check the .git file and run `git worktree list --porcelain` before retrying. The registration may be incomplete or locked.",
+                }),
+              ),
+            );
           }),
         );
 
