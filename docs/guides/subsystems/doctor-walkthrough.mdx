@@ -694,7 +694,7 @@ lando doctor --format=json | jq '.result.summary'
 
 With `--app`, the `app-config` section holds one check per Landofile lint violation. The check's `name` is the rule id and its `details` is the violation. Doctor reuses `lando app:config:lint`, including the path that keeps resolve-stage findings next to isolable local load failures, so the same Landofile never disagrees between the two commands. A clean Landofile yields a single passing `app-config-lint` check.
 
-The `config-upgrades` section reads the same recommended Landofile upgrades as `lando app:config:upgrade`. Pending and conflicting ids are warnings with the apply command. Dismissed upgrades pass. See [Apply a recommended Landofile upgrade](../landofile/config-upgrade.mdx).
+The `config-upgrades` section reads the same recommended Landofile upgrades as `lando app:config:upgrade`, one `config-upgrade` check per upgrade with the upgrade id as its `subject`. A pending upgrade is a warning whose solution is the command that applies it. A dismissed upgrade passes, and an app with nothing left to apply gets a single passing check. If doctor can't read the Landofile or the upgrades, the section is skipped with the reason. See [Apply a recommended Landofile upgrade](../landofile/config-upgrade.mdx).
 
 Lint omissions appear in `result.skipped` under `section: app-config`, not as failed checks. The `check` names the stage and, when known, the effective path. Run `lando app:config:lint --format=json` for the structured omission reason and authored source.
 

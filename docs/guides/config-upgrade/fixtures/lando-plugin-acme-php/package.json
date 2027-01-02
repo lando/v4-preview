@@ -1,0 +1,29 @@
+{
+  "name": "@acme/lando-plugin-acme-php",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "./index.js",
+  "landoPlugin": {
+    "name": "@acme/lando-plugin-acme-php",
+    "version": "1.0.0",
+    "api": 4,
+    "entry": "./index.js",
+    "contributes": {
+      "configUpgrades": [
+        {
+          "id": "acme-php.composer-memory-limit",
+          "reason": "Composer runs out of memory on large installs under PHP's default limit.",
+          "docsUrl": "https://getcomposer.org/doc/articles/troubleshooting.md#memory-limit-errors",
+          "appliesTo": { "serviceTypes": ["php"] },
+          "changes": [{ "op": "set", "path": "environment.COMPOSER_MEMORY_LIMIT", "value": "-1" }]
+        },
+        {
+          "id": "acme-php.retire-legacy-autoloader",
+          "reason": "The legacy Acme autoloader is gone, so this setting no longer does anything.",
+          "appliesTo": { "serviceTypes": ["php"] },
+          "changes": [{ "op": "unset", "path": "environment.ACME_AUTOLOADER", "value": "legacy" }]
+        }
+      ]
+    }
+  }
+}
