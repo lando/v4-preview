@@ -785,6 +785,7 @@ const landofileReviews = {
   volumes: "contained",
   networks: "contained",
   primary: "contained",
+  pages: "contained",
   router: "contained",
   providers: "contained",
 } as const satisfies Reviewed<LandofileShape, (review: DocumentReview) => void>;

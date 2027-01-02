@@ -54,6 +54,7 @@ import { LogSourceInput } from "./log-source.ts";
 import { mapInputWithPrecheck } from "./map-input.ts";
 import { StorageScope } from "./mounts.ts";
 import { ScannerConfig } from "./networking.ts";
+import { LandofilePages } from "./pages.ts";
 import {
   AbsoluteContainerPath,
   CommandSpec,
@@ -1367,6 +1368,10 @@ const LandofileShapeBase = Schema.Struct({
   }),
   primary: Schema.optionalKey(ServiceName.annotate({ description: primaryServiceDescription })).annotateKey({
     description: primaryServiceDescription,
+  }),
+  pages: Schema.optionalKey(LandofilePages).annotateKey({
+    description:
+      "Pages of this app that `lando open <name>` opens, keyed by name. A path such as user/login goes under the URL `lando open` opens; an object picks a service. An entry replaces the same entry from a lower layer.",
   }),
   services: Schema.optionalKey(
     propertyNameCheckedRecord(

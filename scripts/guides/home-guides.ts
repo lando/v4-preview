@@ -819,6 +819,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "open-app",
+    guide: "docs/guides/cli/open-your-app.mdx",
+    sources: [
+      "core/src/cli/commands/open.ts",
+      "core/src/cli/commands/open-connections.ts",
+      "core/src/cli/commands/open-diagnosis.ts",
+      "engine/src/operations/open-targets.ts",
+      "engine/src/operations/pages.ts",
+      "sdk/src/schema/pages.ts",
+    ],
+  },
+  {
     feature: "open-page-path",
     guide: "docs/guides/proxy/route-shorthand.mdx",
     sources: ["core/src/cli/commands/open-input.ts"],

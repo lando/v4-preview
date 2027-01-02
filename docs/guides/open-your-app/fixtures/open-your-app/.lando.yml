@@ -1,0 +1,16 @@
+name: open-demo
+primary: web
+pages:
+  admin: admin/
+  inbox:
+    service: mail
+    path: view/latest
+services:
+  web:
+    type: nginx
+    routes:
+      - open-demo.lndo.site
+  mail:
+    type: mailpit
+    routes:
+      - mail.open-demo.lndo.site

@@ -5,6 +5,7 @@ import { FileSyncInfo } from "./file-sync-policy.ts";
 import { AppLifecycleEventName } from "./landofile-events.ts";
 import { StorageScope } from "./mounts.ts";
 import { CheckResult } from "./networking.ts";
+import { PagePlan } from "./page-plan.ts";
 import { OwnedResourcesCleanupResult } from "./resource-ownership.ts";
 import { ServiceInfo, StartedService } from "./service-info.ts";
 import { ContainerBringDownReceipt, ServiceShutdownObservation } from "./service-shutdown.ts";
@@ -517,6 +518,17 @@ export const InfoAppliedStateIssue = Schema.Union([
 });
 export type InfoAppliedStateIssue = typeof InfoAppliedStateIssue.Type;
 
+export const InfoAppPage = Schema.Struct({
+  ...PagePlan.fields,
+  url: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "URL `lando open <name>` opens now. Omitted when nothing is serving the page; a path that holds a known secret is hidden.",
+  }),
+}).annotate({
+  description: "A named page of the app as it was last started, or as planned before its first start.",
+});
+export type InfoAppPage = typeof InfoAppPage.Type;
+
 export const InfoAppResult = Schema.Struct({
   app: Schema.String.annotate({ description: "Name of the inspected app." }),
   dataName: Schema.optionalKey(Schema.String).annotate({
@@ -525,6 +537,10 @@ export const InfoAppResult = Schema.Struct({
   }),
   services: Schema.Array(ServiceInfo).annotate({
     description: "Observed service status, endpoints, and connection metadata.",
+  }),
+  pages: Schema.optionalKey(Schema.Array(InfoAppPage)).annotate({
+    description:
+      "Named pages recorded by the last start, or planned before the first one, in the order written. With a service selection, only the pages of those services. Omitted when there are none.",
   }),
   agentEnv: Schema.optionalKey(InfoAppAgentEnv).annotate({
     description: "Agent environment forwarding details, when configured.",

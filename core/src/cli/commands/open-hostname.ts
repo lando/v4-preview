@@ -5,20 +5,26 @@ import {
   projectObservedServices,
 } from "@lando/engine/operations/connection-collector";
 import { hostnameCandidates, publishedRouteRules } from "@lando/engine/operations/hostname-route";
+import type { OpenTarget } from "@lando/engine/operations/open-targets";
 import { type AppPlanBase, hostnameMatchesRoute, isWildcardHostname } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { diagnoseBrowserRoute, diagnoseUnresolvedHostname } from "./open-diagnosis";
-import type { OpenTarget } from "./open-targets";
+import { type NamedPages, diagnoseBrowserRoute, diagnoseUnresolvedHostname } from "./open-diagnosis";
 
 export const resolveHostnameTarget = Effect.fn("OpenApp.resolveHostname")(function* (
   plan: AppPlanBase,
   hostname: string,
   provider: RuntimeProviderShape,
+  pages?: NamedPages,
 ) {
   const matching = plan.routes.filter((route) => hostnameMatchesRoute(hostname, route.hostname));
   if (matching.length === 0)
-    return yield* Effect.fail(diagnoseUnresolvedHostname(plan, hostname, { kind: "unmatched" }));
+    return yield* Effect.fail(
+      diagnoseUnresolvedHostname(plan, hostname, {
+        kind: "unmatched",
+        ...(pages === undefined ? {} : { pages }),
+      }),
+    );
   if (!routerEnabled(plan))
     return yield* Effect.fail(diagnoseUnresolvedHostname(plan, hostname, { kind: "disabled" }));
 

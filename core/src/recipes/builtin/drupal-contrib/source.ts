@@ -68,6 +68,7 @@ export const source = {
   config: {
     lando: "^4",
     primary: "appserver",
+    pages: { admin: "user/login" },
     // Every start, restart, and rebuild brings the site in line; an unchanged one costs no Composer call.
     events: { "post-start": [{ task: "drupal-contrib-sync" }] },
     services: {

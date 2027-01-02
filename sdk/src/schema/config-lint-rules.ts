@@ -545,6 +545,14 @@ export const CONFIG_LINT_RULES = {
       },
     ],
   },
+  "landofile.page": {
+    stages: ["planning"],
+    severities: ["warning"],
+    summary:
+      "A page under `pages:` names a service the app does not have, so `lando open <name>` has nothing to open. It never stops the app from starting.",
+    examplePaths: ["pages.mail.service"],
+    reasons: [{ id: "unknown-service", summary: "The page's `service` names no service in the app." }],
+  },
   "landofile.host-access": {
     stages: ["fragment", "resolve", "script"],
     severities: ["info"],

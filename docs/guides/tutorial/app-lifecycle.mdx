@@ -53,6 +53,8 @@ lando logs --service app --follow
 lando app:config --format=json
 ```
 
+`lando info` also lists the [pages you named](../cli/open-your-app.mdx#give-a-page-a-name), each with its URL while its service runs.
+
 If `lando` commands you run inside a service can't reach your host, `lando info` gives the reason under **Host proxy**.
 
 Look for `process user` (`processUser` in JSON) to see who runs the service itself. If the row says `image default`, the image sets the user. This can differ from the account that `lando exec` uses. See [Who owns your app files](../services/file-ownership.mdx#see-the-services-project-user).

@@ -57,6 +57,8 @@ export const makeWorld = (
     readonly secretStore?: SecretStoreShape;
     readonly provider?: Partial<RuntimeProviderShape>;
     readonly canPreview?: false;
+    /** Runs after a successful apply, where a provider records the plan. */
+    readonly onApplied?: (plan: AppPlan, options: ApplyOptions) => Promise<void>;
     readonly layer?: Layer.Layer<CertificateAuthorityResolver | PathsService> | Layer.Layer<never>;
     readonly router?: Layer.Layer<RouterService>;
     readonly records?: Pick<
@@ -139,6 +141,7 @@ export const makeWorld = (
       Effect.promise(async () => {
         const result = await realReport(applyPlan, applyOptions);
         reported = result.services;
+        await options.onApplied?.(applyPlan, applyOptions);
         const { services: _services, ...unreported } = result;
         return options.reportsServices === false ? unreported : result;
       }),

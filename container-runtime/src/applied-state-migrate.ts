@@ -36,8 +36,9 @@ import { PROJECT_USER_MAPPING_EXTENSION_KEY } from "./project-user-realization.t
  * applied with, and lets `series.upgrade` be a migration. Older records leave the image unknown.
  * v29 fences storage-backed Podman identities from older readers that could fall back to the endpoint.
  * Older plans retain their original engine identity (or its absence).
+ * v30 adds optional plan-level `pages`; older records name none.
  */
-export const APPLIED_STATE_VERSION = 29;
+export const APPLIED_STATE_VERSION = 30;
 
 const APP_MOUNT_KEY = "app-mount";
 

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { joinOpenPath } from "@lando/engine/operations/open-targets";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { CommandInputValidationError } from "@lando/sdk/errors";
 import { REDACTED } from "@lando/sdk/secrets";
@@ -6,7 +7,7 @@ import { Cause, Effect, Exit, Layer } from "effect";
 import { compiledCommandInputFromArgv } from "../../../src/cli/command-input.ts";
 import { openSpec } from "../../../src/cli/command-specs/app-lifecycle.ts";
 import { type OpenAppResult, hideSecretPath, openOptionsFromInput } from "../../../src/cli/commands/open.ts";
-import { joinOpenPath, validateOpenSelection } from "../../../src/cli/commands/open-input.ts";
+import { validateOpenSelection } from "../../../src/cli/commands/open-input.ts";
 import { renderBuiltInHumanResult } from "../../../src/cli/human-result-render.ts";
 
 describe("joinOpenPath", () => {
@@ -57,7 +58,7 @@ describe("--path validation", () => {
     expect(openSpec.validateInput?.(input("https://app.lndo.site/x"))).toMatchObject({ field: "path" });
     expect(openSpec.validateInput?.(input("user/login"))).toBeUndefined();
     expect(openOptionsFromInput(input("user/login"))).toMatchObject({
-      hostname: "docs.app.lndo.site",
+      target: "docs.app.lndo.site",
       path: "user/login",
     });
   });

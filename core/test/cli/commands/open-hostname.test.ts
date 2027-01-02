@@ -102,7 +102,7 @@ const run = (routes: Routes, options: OpenAppOptions, state: Observation = {}) =
 test.each(["/docs/../admin", "/docs/%2e%2E/admin"])(
   "refuses a winning exact route when a browser would rewrite %s",
   async (pathPrefix) => {
-    const { result } = run([{ ...exact, pathPrefix }, wildcard], { hostname: "admin.x" });
+    const { result } = run([{ ...exact, pathPrefix }, wildcard], { target: "admin.x" });
     expect(await result).toMatchObject({
       ok: false,
       error: {
@@ -118,7 +118,7 @@ test.each(["/docs/../admin", "/docs/%2e%2E/admin"])(
 test.each([{ publicationHostname: "another.x" }, { publicationScheme: "http" as const }])(
   "does not let an authority naming the wrong host or scheme shadow a published pattern: %j",
   async (state) => {
-    const { result } = run([exact, wildcard], { hostname: "admin.x" }, state);
+    const { result } = run([exact, wildcard], { target: "admin.x" }, state);
     expect(await result).toMatchObject({
       ok: true,
       value: { targets: [{ service: "web", url: "https://admin.x:8443" }] },
@@ -203,7 +203,7 @@ test.each([
 ] as const)(
   "opens %s using the URL the router serves",
   async (_label, routes, hostname, service, url, state: Observation) => {
-    const { result, inspected } = run(routes, { hostname }, state);
+    const { result, inspected } = run(routes, { target: hostname }, state);
     expect(await result).toMatchObject({
       ok: true,
       value: {
@@ -234,16 +234,6 @@ test.each([
     [],
   ],
   ["pattern cannot cross labels", [wildcard], "a.b.x", {}, ["No route", "*.x"], "lando start", 0, []],
-  [
-    "a service name is not a hostname selector",
-    [wildcard],
-    "web",
-    {},
-    ["No route"],
-    "lando open --service web",
-    0,
-    [],
-  ],
   [
     "unknown publication",
     [wildcard],
@@ -317,7 +307,7 @@ test.each([
 ] as const)(
   "diagnoses %s without opening another URL",
   async (_label, routes, hostname, state, message, remediation, queries, inspections) => {
-    const { result, routerQueries, inspected } = run(routes, { hostname }, state);
+    const { result, routerQueries, inspected } = run(routes, { target: hostname }, state);
     const outcome = await result;
     expect(outcome).toMatchObject({
       ok: false,
@@ -337,14 +327,14 @@ test.each([
 );
 
 test.each([
-  [{ hostname: "*.x", service: "web", all: true }, "service", "flag", "conflict"],
-  [{ hostname: "docs.x", all: true }, "all", "flag", "conflict"],
-  [{ hostname: "*.x" }, "hostname", "arg", "pattern"],
-  [{ hostname: "https://user:s3cr3tpass@*.x.test" }, "hostname", "arg", "pattern"],
-  [{ hostname: "https://user:s3cr3tpass@x.test" }, "hostname", "arg", "invalid"],
-  [{ hostname: "bücher.x" }, "hostname", "arg", "invalid"],
-  [{ hostname: "under_score.x" }, "hostname", "arg", "invalid"],
-  [{ hostname: "docs.x", path: "https://x.test/s3cr3tpass" }, "path", "flag", "invalid"],
+  [{ target: "*.x", service: "web", all: true }, "service", "flag", "conflict"],
+  [{ target: "docs.x", all: true }, "all", "flag", "conflict"],
+  [{ target: "*.x" }, "target", "arg", "pattern"],
+  [{ target: "https://user:s3cr3tpass@*.x.test" }, "target", "arg", "pattern"],
+  [{ target: "https://user:s3cr3tpass@x.test" }, "target", "arg", "invalid"],
+  [{ target: "bücher.x" }, "target", "arg", "invalid"],
+  [{ target: "under_score.x" }, "target", "arg", "invalid"],
+  [{ target: "docs.x", path: "https://x.test/s3cr3tpass" }, "path", "flag", "invalid"],
 ] as const)(
   "rejects invalid open input %j before contacting the router or provider",
   async (input, field, kind, reason) => {

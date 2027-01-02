@@ -136,6 +136,7 @@ export const sidebar = [
           },
           { label: "Reap orphaned scratch apps", slug: "guides/scratch/scratch-gc" },
           { label: "Open a shell in a service", slug: "guides/cli/ssh" },
+          { label: "Open your app", slug: "guides/cli/open-your-app" },
           { label: "Run commands inside a service", slug: "guides/cli/exec" },
           { label: "Share a service or extra port", slug: "guides/cli/share-target" },
           { label: "Init from a remote source", slug: "guides/cli/init-from-remote" },

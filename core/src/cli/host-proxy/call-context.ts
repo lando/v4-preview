@@ -1,6 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative } from "node:path";
 import { remapContainerCwd } from "@lando/engine/subsystems/host-proxy/api";
+import { currentDiscoveryOperation } from "@lando/landofile/operation-scope";
 import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
 import { RedactionService } from "@lando/redaction/service";
 import { HostProxyCommandNotAllowedError } from "@lando/sdk/errors";
@@ -53,9 +54,13 @@ export const hostProxyCallCwd = async (call: HostProxyCall): Promise<string> => 
   return cwd;
 };
 
-/** The app discovered from the process cwd must be the session app, so a symlink or nested Landofile cannot retarget a call. */
+/**
+ * The app discovered from the process cwd must be the session app, so a symlink or nested Landofile cannot
+ * retarget a call. The command reuses this lookup, so neither can one the container adds after the check.
+ */
 export const assertHostProxyAppContext = async (call: HostProxyLandoCall, cwd: string): Promise<void> => {
-  const discovered = await makeAppDiscoveryResolver().resolve(cwd);
+  const resolver = currentDiscoveryOperation()?.resolver ?? makeAppDiscoveryResolver();
+  const discovered = await resolver.resolve(cwd);
   if (
     discovered.kind !== "found" ||
     (await realpath(discovered.directory)) !== (await realpath(call.app.root))

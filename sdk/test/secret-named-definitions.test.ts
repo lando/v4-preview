@@ -102,6 +102,8 @@ describe("definitions under a secret-looking name", () => {
     { key: "volumes", definition: { name: "shared", external: true } },
     { key: "networks", definition: { driver: "bridge" } },
     { key: "sync", definition: { service: "db", path: "/data" } },
+    { key: "pages", definition: "user/login" },
+    { key: "pages", definition: { service: "web", path: "user/login" } },
     { key: "events", definition: ["echo done", { cmd: "echo two" }] },
     {
       key: "remotes",
@@ -702,6 +704,7 @@ const LANDOFILE_RECORDS = [
   "commandAliases.custom.*",
   "events.*",
   "networks.*",
+  "pages.*",
   "recipe.services.*",
   "remotes.*",
   "services.*",
@@ -887,6 +890,7 @@ describe.each(schemas)("renaming a definition in $name ($side)", (entry) => {
     expect(takesText.map(({ path }) => path.join(".")).sort()).toEqual(
       [
         "commandAliases.custom",
+        "pages",
         "recipe.services",
         "services.*.composer.packages",
         "services.*.extra_hosts",

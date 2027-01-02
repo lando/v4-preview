@@ -195,6 +195,8 @@ export * from "./mcp.ts";
 export * from "./mounts.ts";
 export * from "./networking.ts";
 export * from "./notify-config.ts";
+export { PagePlan } from "./page-plan.ts";
+export { PageInput, isPageName } from "./pages.ts";
 export * from "./physical-names.ts";
 export * from "./plugin.ts";
 export * from "./plugin-doctor.ts";

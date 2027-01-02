@@ -46,6 +46,7 @@ describe("bedrock decomposition", () => {
   test("serves web/ and keeps every setting except the password in the .env block", () => {
     expect(render()).toMatchObject({
       primary: "appserver",
+      pages: { admin: "wp/wp-admin/" },
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",

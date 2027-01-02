@@ -165,6 +165,7 @@ export type {
   ExecAppResult,
   InfoAppAgentEnv,
   InfoAppHostProxy,
+  InfoAppPage,
   InfoAppResult,
   InfoAppliedStateIssue,
   LandofileEventsOutcome,

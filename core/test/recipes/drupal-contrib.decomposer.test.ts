@@ -86,6 +86,7 @@ describe("drupal-contrib decomposition", () => {
     expect(config).toEqual({
       lando: "^4",
       primary: "appserver",
+      pages: { admin: "user/login" },
       events: { "post-start": [{ task: "drupal-contrib-sync" }] },
       services: {
         appserver: {

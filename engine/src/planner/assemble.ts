@@ -505,6 +505,9 @@ function* assemblePlan(
     ...router.globalServices(finalized.routes.length),
     ...appFeatureResult.requires.globalServices,
   ];
+  const pages = Object.entries(landofile.pages ?? {}).map(([name, page]) =>
+    typeof page === "string" ? { name, path: page } : { name, service: page.service, path: page.path ?? "" },
+  );
   // Events are part of a desired plan, so they are compiled before the strict decode rather than
   // grafted onto the decoded result: `CurrentExecutableAppPlan` must see them in the plan it parses.
   const compiledEvents = compileEffectiveEvents({ ...eventContext, services: finalized.services });
@@ -523,6 +526,7 @@ function* assemblePlan(
         services: finalized.services,
         ...(primary === undefined ? {} : { primaryService: primary }),
         routes: finalized.routes,
+        ...(pages.length === 0 ? {} : { pages }),
         ...(networking !== undefined ? { networking } : {}),
         stores: finalized.stores,
         fileSync: finalized.fileSync,

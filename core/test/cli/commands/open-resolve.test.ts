@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { resolveOpenTargets } from "@lando/engine/operations/open-targets";
 import {
   type AppPlan,
   type EndpointPlan,
@@ -8,7 +9,7 @@ import {
   type StartedService,
 } from "@lando/sdk/schema";
 import { DateTime } from "effect";
-import { isOpenableScheme, resolveOpenTargets } from "../../../src/cli/commands/open.ts";
+import { isOpenableScheme } from "../../../src/cli/commands/open.ts";
 import { routeRow } from "../connection-fixtures";
 
 const plan: Pick<AppPlan, "services"> = {

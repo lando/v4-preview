@@ -3,7 +3,11 @@ import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-writer";
 import { captureHostExecutionContext } from "@lando/engine/services/host-execution-context";
+import { findAppRoot } from "@lando/landofile/discovery";
+import { runDiscoveryOperation } from "@lando/landofile/operation-scope";
+import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
 import { Effect } from "effect";
+import { assertHostProxyAppContext } from "../../../src/cli/host-proxy/call-context";
 import { hostProxyChildEnv } from "../../../src/cli/host-proxy/call-spawn";
 import { fixture, invoke, observedEntry, sourceEntry } from "./call-process-fixture";
 
@@ -44,6 +48,20 @@ test.each([
   expect(JSON.parse(result.stdout).error).toMatchObject({
     _tag: "HostProxyCommandNotAllowedError",
     commandId,
+  });
+});
+
+test("a nested Landofile the container adds after admission cannot retarget the call", async () => {
+  const { call } = await fixture();
+  const cwd = join(call.app.root, "nested");
+  await mkdir(cwd);
+  await runDiscoveryOperation({ cwd, resolver: makeAppDiscoveryResolver() }, async () => {
+    await assertHostProxyAppContext(call, cwd);
+    await writeFile(join(cwd, ".lando.yml"), "name: nested\n");
+    expect(await Effect.runPromise(findAppRoot())).toBe(call.app.root);
+  });
+  await expect(assertHostProxyAppContext(call, cwd)).rejects.toMatchObject({
+    _tag: "HostProxyCommandNotAllowedError",
   });
 });
 
@@ -93,8 +111,8 @@ test.each([
 });
 
 test.each([
-  ["hostname", ["https://user:s3cr3tpass@demo.lndo.site"], false],
-  ["hostname", ["https://user:s3cr3tpass@demo.lndo.site"], true],
+  ["target", ["https://user:s3cr3tpass@demo.lndo.site"], false],
+  ["target", ["https://user:s3cr3tpass@demo.lndo.site"], true],
   ["path", ["--path", "https://x.test/?t=s3cr3tpass"], false],
 ] as const)(
   "child rejects an invalid open %s %j before bootstrap (broken config: %s)",

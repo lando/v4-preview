@@ -15,6 +15,7 @@ export const source = {
   config: {
     lando: "^4",
     primary: "appserver",
+    pages: { admin: "user/login" },
     services: {
       appserver: {
         ...phpAppserver(),

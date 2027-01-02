@@ -56,7 +56,7 @@ export type TargetReason =
   | "needs-yes"
   | InputReason;
 
-/** An event step or tooling task that names something the run would refuse. */
+/** An event step, tooling task, or page that names something the run would refuse. */
 export type TargetIssue = PlannerIssue & {
   readonly reason: TargetReason;
   readonly severity: "error" | "warning";
@@ -131,10 +131,16 @@ const commandTargets = (
   ),
 });
 
+const TARGET_KINDS = {
+  "landofile.event": "step",
+  "landofile.tooling": "task",
+  "landofile.page": "page",
+} as const;
+
 const serviceIssue = (
   scope: TargetScope,
   target: {
-    readonly rule: "landofile.event" | "landofile.tooling";
+    readonly rule: keyof typeof TARGET_KINDS;
     readonly name: string;
     readonly path: ValidationIssuePath;
     readonly source: PlannerIssue["source"];
@@ -146,13 +152,18 @@ const serviceIssue = (
   const { services } = scope;
   if (services === undefined || services.names.includes(name)) return [];
   const where = formatValidationIssuePath(path);
-  const text = unknownServiceText({ name, path: where }, services.names);
+  // Nothing but `lando open <name>` reads a page, so a bad one never fails a run.
+  const page = rule === "landofile.page";
+  const text = unknownServiceText(
+    { name, path: where, ...(page && services.names.length === 0 ? { edit: `Change ${where}` } : {}) },
+    services.names,
+  );
   const skipped = skippedServiceVariants(scope.provenance, name);
   return [
     {
       rule,
       reason: "unknown-service",
-      severity: services.complete && tolerated === undefined ? "error" : "warning",
+      severity: !page && services.complete && tolerated === undefined ? "error" : "warning",
       path,
       target: name,
       message: [
@@ -166,7 +177,7 @@ const serviceIssue = (
       suggestion:
         skipped === undefined
           ? text.remediation
-          : `Define the service unconditionally, or put this ${rule === "landofile.event" ? "step" : "task"} in a variant with the same condition. ${text.remediation}`,
+          : `Define the service unconditionally, or put this ${TARGET_KINDS[rule]} in a variant with the same condition. ${text.remediation}`,
       ...(source === undefined ? {} : { source }),
     },
   ];
@@ -477,7 +488,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
 };
 
 /**
- * Lint findings for event steps and tooling tasks whose literal target a run would refuse.
+ * Lint findings for event steps, tooling tasks, and pages whose literal target a run would refuse.
  * Planning-time refusals are validated separately. With a `plan`, its services are the ones a run
  * accepts. Without one, services that plugins add are unknown, so a missing service is only a warning.
  */
@@ -514,6 +525,16 @@ export const targetIssues = (
       (steps ?? []).flatMap((step, index) => eventStepIssues(scope, { event, index, step })),
     ),
     ...toolingServiceIssues(scope, toolingResolution, landofile.events),
+    ...Object.entries(landofile.pages ?? {}).flatMap(([name, page]) =>
+      typeof page === "string"
+        ? []
+        : serviceIssue(scope, {
+            rule: "landofile.page",
+            name: page.service,
+            path: ["pages", name, "service"],
+            source: undefined,
+          }),
+    ),
   ];
 };
 

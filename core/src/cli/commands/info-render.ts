@@ -7,6 +7,7 @@ import {
   type UiDocument,
   type UiField,
   type UiRow,
+  type UiSection,
   type UiTone,
   uiList,
   uiRows,
@@ -237,6 +238,7 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Ui
         ...(rows.length === 0 ? [] : [uiRows(rows)]),
         ...(serviceNotes.length === 0 ? [] : [uiList(serviceNotes, { style: "bullet" })]),
       ]),
+      ...pagesSection(result.pages),
       ...(projectFiles === undefined ? [] : [projectFiles]),
       ...(hostProxy?.runLando.availability !== "unavailable"
         ? []
@@ -261,6 +263,28 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Ui
     ...countFooter(rows.length, "service"),
   };
 };
+
+/** The pages `lando open <name>` opens, with the address each opens now. */
+const pagesSection = (pages: InfoAppResult["pages"]): ReadonlyArray<UiSection> =>
+  pages === undefined || pages.length === 0
+    ? []
+    : [
+        uiSection("Pages", [
+          uiRows(
+            pages.map(({ name, url }) => ({
+              label: name,
+              tone: url === undefined ? "skipped" : "ok",
+              value: url === undefined ? "not available" : escapeDiagnosticText(url),
+              ...(url === undefined ? {} : { href: url }),
+            })),
+          ),
+        ]),
+      ];
+
+const pageLines = (pages: InfoAppResult["pages"]): ReadonlyArray<string> =>
+  (pages ?? []).map(
+    ({ name, url }) => `page\t${name}\t${url === undefined ? "-" : escapeDiagnosticText(url)}`,
+  );
 
 const agentEnvLines = (result: InfoAppResult): ReadonlyArray<string> => {
   if (result.agentEnv === undefined) return [];
@@ -295,6 +319,7 @@ export const renderInfoAppResult = (
 const renderPlainInfoAppResult = (result: InfoAppResult): string => {
   const extra = [
     ...(result.dataName === undefined ? [] : [`data-name\t${escapeDiagnosticText(result.dataName)}`]),
+    ...pageLines(result.pages),
     ...plainFileSyncLines(result.fileSync),
     ...hostProxyLines(result),
     ...agentEnvLines(result),

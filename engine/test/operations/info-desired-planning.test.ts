@@ -123,7 +123,11 @@ test("info falls back to desired planning when applied discovery is protected", 
     supportedVersion: 11,
     scope: "app",
   });
-  const harness = makeHarness({ appliedPlans: [], resolveAppliedPlan: () => Effect.fail(protection) });
+  const harness = makeHarness({
+    plannedApp: { ...plan, pages: [{ name: "admin", path: "admin/" }] },
+    appliedPlans: [],
+    resolveAppliedPlan: () => Effect.fail(protection),
+  });
   try {
     const registry = makeTestRuntimeProviderRegistry({
       base: harness.runtimeProviderRegistry,
@@ -136,6 +140,7 @@ test("info falls back to desired planning when applied discovery is protected", 
       ),
     );
     expect(result.appliedStateIssue).toMatchObject({ reason: "newer-version", path: protection.path });
+    expect(result).not.toHaveProperty("pages");
   } finally {
     rmSync(harness.userDataRoot, { recursive: true, force: true });
   }

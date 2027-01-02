@@ -1,12 +1,15 @@
-import { effectiveRoutePath } from "@lando/engine/operations/connection-url";
-import { activeHostHttpAddresses } from "@lando/engine/operations/service-connections";
-import type { AppPlanBase, EndpointPlan, EndpointRef, StartedService } from "@lando/sdk/schema";
+import type { AppPlanBase, EndpointPlan, EndpointRef, ServicePlan, StartedService } from "@lando/sdk/schema";
 import {
   SchemaKnownSecretsOnlyAnnotationId,
+  isWildcardHostname,
   routeListenerPreference,
   selectHttpEndpoint,
 } from "@lando/sdk/schema";
+import { REDACTED, type Redactor } from "@lando/sdk/secrets";
 import { Schema } from "effect";
+import { routerEnabled } from "../config/router-config.ts";
+import { effectiveRoutePath } from "./connection-url.ts";
+import { activeHostHttpAddresses } from "./service-connections.ts";
 
 export const OpenTargetSchema = Schema.Struct({
   service: Schema.String,
@@ -49,6 +52,66 @@ export const defaultHttpListeners = (
       ) === index,
   );
 };
+
+/** Whether a concrete route reaches the listener a plain `lando open` uses for this service. */
+export const hasDefaultRoute = (
+  plan: AppPlanBase,
+  service: Pick<ServicePlan, "name" | "endpoints" | "certs">,
+): boolean => {
+  const listeners = defaultHttpListeners(service.endpoints, service.certs !== undefined);
+  return (
+    routerEnabled(plan) &&
+    plan.routes.some(
+      (route) =>
+        route.service === service.name &&
+        !isWildcardHostname(route.hostname) &&
+        listeners.some((listener) => listener.transport === "tcp" && listener.port === route.backend.port),
+    )
+  );
+};
+
+/** What a browser would do to a target's hostname or route prefix instead of opening it as written. */
+export const browserRewrite = (
+  { hostname, url }: Pick<OpenTarget, "hostname" | "url">,
+  pathPrefix: string,
+): { readonly part: "hostname" } | { readonly part: "prefix"; readonly pathname: string } | undefined => {
+  const parsed = URL.parse(url);
+  if (parsed?.hostname !== hostname) return { part: "hostname" };
+  return parsed.pathname === effectiveRoutePath(pathPrefix)
+    ? undefined
+    : { part: "prefix", pathname: parsed.pathname };
+};
+
+/** Put a page's path under a resolved URL. `new URL(path, url)` would drop the route prefix. */
+export const joinOpenPath = (url: string, path: string): string => {
+  const { origin, pathname } = new URL(url);
+  return new URL(`${origin}${pathname.replace(/\/+$/u, "")}/${path.replace(/^[/\\]+/u, "")}`).href;
+};
+
+const decodeUrl = (text: string): string =>
+  text.replace(/(?:%[0-9a-f]{2})+/giu, (bytes) => {
+    try {
+      return decodeURIComponent(bytes);
+    } catch {
+      return bytes;
+    }
+  });
+
+/**
+ * Whether a page's path holds a known secret, as written or in a URL it was joined into. The URL
+ * parser re-encodes only some characters, and a form writes a space as `+`: spellings the redactor
+ * does not look for.
+ */
+export const pathHoldsSecret = (redactor: Redactor, path: string, urls: readonly string[]): boolean => {
+  const redact = redactor.redactKnown ?? redactor.redactString;
+  const pages = [path, ...urls.map((url) => url.slice(new URL(url).origin.length))];
+  return [...pages, ...pages.flatMap((page) => [page, page.replaceAll("+", " ")].map(decodeUrl))].some(
+    (text) => redact(text) !== text,
+  );
+};
+
+/** A URL to show in place of one whose path holds a known secret. */
+export const hiddenPathUrl = (url: string): string => `${new URL(url).origin}/${REDACTED}`;
 
 const preferHttps = (targets: readonly SelectedOpenTarget[]): readonly SelectedOpenTarget[] => {
   const target = targets.find((target) => target.scheme === "https") ?? targets[0];

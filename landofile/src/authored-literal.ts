@@ -120,7 +120,7 @@ const isEnvMap = (authored: ValidationIssuePath): boolean => {
 const isNamedDefinitionMap = (authored: ValidationIssuePath): boolean => {
   const path = landofilePolicyPath(authored);
   return (
-    (path.length === 1 && path[0] === "tooling") ||
+    (path.length === 1 && (path[0] === "tooling" || path[0] === "pages")) ||
     (path.length === 2 && path[0] === "commandAliases" && path[1] === "custom") ||
     (path.length === 2 && path[0] === "recipe" && path[1] === "services") ||
     (path[0] === "services" &&

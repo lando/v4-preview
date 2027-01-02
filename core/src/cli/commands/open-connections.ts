@@ -3,11 +3,15 @@ import {
   collectPlanConnections,
   collectPlanObservations,
 } from "@lando/engine/operations/connection-collector";
+import {
+  type OpenTargetSelection,
+  defaultHttpListeners,
+  hasDefaultRoute,
+  resolveOpenTargets,
+} from "@lando/engine/operations/open-targets";
 import { type AppPlanBase, type StartedService, isWildcardHostname } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
-
-import { type OpenTargetSelection, defaultHttpListeners, resolveOpenTargets } from "./open-targets";
 
 export const collectOpenConnections = Effect.fn("OpenApp.collectConnections")(function* (
   plan: AppPlanBase,
@@ -44,17 +48,7 @@ export const collectOpenConnections = Effect.fn("OpenApp.collectConnections")(fu
   if (selection.service === undefined && selection.all !== true) {
     const observed: StartedService[] = [];
     for (const entry of entries) {
-      const listeners = defaultHttpListeners(entry[1].endpoints, entry[1].certs !== undefined);
-      if (
-        !routes.some(
-          (route) =>
-            route.service === entry[1].name &&
-            listeners.some(
-              (listener) => listener.transport === "tcp" && listener.port === route.backend.port,
-            ),
-        )
-      )
-        continue;
+      if (!hasDefaultRoute(plan, entry[1])) continue;
       const rows = yield* collect(entry);
       observed.push(...rows);
       const routeRows = rows.map((row) => ({ ...row, connections: [] }));

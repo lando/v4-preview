@@ -25,10 +25,10 @@ const logsSpec: LandoCommandSpec = typedLogsSpec;
 const openSpec: LandoCommandSpec = typedOpenSpec;
 const sourcesGcSpec: LandoCommandSpec = metaSourcesGcSpec;
 
-test("advertises hostname selection as a string argument and not a route flag", () => {
+test("advertises the open target as a string argument and not a route flag", () => {
   const schema = deriveToolInputSchema(openSpec);
   expect(schema).toMatchObject({
-    properties: { args: { properties: { hostname: { type: "string" } } } },
+    properties: { args: { properties: { target: { type: "string" } } } },
   });
   expect(schema).not.toHaveProperty("properties.flags.properties.route");
 });

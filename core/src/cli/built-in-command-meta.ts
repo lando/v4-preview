@@ -719,9 +719,9 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: true,
     hostProxyAllowed: true,
     args: {
-      hostname: Args.string({
+      target: Args.string({
         required: false,
-        description: "Open this hostname through the route of this app that serves it, exact or wildcard.",
+        description: "A page named in the Landofile, or a hostname served by a route of this app.",
       }),
     },
     flags: {

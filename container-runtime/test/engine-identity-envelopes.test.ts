@@ -58,7 +58,7 @@ for (const { providerId, layout, store } of layouts) {
 
     expect(await Effect.runPromise(Effect.flip(oldReader.get))).toMatchObject({
       reason: "newer-version",
-      storedVersion: 29,
+      storedVersion: 30,
       supportedVersion: 28,
     });
   });

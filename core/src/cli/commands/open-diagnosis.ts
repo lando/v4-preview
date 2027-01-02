@@ -1,8 +1,19 @@
 import { routerEnabled } from "@lando/engine/config/router-config";
-import { effectiveRoutePath } from "@lando/engine/operations/connection-url";
+import {
+  type OpenTarget,
+  type OpenTargetSelection,
+  browserRewrite,
+  resolveOpenTargets,
+} from "@lando/engine/operations/open-targets";
 import { OpenTargetUnresolvedError } from "@lando/sdk/errors";
-import { type AppPlanBase, type RoutePlan, type StartedService, isWildcardHostname } from "@lando/sdk/schema";
-import { type OpenTarget, type OpenTargetSelection, resolveOpenTargets } from "./open-targets";
+import {
+  type AppPlanBase,
+  type PagePlan,
+  type RoutePlan,
+  type StartedService,
+  isWildcardHostname,
+  suggestionForUnknownKey,
+} from "@lando/sdk/schema";
 
 const knownServices = (plan: AppPlanBase) => Object.values(plan.services).map(({ name }) => String(name));
 const knownServicesText = (services: readonly string[]) =>
@@ -15,9 +26,26 @@ export const diagnoseUnresolvedOpenTarget = (
   plan: AppPlanBase,
   options: OpenTargetSelection,
   connections: readonly StartedService[],
+  page?: PagePlan,
 ): OpenTargetUnresolvedError => {
   const services = knownServices(plan);
   const known = knownServicesText(services);
+  const subject =
+    page === undefined
+      ? plan.name
+      : `page ${page.name} of ${plan.name}${page.service === undefined ? "" : `, which names service ${page.service}`}`;
+  if (page?.service !== undefined && !services.includes(page.service)) {
+    const guess = suggestionForUnknownKey(page.service, services);
+    return new OpenTargetUnresolvedError({
+      message: `No openable URL for ${subject}. That service has not been started. ${known}`,
+      remediation: [
+        ...(guess === undefined ? [] : [guess]),
+        `If the service is new, run \`lando start\`. Otherwise correct pages.${page.name}.service in your Landofile.`,
+      ].join(" "),
+      app: plan.name,
+      services,
+    });
+  }
   const routingEnabled = routerEnabled(plan);
   const unpublishedRoutes = !routingEnabled && plan.routes.length > 0;
   const selectedService = options.service;
@@ -29,7 +57,7 @@ export const diagnoseUnresolvedOpenTarget = (
       const selection = selectedService === undefined ? "the app" : `service ${selectedService}`;
       const patterns = [...new Set(hosts)].join(", ");
       return new OpenTargetUnresolvedError({
-        message: `No openable URL for ${plan.name}: ${selection} declares only hostname-pattern routes (${patterns}), and a pattern names no single URL. ${known}`,
+        message: `No openable URL for ${subject}: ${selection} declares only hostname-pattern routes (${patterns}), and a pattern names no single URL. ${known}`,
         remediation:
           "Run `lando open <hostname>` with a hostname the pattern matches, add a route with a concrete hostname, or publish an HTTP port.",
         app: plan.name,
@@ -39,7 +67,10 @@ export const diagnoseUnresolvedOpenTarget = (
   }
   if (selectedService !== undefined && resolveOpenTargets(plan, { all: true }, connections).length > 0) {
     return new OpenTargetUnresolvedError({
-      message: `No openable URL matched --service ${selectedService} for ${plan.name}. ${known}`,
+      message:
+        page === undefined
+          ? `No openable URL matched --service ${selectedService} for ${plan.name}. ${known}`
+          : `No openable URL for ${subject}. ${known}`,
       remediation: `Choose one of the listed services or routes. ${CHOOSE_LISTENER}`,
       app: plan.name,
       services,
@@ -47,8 +78,8 @@ export const diagnoseUnresolvedOpenTarget = (
   }
   return new OpenTargetUnresolvedError({
     message: unpublishedRoutes
-      ? `No openable URL for ${plan.name}: its routes are declared but the router is disabled, and no service publishes an http host port. ${known}`
-      : `No active host HTTP(S) connection for ${plan.name}. ${known}`,
+      ? `No openable URL for ${subject}: its routes are declared but the router is disabled, and no service publishes an http host port. ${known}`
+      : `No active host HTTP(S) connection for ${subject}. ${known}`,
     app: plan.name,
     services,
     remediation: unpublishedRoutes
@@ -57,9 +88,16 @@ export const diagnoseUnresolvedOpenTarget = (
   });
 };
 
+/** The pages a target could have named. */
+export interface NamedPages {
+  readonly planned: readonly PagePlan[];
+  /** They come from the record of the last start, which an edited Landofile has not reached yet. */
+  readonly recorded: boolean;
+}
+
 type HostnameResolutionFailure =
   | { readonly kind: "disabled" }
-  | { readonly kind: "unmatched" }
+  | { readonly kind: "unmatched"; readonly pages?: NamedPages }
   | { readonly kind: "unpublished"; readonly routes: readonly RoutePlan[] }
   | { readonly kind: "inactive"; readonly route: RoutePlan }
   | { readonly kind: "ambiguous"; readonly url: string; readonly routes: ReadonlyMap<string, string> };
@@ -86,9 +124,20 @@ export const diagnoseUnresolvedHostname = (
       const serviceHint = services.includes(hostname)
         ? ` To open that service, run \`lando open --service ${hostname}\`.`
         : "";
+      const startHint =
+        failure.pages?.recorded === true
+          ? " If you just added this page to your Landofile, run `lando start`."
+          : "";
+      const pages = (failure.pages?.planned ?? []).map(({ name }) => name);
+      const guess = suggestionForUnknownKey(hostname, pages);
+      if (pages.length > 0)
+        return error(
+          `No page or route of ${plan.name} matches ${hostname}. Pages: ${pages.join(", ")}. Declared route hostnames: ${routeHostnames(plan.routes)}. ${known}`,
+          `${guess === undefined ? "" : `${guess} `}Pass one of those page names, or a hostname one of those routes matches.${startHint}${serviceHint}`,
+        );
       return error(
         `No route of ${plan.name} matches ${hostname}. Declared route hostnames: ${routeHostnames(plan.routes)}. ${known}`,
-        `Pass a hostname one of those routes matches, or add a route for it and run \`lando start\`.${serviceHint}`,
+        `Pass a hostname one of those routes matches, or add a route for it and run \`lando start\`.${startHint}${serviceHint}`,
       );
     }
     case "unpublished":
@@ -116,23 +165,23 @@ export const diagnoseUnresolvedHostname = (
 
 export const diagnoseBrowserRoute = (
   plan: AppPlanBase,
-  { hostname, url }: OpenTarget,
+  target: OpenTarget,
   pathPrefix: string,
 ): OpenTargetUnresolvedError | undefined => {
-  const parsed = URL.parse(url);
+  const { hostname } = target;
+  const rewrite = browserRewrite(target, pathPrefix);
+  if (rewrite === undefined) return undefined;
   const fields = { app: plan.name, services: knownServices(plan) };
-  if (parsed?.hostname !== hostname) {
+  if (rewrite.part === "hostname") {
     return new OpenTargetUnresolvedError({
       ...fields,
       message: `Browsers cannot open ${hostname} as written: they reject it or read it as a different address.`,
       remediation: "Choose a canonical hostname, for example one whose last label is not a number.",
     });
   }
-  if (parsed.pathname !== effectiveRoutePath(pathPrefix)) {
-    return new OpenTargetUnresolvedError({
-      ...fields,
-      message: `Browsers normalize the route prefix ${pathPrefix} for ${hostname} to ${parsed.pathname}.`,
-      remediation: "Configure the route with a canonical path prefix that browsers do not rewrite.",
-    });
-  }
+  return new OpenTargetUnresolvedError({
+    ...fields,
+    message: `Browsers normalize the route prefix ${pathPrefix} for ${hostname} to ${rewrite.pathname}.`,
+    remediation: "Configure the route with a canonical path prefix that browsers do not rewrite.",
+  });
 };

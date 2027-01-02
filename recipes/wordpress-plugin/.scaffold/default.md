@@ -43,7 +43,7 @@ instead.
 
 ## Log in to the admin
 
-The first start prints the admin URL (`<site URL>/wp-admin/`), the username
+Run `lando open admin`. The first start prints the admin URL, the username
 `admin`, and a generated password. Lando prints that password only when it
 installs WordPress, so copy it then.
 
