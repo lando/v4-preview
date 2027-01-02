@@ -17,6 +17,7 @@ import * as DiskStateStore from "@lando/state-store/service";
 import { Effect, Exit, Layer } from "effect";
 import { COMMAND_INDEX_SCHEMA_VERSION } from "../../src/cache/command-index.ts";
 import { appCommandCachePath, appToolingCompilationCachePath } from "../../src/cache/paths.ts";
+import { dismissConfigUpgrade, openConfigUpgradeStates } from "../../src/config-upgrade/state.ts";
 import { prepareAppsGc } from "../../src/operations/apps-gc.ts";
 import { destroyApp, destroyAppAtRoot } from "../../src/operations/destroy.ts";
 import { retainForeignArtifacts } from "../../src/operations/retain-foreign-artifacts.ts";
@@ -257,6 +258,42 @@ describe("a destroyed app whose folder is gone leaves nothing that names it", ()
     ]);
     expect(await tracesOf(f.paths, f.root)).toEqual([]);
     expect(await tracesOf(f.paths, shop)).toEqual([]);
+  });
+
+  test("apps:gc finds and forgets a deleted app that only dismissed a config upgrade", async () => {
+    const f = await fixture();
+    const shop = join(f.base, "sites", "shop");
+    await mkdir(shop);
+    const kept = { [f.root]: { "example.a": "dismissed" as const } };
+    const gc = Effect.gen(function* () {
+      yield* dismissConfigUpgrade(f.root, "example.a");
+      yield* dismissConfigUpgrade(shop, "example.a");
+      yield* Effect.promise(() => rm(shop, { recursive: true }));
+      const scoped = yield* prepareAppsGc({ providerId: lando });
+      const { report } = yield* prepareAppsGc();
+      const { prune } = yield* prepareAppsGc({}, { prune: true });
+      const pruned = yield* prune;
+      const states = yield* Effect.flatMap(openConfigUpgradeStates, (bucket) => bucket.get);
+      return { scoped: scoped.report, report, pruned, states };
+    });
+    const { scoped, report, pruned, states } = await Effect.runPromise(gc.pipe(Effect.provide(f.layer)));
+
+    expect(scoped.candidates).toEqual([]);
+    expect(report.candidates).toMatchObject([{ root: shop, apps: ["shop"], providers: [], appCaches: true }]);
+    expect(pruned.roots).toMatchObject([{ root: shop, outcome: "destroyed", reason: "Cleanup completed." }]);
+    expect(states).toEqual(kept);
+  });
+
+  test("apps:gc still reports other deleted apps when the config upgrade states are unreadable", async () => {
+    const f = await fixture();
+    const path = join(f.paths.roots.userDataRoot, "config-upgrades.json");
+    await writeFile(path, "{broken", { mode: 0o600 });
+    await rm(f.root, { recursive: true });
+
+    const { report } = await Effect.runPromise(prepareAppsGc().pipe(Effect.provide(f.layer)));
+
+    expect(report.candidates).toMatchObject([{ root: f.root }]);
+    expect(report.unreadableRecords).toMatchObject([{ path, kind: "config-upgrades" }]);
   });
 
   test("apps:gc finds a deleted app whose command cache another Lando version wrote", async () => {

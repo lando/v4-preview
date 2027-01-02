@@ -20,7 +20,7 @@ export const configUpgradeStateTransitions = defineTransitions<"absent" | "shown
   forget: { from: ["shown", "dismissed"], to: "absent", settledIn: ["absent"] },
 });
 
-const openRecords = Effect.flatMap(StateStore, (store) =>
+export const openConfigUpgradeStates = Effect.flatMap(StateStore, (store) =>
   store.open({
     root: "userData",
     key: "config-upgrades.json",
@@ -59,7 +59,7 @@ const write = Effect.fnUntraced(function* (
   operation: "show" | "dismiss" | "forget",
   only?: readonly string[],
 ) {
-  const records = yield* openRecords;
+  const records = yield* openConfigUpgradeStates;
   return yield* records.mutate((stored) =>
     Effect.sync(() => {
       const { [appRoot]: states = {}, ...others } = stored ?? {};
@@ -97,7 +97,7 @@ const warnUnavailable = (operation: "read" | "write") => (error: StateStoreError
 const noStates: ConfigUpgradeStates = {};
 
 export const readConfigUpgradeStates = (appRoot: string) =>
-  openRecords.pipe(
+  openConfigUpgradeStates.pipe(
     Effect.flatMap((records) => records.get),
     Effect.map((stored) => stored?.[appRoot] ?? noStates),
     Effect.catchTag("StateStoreError", (error) => Effect.as(warnUnavailable("read")(error), noStates)),

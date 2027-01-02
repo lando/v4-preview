@@ -106,7 +106,7 @@ export const ConfigUpgrade = Schema.Struct({
     .annotate({ description: "Edits for each matched service." }),
 }).annotate({
   identifier: "ConfigUpgrade",
-  description: "A Landofile change a plugin recommends. It is data: no plugin code runs to read or apply it.",
+  description: "A Landofile change a plugin recommends. It is data, read from the manifest alone.",
 });
 export type ConfigUpgrade = typeof ConfigUpgrade.Type;
 

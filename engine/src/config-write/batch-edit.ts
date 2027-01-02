@@ -8,6 +8,7 @@ import { getAtPath } from "./dot-path.ts";
 import { prepareConfigEdit } from "./prepare-edit.ts";
 import { selectedEntryRefusal } from "./selected-entry.ts";
 import { parseConfigPath, resolveSetPath } from "./selector.ts";
+import type { UnsupportedEdit } from "./unsupported-edit.ts";
 import { variantTarget } from "./variant-target.ts";
 import { type ConfigWriteAdvice, documentSizeRemediation } from "./write-advice.ts";
 import { projectSetModes, writeIntent, writePathRefusal } from "./write-intent.ts";
@@ -22,22 +23,29 @@ type BatchEntry =
     }
   | { readonly key: string; readonly operation: "unset" };
 
+/** What stopped an entry. A bare `anchor-or-alias` means the edit would change more than the entry names. */
+export type BatchRefusalCause =
+  | LandofileWriteValidationError
+  | Pick<UnsupportedEdit, "reason" | "path" | "message">
+  | { readonly reason: "anchor-or-alias"; readonly path: ValidationIssuePath }
+  | { readonly path: ValidationIssuePath; readonly message: string };
+
 interface BatchInput<E, R> extends ConfigWriteAdvice {
   readonly source: string;
   readonly tree: Record<string, unknown>;
   readonly syntax: DocumentSyntax<E, R>;
   readonly entries: readonly BatchEntry[];
   /** Replaces the refusal that cites an input entry. `cause` can quote the entry's key and value. */
-  readonly refuse?: (index: number, cause?: LandofileWriteValidationError) => LandofileWriteValidationError;
+  readonly refuse?: (cause: BatchRefusalCause) => LandofileWriteValidationError;
 }
 
 const refusal = <E, R>(
   input: BatchInput<E, R>,
   index: number,
   message: string,
-  cause?: LandofileWriteValidationError,
+  cause: BatchRefusalCause = { path: [], message },
 ) =>
-  input.refuse?.(index, cause) ??
+  input.refuse?.(cause) ??
   new LandofileWriteValidationError({
     file: input.file,
     message,
@@ -61,7 +69,7 @@ const batchEditFailure = (
   });
 };
 
-const overlaps = (left: ValidationIssuePath, right: ValidationIssuePath) => {
+export const overlaps = (left: ValidationIssuePath, right: ValidationIssuePath) => {
   for (let i = 0; i < Math.min(left.length, right.length); i++) {
     if (left[i] !== right[i]) return false;
   }
@@ -95,7 +103,7 @@ const planBatch = Effect.fnUntraced(function* <E, R>(input: BatchInput<E, R>) {
   const policy = syntax.policy;
   const document = readEditDocument(source, policy);
   if (Result.isFailure(document))
-    return yield* refusal(input, 0, "The original YAML cannot be edited safely.");
+    return yield* refusal(input, 0, "The original YAML cannot be edited safely.", document.failure);
   const claimed: ClaimedPaths = new Map();
   const plan = [];
   for (const [index, entry] of input.entries.entries()) {
@@ -140,6 +148,7 @@ const planBatch = Effect.fnUntraced(function* <E, R>(input: BatchInput<E, R>) {
         input,
         index,
         "Batch entries overlap after resolving selectors or YAML references.",
+        { reason: "anchor-or-alias", path },
       );
     plan.push({ location, edit });
   }

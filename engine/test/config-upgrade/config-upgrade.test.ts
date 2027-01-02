@@ -4,11 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import type { ConfigUpgradeChange, ConfigUpgradeListing } from "@lando/sdk/schema";
-import { PluginManifest } from "@lando/sdk/schema";
+import { AbsolutePath, PluginManifest } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Context, Effect, Schema } from "effect";
+import { installEngineComposition } from "../../src/composition.ts";
 import { appConfigUpgrade, noticeConfigUpgrades } from "../../src/operations/app-config-upgrade.ts";
 import { PluginContributionGraph } from "../../src/plugins/contribution-graph.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
@@ -120,6 +121,15 @@ describe("what an app still needs", () => {
     expect(
       await list([upgrade("example.part", [set("environment.A", "1"), set("environment.B", "1")])]),
     ).toMatchObject([{ changes: [set("services.web.environment.B", "1")] }]);
+  });
+
+  test("lists upgrades by id, whatever order the plugin declares them in", async () => {
+    await write(web());
+    expect(
+      await ids(
+        ["example.c", "example.a", "example.b"].map((id) => upgrade(id, [set("environment.A", "1")])),
+      ),
+    ).toEqual(["example.a", "example.b", "example.c"]);
   });
 
   test.each([
@@ -347,6 +357,156 @@ services:
     expect(await Bun.file(file()).exists()).toBe(false);
   });
 
+  const retired = [
+    upgrade("example.retired", [set("environment.A", "1"), unset("environment.OLD", "1")], {
+      serviceTypes: ["php"],
+    }),
+  ];
+  test.each([
+    ["an alias", "    environment: *shared\n"],
+    ["a merge", "    environment:\n      <<: *shared\n      B: '1'\n"],
+  ])("refuses when %s carries the change to a service it does not match", async (_name, worker) => {
+    const text = `${web(`    environment: &shared\n      OLD: "1"\n`)}  worker:\n    type: node:22\n${worker}`;
+    await write(text);
+    for (const dryRun of [true, false]) {
+      const error = await refused(retired, { id: "example.retired", dryRun });
+      expect(error).toMatchObject({
+        _tag: "LandofileWriteValidationError",
+        file: file(),
+        issues: [{ reason: "anchor-or-alias" }],
+      });
+      expect("remediation" in error && error.remediation.split("\n")).toEqual(
+        expect.arrayContaining([
+          'Set `services.web.environment.A` to "1".',
+          "Remove `services.web.environment.OLD`.",
+        ]),
+      );
+    }
+    expect(await read()).toBe(text);
+  });
+
+  test("edits an anchor that only the matched service uses", async () => {
+    await write(`${web(`    environment: &shared\n      OLD: "1"\n`)}  worker:\n    type: node:22\n`);
+    expect(await run(retired, { id: "example.retired" })).toMatchObject({ changed: true });
+    expect(Bun.YAML.parse(await read())).toMatchObject({ services: { web: { environment: { A: "1" } } } });
+  });
+
+  test("keeps the writer's own reason and path for a list-form environment", async () => {
+    await write(web("    environment:\n      - OLD=1\n"));
+    const error = await refused(retired, { id: "example.retired" });
+    expect("issues" in error && error.issues).toMatchObject([
+      { path: ["services", "web", "environment", "A"] },
+    ]);
+  });
+
+  test("a Landofile at the size limit gets no steps, because no edit there would fit", async () => {
+    const limit = 1024 * 1024;
+    const text = web(environment('OLD: "1"'));
+    await write(`${text}#${"x".repeat(limit - text.length - 2)}\n`);
+    const error = await refused([upgrade("example.big", [set("environment.BIG", "value")])], {
+      id: "example.big",
+    });
+    expect(error).toMatchObject({ issues: [{ reason: "document-too-large" }] });
+    const remediation = "remediation" in error ? String(error.remediation) : "";
+    expect(remediation).toContain("Make room in the config file");
+    expect(remediation).not.toContain("by hand");
+  });
+
+  const variant = (when: boolean, body: string) =>
+    `variants:\n  - when: ${when}\n    config:\n      services:\n        web:\n${body.replace(/^/gmu, "      ").trimEnd()}\n`;
+
+  test("names the variant that holds the value to remove", async () => {
+    const text = `${web()}${variant(true, environment('OLD: "1"'))}`;
+    await write(text);
+    const error = await refused(unsetOld, { id: "example.old" });
+    expect(error).toMatchObject({ _tag: "ConfigUpgradeBlockedError", file: file(), source: file() });
+    const at = "variants[0].config.services.web.environment.OLD";
+    expect(error.message).toBe(
+      `\`services.web.environment.OLD\` comes from \`${at}\` in ${file()}, so changing the service itself would not remove it. Nothing was written.`,
+    );
+    expect("remediation" in error && error.remediation.split("\n")).toContain(`Remove \`${at}\`.`);
+    expect(await read()).toBe(text);
+  });
+
+  test("edits a service that only a variant defines there", async () => {
+    const body = `    type: php:8.3\n${environment('OLD: "1"')}`;
+    await write(`name: upgrades\n${variant(true, body)}`);
+    expect(await run(retired, { id: "example.retired" })).toMatchObject({ changed: true });
+    expect(Bun.YAML.parse(await read())).toEqual({
+      name: "upgrades",
+      variants: [{ when: true, config: { services: { web: { type: "php:8.3", environment: { A: "1" } } } } }],
+    });
+    expect(await list(retired)).toEqual([]);
+  });
+
+  test("an inactive variant does not block a write", async () => {
+    await write(`${web(environment('OLD: "1"'))}${variant(false, environment('OLD: "1"'))}`);
+    expect(await run(unsetOld, { id: "example.old" })).toMatchObject({ changed: true });
+    expect(Bun.YAML.parse(await read())).toMatchObject({
+      services: { web: { type: "php:8.3" } },
+      variants: [{ config: { services: { web: { environment: { OLD: "1" } } } } }],
+    });
+    expect(await list(unsetOld)).toEqual([]);
+  });
+
+  test.each([
+    ["an included file", "includes:\n  - ./shared.yml\n", "shared.yml", "services.web.environment.OLD"],
+    ["a list entry", "", ".lando.dist.yml", "services.web.environment[1]"],
+  ])("points at the authored place in %s", async (_name, include, name, at) => {
+    await write(`${web()}${include}`);
+    await write(
+      at.endsWith("]")
+        ? "services:\n  web:\n    environment:\n      - KEEP=1\n      - OLD=1\n"
+        : `services:\n  web:\n${environment('OLD: "1"')}`,
+      name,
+    );
+    const error = await refused(unsetOld, { id: "example.old" });
+    expect(error).toMatchObject({ _tag: "ConfigUpgradeBlockedError", source: file(name) });
+    expect("remediation" in error && error.remediation.split("\n")).toEqual([
+      `Edit ${file(name)} by hand:`,
+      `Remove \`${at}\`.`,
+      "Then run `lando app:config:upgrade example.old` again.",
+    ]);
+  });
+
+  test("an include nobody fetched is named, not fetched or pinned", async () => {
+    const previous = globalThis.__landoEngineCompositionInputs;
+    if (previous === undefined) throw new TypeError("Expected the test composition.");
+    let fetches = 0;
+    const sources = {
+      git: {
+        fetch: async ({ dest }: { readonly dest: string }) => {
+          fetches++;
+          await Bun.write(join(dest, "shared.yml"), `services:\n  web:\n${environment('OLD: "1"')}`);
+          return { commit: "a".repeat(40) };
+        },
+      },
+    };
+    const { landofileRuntimeInputs: inputs } = previous;
+    installEngineComposition({
+      ...previous,
+      landofileRuntimeInputs: {
+        ...inputs,
+        ports: { ...inputs.ports, resolveUserCacheRoot: () => file(".cache"), sources },
+      },
+      landofileSourcePorts: () => ({ sources }),
+    });
+    try {
+      const text = `${web()}includes:\n  - source: github:acme/shared\n    path: shared.yml\n`;
+      await write(text);
+      for (const options of [{}, { id: "example.old", dryRun: true }, { id: "example.old" }])
+        expect(await refused(unsetOld, options)).toMatchObject({
+          _tag: "LandofileIncludeError",
+          remediation: expect.stringContaining("lando app:includes:update"),
+        });
+      expect(fetches).toBe(0);
+      expect(await Bun.file(file(".lando.lock.yml")).exists()).toBe(false);
+      expect(await read()).toBe(text);
+    } finally {
+      installEngineComposition(previous);
+    }
+  });
+
   test("an unknown id fails without touching the app", async () => {
     await write(web());
     expect(await refused(setA, { id: "example.missing" })).toMatchObject({
@@ -383,6 +543,20 @@ describe("the one-time notice", () => {
     expect(await notice(entries)).toEqual([]);
     expect(await notice([])).toEqual([]);
     await expect(notice([...entries, upgrade("example.new", [set("environment.N", "1")])])).rejects.toThrow();
+  });
+
+  test("an unreadable record warns on both the read and the write, and the notice still shows", async () => {
+    await write(web());
+    await run(entries, { id: "example.a", dismiss: true });
+    const [path] = [...state.snapshot().keys()].filter((key) => key.endsWith("config-upgrades.json"));
+    await Effect.runPromise(state.writeRaw(AbsolutePath.make(path ?? ""), "{broken"));
+    expect(await notice(entries)).toEqual(["example.a", "example.b"]);
+    expect(await Effect.runPromise(warnings.list)).toMatchObject(
+      ["read", "write"].map((operation) => ({
+        code: "LANDO_CONFIG_UPGRADE_STATE_UNAVAILABLE",
+        context: { operation },
+      })),
+    );
   });
 
   test("recording a notice never downgrades a dismissal made while showing it", async () => {

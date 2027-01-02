@@ -38,7 +38,7 @@ export const configUpgradeFindings = (redact: (value: string) => string) =>
         // The message can quote a Landofile value that came from the environment.
         const { redactor } = yield* resolveSecretsRedactor({ hostEnv: (yield* CliInvocation).env });
         const reason = redact(redactor.redactString(error.message));
-        return { checks: [], skipped: [{ check: name, reason }] } satisfies DoctorSectionResult;
+        return { checks: [], skipped: [{ reason }] } satisfies DoctorSectionResult;
       }),
     ),
   );

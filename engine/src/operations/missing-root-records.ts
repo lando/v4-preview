@@ -6,6 +6,11 @@ import { FileSystem, PathsService, StateStore } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option, Result } from "effect";
 import { readAppCommandIndexSource } from "../cache/command-index.ts";
+import {
+  type ConfigUpgradeStates,
+  configUpgradeStateRemediation,
+  openConfigUpgradeStates,
+} from "../config-upgrade/state.ts";
 import { appDataIdentityBucketSpecForKey } from "../planner/data-identity.ts";
 import { readWorkerSessionRetention } from "../subsystems/detached-worker/retention.ts";
 import { isOwnerOnlyRecordFile, readDetachedWorkerRecord } from "../subsystems/detached-worker/state-file.ts";
@@ -16,7 +21,8 @@ import { provisionBucketSpecForKey } from "./worktree-provision.ts";
 
 /**
  * Durable records keyed by an app root that no applied plan, observed resource, or
- * start journal necessarily names: host worker state, data identities, and unfinished worktree seeds.
+ * start journal necessarily names: host worker state, data identities, unfinished worktree seeds, and
+ * config upgrade states.
  * Enumeration only reads; a record that cannot be read or cannot be attributed to a
  * root is reported, never treated as absence and never deleted by the sweep.
  */
@@ -38,9 +44,17 @@ interface CommandCacheRootRecord {
   readonly appId: AppId;
 }
 
+export interface ConfigUpgradeRootRecord {
+  readonly root: AbsolutePath;
+  /** The record names no app, so this is the folder's own name. */
+  readonly appId: AppId;
+  readonly states: ConfigUpgradeStates;
+}
+
 export interface RootRecordInventory {
   readonly workers: ReadonlyArray<WorkerRootRecord>;
   readonly dataIdentities: ReadonlyArray<DataIdentityRootRecord>;
+  readonly configUpgrades: ReadonlyArray<ConfigUpgradeRootRecord>;
   readonly unreadable: ReadonlyArray<UnreadableRootRecord>;
   /** Records without a root cannot authorize cleanup. */
   readonly unattributable: number;
@@ -284,11 +298,38 @@ const enumerateOwnerRecords = Effect.fnUntraced(function* (kind: "data-identity"
 
 export const enumerateDataIdentities = () => enumerateOwnerRecords("data-identity");
 
+const enumerateConfigUpgrades = Effect.fnUntraced(function* () {
+  const store = yield* Effect.serviceOption(StateStore);
+  const records: ConfigUpgradeRootRecord[] = [];
+  const failures: UnreadableRootRecord[] = [];
+  if (Option.isNone(store)) return { records, failures };
+  const bucket = yield* openConfigUpgradeStates.pipe(Effect.provideService(StateStore, store.value));
+  const stored = yield* bucket.get.pipe(Effect.result);
+  if (Result.isFailure(stored)) {
+    const { message } = stored.failure;
+    failures.push(
+      unreadable(bucket.path, "config-upgrades", message, configUpgradeStateRemediation(stored.failure)),
+    );
+    return { records, failures };
+  }
+  for (const [appRoot, states] of Object.entries(stored.success ?? {})) {
+    if (!isAbsolute(appRoot) || !(yield* claimableRoot(appRoot))) continue;
+    const root = AbsolutePath.make(appRoot);
+    records.push({
+      root,
+      appId: AppId.make(normalizeAppSlug(basename(root), root)),
+      states,
+    });
+  }
+  return { records, failures };
+});
+
 export const enumerateRootRecords = Effect.fn("MissingRootRecords.enumerate")(function* () {
   const workers = yield* enumerateWorkers();
   const identities = yield* enumerateDataIdentities();
   // A staged worktree has no data claim or provider record yet.
   const provisions = yield* enumerateOwnerRecords("worktree-provision");
+  const configUpgrades = yield* enumerateConfigUpgrades();
   const roots = new Set(identities.identities.map(({ root }) => root));
   return {
     workers: workers.workers,
@@ -296,7 +337,13 @@ export const enumerateRootRecords = Effect.fn("MissingRootRecords.enumerate")(fu
       ...identities.identities,
       ...provisions.identities.filter(({ root }) => !roots.has(root)),
     ],
-    unreadable: [...workers.failures, ...identities.failures, ...provisions.failures],
+    configUpgrades: configUpgrades.records,
+    unreadable: [
+      ...workers.failures,
+      ...identities.failures,
+      ...provisions.failures,
+      ...configUpgrades.failures,
+    ],
     unattributable: workers.unattributable + identities.unattributable + provisions.unattributable,
   } satisfies RootRecordInventory;
 });

@@ -351,7 +351,7 @@ export const INTERNAL_PERSISTED_STORES = [
     version: CONFIG_UPGRADE_STATE_VERSION,
     source: { file: "engine/src/config-upgrade/state.ts", schema: "ConfigUpgradeStore" },
     lifecycle: { fields: { "[][]": configUpgradeStateTransitions } },
-    appOwnership: { retiredBy: "retireAppRecords, once the app folder is gone", foundBy: "commandCaches" },
+    appOwnership: { retiredBy: "retireAppRecords, once the app folder is gone", foundBy: "configUpgrades" },
   },
   {
     id: "scratch-registry",

@@ -326,7 +326,7 @@ export const missingRootSources = {
         }
       }
     }),
-  /** Last: a provider-scoped sweep notes the record only on a root another source found. */
+  /** After every provider source: a provider-scoped sweep notes the record only on a root another source found. */
   dataIdentity: ({ rootRecords, selected, groups, groupFor }: RootInventories) =>
     Effect.sync(() => {
       for (const identity of rootRecords.dataIdentities) {
@@ -337,6 +337,16 @@ export const missingRootSources = {
         if (group === undefined) continue;
         group.dataIdentity = true;
         group.observations.add(digest(identity));
+      }
+    }),
+  /** Removed with the app caches, and last because its app id is only a guess when nothing else found the root. */
+  configUpgrades: ({ rootRecords, selected, groups, groupFor }: RootInventories) =>
+    Effect.sync(() => {
+      if (selected !== undefined) return;
+      for (const record of rootRecords.configUpgrades) {
+        const group = groups.get(record.root) ?? groupFor(record.root, record.appId, undefined, true, false);
+        group.appCaches = true;
+        group.observations.add(digest(record));
       }
     }),
 };
