@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect";
 import { LanguageSourceSchema } from "../../language/errors.ts";
 import { snapshotSourceJson } from "./admission.ts";
 import { sourceError } from "./errors.ts";
-import { type ResolvedRepositoryReference, parseActionReference, validSourcePath } from "./reference.ts";
+import { type ResolvedRepositoryReference, validSourcePath, validateResolvedReference } from "./reference.ts";
 
 export const sourceLimits = Object.freeze({
   files: 100,
@@ -89,26 +89,6 @@ export const sourceCacheIdentity = (reference: ResolvedRepositoryReference): str
       commit: reference.commit,
     }),
   );
-export const validateResolvedReference = Effect.fn("ActionSource.validateResolvedReference")(function* (
-  reference: ResolvedRepositoryReference,
-) {
-  const fail = (reason: Parameters<typeof sourceError>[0]) => sourceError(reason, reference.source);
-  const parsed = yield* parseActionReference(
-    `${reference.repository}${reference.subpath ? `/${reference.subpath}` : ""}@${reference.requestedRef}`,
-    reference.source,
-    { origin: reference.origin },
-  );
-  if (
-    parsed.kind !== "repository" ||
-    parsed.repository !== reference.repository ||
-    parsed.origin !== reference.origin ||
-    !/^[a-f0-9]{40}$/u.test(reference.commit) ||
-    (parsed.commit !== undefined && parsed.commit !== reference.commit) ||
-    reference.provenance !== (parsed.commit === undefined ? "trusted-fixture" : "immutable-pin")
-  )
-    return yield* fail("integrity-mismatch");
-  return reference;
-});
 export const verifyFixtureSource = Effect.fn("ActionSource.verifyFixtureSource")(function* (
   referenceInput: ResolvedRepositoryReference,
   manifestInput: TrustedSourceManifest,
@@ -214,6 +194,12 @@ export const verifyFixtureSource = Effect.fn("ActionSource.verifyFixtureSource")
       return yield* fail("integrity-mismatch");
     if (file.size > sourceLimits.fileBytes) return yield* fail("source-limit");
     expectedPaths.add(file.path);
+  }
+  // Every entry is a regular file. No ancestor may also be an entry.
+  for (const path of expectedPaths) {
+    for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
+      if (expectedPaths.has(path.slice(0, slash))) return yield* fail("integrity-mismatch");
+    }
   }
   if (
     !expectedPaths.has(manifest.metadataPath) ||
