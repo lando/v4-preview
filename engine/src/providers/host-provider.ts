@@ -1,7 +1,7 @@
 import type { ProviderId } from "@lando/sdk/schema";
 import { ConfigService } from "@lando/sdk/services";
 import { Context, Effect, Option } from "effect";
-import { GlobalConfigSources } from "../services/config.ts";
+import { GlobalConfigSources } from "../services/config-observations.ts";
 import {
   CAPABILITY_DEFAULT_PROVIDER_ID,
   readProviderEnvVar,

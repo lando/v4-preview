@@ -8,7 +8,7 @@ import {
 } from "@lando/sdk/network-trust";
 import type { ConfigService, RuntimeNetworkSettingsShape } from "@lando/sdk/services";
 import { type Context, Effect, Result } from "effect";
-import { trustEnvironment } from "./config.ts";
+import { trustEnvironment } from "./config-observations.ts";
 
 const caError = (cause: { readonly message: string; readonly remediation: string }) =>
   new ProviderUnavailableError({

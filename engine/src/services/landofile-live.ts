@@ -41,7 +41,7 @@ import { Cause, Context, Effect, Exit, Layer, Option, type Scope } from "effect"
 import * as HttpClient from "effect/http/HttpClient";
 import { landofileRuntimeInputs, landofileSourcePorts } from "../composition.ts";
 import { captureCommandWarnings } from "./command-warnings.ts";
-import { hostConfigReadPolicy } from "./config.ts";
+import { hostConfigReadPolicy } from "./config-observations.ts";
 import { HostExecutionDefaults } from "./host-execution-context.ts";
 import {
   ReplacementPolicyDiagnostics,

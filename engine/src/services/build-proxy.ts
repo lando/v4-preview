@@ -7,7 +7,7 @@ import {
 import type { LandoCommandWarning } from "@lando/sdk/schema";
 import type { ConfigService } from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
-import { hostConfigReadPolicy } from "./config.ts";
+import { hostConfigReadPolicy } from "./config-observations.ts";
 import { containerNoProxy } from "./no-proxy.ts";
 
 export interface BuildProxy {

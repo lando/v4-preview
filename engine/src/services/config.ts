@@ -2,24 +2,24 @@ import {
   type ColdConfigSnapshot,
   acquireColdConfig,
   makeLandoPathsFromRoots,
-  resolveHostHome,
   resolveLandoRootsFromSources,
 } from "@lando/paths";
 import { ConfigError } from "@lando/sdk/errors";
 import type { GlobalConfig, LandoCommandWarning } from "@lando/sdk/schema";
 import { ConfigService, type LandoPaths, PathsService } from "@lando/sdk/services";
-import { Context, Effect, Layer, Option, Result } from "effect";
+import { Context, Effect, Layer, Result } from "effect";
 import { type ConfigDecoderInputs, configCommandIds } from "../config/config-command-ids.ts";
 import { decodeGlobalConfigSources } from "../config/global-config.ts";
 import { withConfigRootResolution } from "../config/roots.ts";
+import { GlobalConfigSources } from "./config-observations.ts";
 
-export class GlobalConfigSources extends Context.Service<
+export {
   GlobalConfigSources,
-  ConfigDecoderInputs & {
-    readonly snapshot?: typeof GlobalConfigSnapshot.Service;
-    readonly coldConfig?: ColdConfigSnapshot;
-  }
->()("@lando/engine/GlobalConfigSources") {}
+  type HostConfigReadPolicy,
+  hostConfigReadPolicy,
+  trustEnvironment,
+} from "./config-observations.ts";
+
 /** Config that setup has settled on for its later steps, which would otherwise read what it started with. */
 export const GlobalConfigOverride = Context.Reference<GlobalConfig | undefined>(
   "@lando/engine/GlobalConfigOverride",
@@ -36,34 +36,6 @@ export class GlobalConfigSnapshot extends Context.Service<
     readonly takeWarnings: Effect.Effect<readonly LandoCommandWarning[]>;
   }
 >()("@lando/engine/GlobalConfigSnapshot") {}
-
-export interface HostConfigReadPolicy {
-  /** Environment for overrides and `${VAR}` expansion; empty when the runtime disables environment sources. */
-  readonly env: Readonly<Record<string, string | undefined>>;
-  readonly home: string;
-  /** False when the runtime disables user configuration files. */
-  readonly user: boolean;
-}
-
-/** How host-side readers of user tool configuration honor this runtime's configuration-source policy. */
-export const hostConfigReadPolicy: Effect.Effect<HostConfigReadPolicy | undefined> = Effect.gen(function* () {
-  const captured = yield* Effect.serviceOption(GlobalConfigSources);
-  if (Option.isNone(captured)) return undefined;
-  const { env, sources, rootOverrides } = captured.value;
-  return {
-    env: sources.env ? env : {},
-    home: resolveHostHome({ ...rootOverrides, env: rootOverrides?.env ?? env }),
-    user: sources.user,
-  };
-});
-
-/** `env` as proxy and CA resolution may read it: empty when the runtime disables environment sources. */
-export const trustEnvironment = Effect.fnUntraced(function* (
-  env: Readonly<Record<string, string | undefined>>,
-) {
-  const captured = yield* Effect.serviceOption(GlobalConfigSources);
-  return Option.isSome(captured) && !captured.value.sources.env ? {} : env;
-});
 
 const snapshotContext = (snapshot: typeof GlobalConfigSnapshot.Service) => {
   const load = Effect.gen(function* () {

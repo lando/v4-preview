@@ -7,7 +7,7 @@ import { sha256Hex } from "@lando/sdk/digest";
 import { LandofileValidationError, causeMessage } from "@lando/sdk/errors";
 import type { GlobalConfig, LandofileShape } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { trustEnvironment } from "../services/config.ts";
+import { trustEnvironment } from "../services/config-observations.ts";
 import { loadGlobalSecurityCas } from "../services/network-inject.ts";
 import { serviceProxy } from "../services/service-proxy.ts";
 import type { KnownEventSetResolution } from "./event-set.ts";
