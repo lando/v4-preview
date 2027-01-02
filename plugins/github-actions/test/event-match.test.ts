@@ -5,7 +5,9 @@ import { type EventRequest, selectEvent } from "../src/events/index.ts";
 import { coerceInputs } from "../src/events/inputs.ts";
 import { parseWorkflowLanguage } from "../src/language/parse.ts";
 import { tokenSource } from "../src/language/template.ts";
+import { planWorkflows } from "../src/operations.ts";
 import { workflowEventTriggers } from "../src/planning/events.ts";
+import { repository } from "./fixtures.ts";
 
 const workflow = async (on: string) => {
   const parsed = await Effect.runPromise(
@@ -269,5 +271,102 @@ test("dispatch inputs coerce to their declared types and name the failing input"
   ).toMatchObject({
     input: "other",
     problem: "unknown",
+  });
+});
+
+const selected = ".github/workflows/select.yml";
+const withCondition = (on: string, condition: string) => `on:
+  ${on}
+jobs:
+  check:
+    if: ${condition}
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 99
+`;
+test("supplied caller payload stays separate from typed workflow_call inputs", async () => {
+  const content = withCondition(
+    "workflow_call:\n    inputs:\n      dry:\n        type: boolean\n        required: true",
+    "inputs.dry && github.event.inputs.dry == 'caller'",
+  );
+  await using repo = await repository({ "select.yml": content });
+  const eventPath = `${repo.root}/event.json`;
+  await Bun.write(eventPath, JSON.stringify({ inputs: { dry: "caller" } }));
+  const options = {
+    root: repo.root,
+    workflow: selected,
+    event: "workflow_call",
+    inputs: ["dry=true"],
+  } as const;
+  const supplied = await Effect.runPromise(planWorkflows({ ...options, eventPath }));
+  expect(supplied.event.mode).toBe("supplied");
+  expect(supplied.workflows[0]?.jobs[0]?.condition.status).toBe("always");
+  const simulated = await Effect.runPromise(planWorkflows(options));
+  expect(simulated.event.mode).toBe("simulated");
+  expect(simulated.workflows[0]?.jobs[0]?.condition.status).toBe("runtime");
+});
+test("pull request head_ref uses the supplied head while filters select the base", async () => {
+  await using repo = await repository({
+    "select.yml": withCondition("pull_request:\n    branches: [main]", "github.head_ref == 'feature'"),
+  });
+  const eventPath = `${repo.root}/event.json`;
+  await Bun.write(
+    eventPath,
+    JSON.stringify({ action: "opened", pull_request: { base: { ref: "main" }, head: { ref: "feature" } } }),
+  );
+  const options = { root: repo.root, event: "pull_request", eventPath } as const;
+  const plan = await Effect.runPromise(planWorkflows(options));
+  expect(plan.event).not.toHaveProperty("head_ref");
+  expect(plan.workflows[0]?.jobs[0]?.condition.status).toBe("always");
+  expect(
+    await Effect.runPromise(Effect.flip(planWorkflows({ ...options, assume: ["github.head_ref=other"] }))),
+  ).toMatchObject({ reason: "assume-conflict" });
+});
+test.each(["workflow_dispatch", "workflow_call"] as const)(
+  "locates invalid %s inputs at the authored key",
+  async (event) => {
+    await using repo = await repository({
+      "select.yml": withCondition(
+        `${event}:\n    inputs:\n      dry:\n        type: boolean\n        required: true`,
+        "inputs.dry",
+      ),
+    });
+    for (const inputs of [[], ["dry=PRIVATE_VALUE"], ["other=PRIVATE_VALUE"]]) {
+      const failure = await Effect.runPromise(
+        Effect.flip(planWorkflows({ root: repo.root, workflow: selected, event, inputs })),
+      );
+      expect(failure).toMatchObject({
+        reason: "input-invalid",
+        remediation: expect.stringContaining(
+          inputs[0]?.startsWith("other") ? `${selected}:2:3` : `${selected}:4:7`,
+        ),
+      });
+      expect(JSON.stringify(failure)).not.toContain("PRIVATE_VALUE");
+    }
+  },
+);
+test.each([
+  ["empty action", { action: "" }],
+  ["non-object base", { pull_request: { base: 42 } }],
+  ["non-string head ref", { pull_request: { head: { ref: 123 } } }],
+] as const)("rejects malformed supplied PR field %s", async (_label, payload) => {
+  await using repo = await repository({});
+  const eventPath = `${repo.root}/event.json`;
+  await Bun.write(eventPath, JSON.stringify(payload));
+  const result = await Effect.runPromise(
+    Effect.result(planWorkflows({ root: repo.root, event: "pull_request", baseRef: "main", eventPath })),
+  );
+  expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "event-payload-invalid" } });
+});
+
+test.each([
+  ["push ref", "ref-required", { name: "push" }],
+  ["PR activity", "invalid-options", { name: "pull_request", baseRef: "main" }],
+  ["PR base", "base-ref-required", { name: "pull_request", activity: "opened" }],
+] as const)("refuses a missing %s at the declared trigger", async (_field, reason, request) => {
+  expect(await decide(`  ${request.name}:`, request)).toMatchObject({
+    status: "invalid",
+    reason,
+    source: { file: "ci.yml", line: 2, column: 3 },
   });
 });
