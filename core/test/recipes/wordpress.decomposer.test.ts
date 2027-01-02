@@ -58,6 +58,7 @@ describe("wordpress decomposition", () => {
       fragment: {
         lando: "^4",
         primary: "appserver",
+        pages: { admin: "wp-admin/" },
         recipe: provenance,
         services: {
           appserver: {

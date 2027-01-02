@@ -10,6 +10,7 @@ export const source = {
   tags: ["backdrop", "php", "apache", "mariadb"],
   extends: "lamp",
   config: {
+    pages: { admin: "user/login" },
     services: {
       appserver: {
         uploadDirs: ["files"],

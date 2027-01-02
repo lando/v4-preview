@@ -77,6 +77,7 @@ export const source = {
   config: {
     lando: "^4",
     primary: "appserver",
+    pages: { admin: "wp-admin/" },
     // Every start, restart, and rebuild brings the site in line; an unchanged one costs no WP-CLI call.
     events: { "post-start": [{ task: "wordpress-plugin-sync" }] },
     services: {

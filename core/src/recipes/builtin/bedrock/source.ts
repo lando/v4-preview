@@ -34,6 +34,7 @@ export const source = {
   config: {
     lando: "^4",
     primary: "appserver",
+    pages: { admin: "wp/wp-admin/" },
     services: {
       appserver: {
         ...wordpressAppserver,

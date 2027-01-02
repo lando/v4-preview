@@ -30,6 +30,7 @@ export const source = {
     webroot: webrootOption("web"),
   },
   config: {
+    pages: { admin: "admin" },
     services: {
       appserver: {
         allowOverride: true,

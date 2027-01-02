@@ -69,6 +69,7 @@ describe("craft decomposition", () => {
     expect(authoringOf(defaults)).toEqual({
       lando: "^4",
       primary: "appserver",
+      pages: { admin: "admin" },
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",

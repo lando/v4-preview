@@ -14,6 +14,7 @@ export const source = {
   config: {
     lando: "^4",
     primary: "ghost",
+    pages: { admin: "ghost/" },
     services: {
       ghost: {
         type: "compose",
@@ -53,7 +54,7 @@ export const source = {
   },
   messages: [
     {
-      text: "After 'lando start', run 'lando open --path ghost/' to activate your theme. Run 'lando info' for the site and inbox URLs.",
+      text: "After 'lando start', run 'lando open admin' to activate your theme. Run 'lando info' for the site and inbox URLs.",
     },
   ],
 } as const satisfies RecipeSource;

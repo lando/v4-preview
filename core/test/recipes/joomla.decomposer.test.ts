@@ -58,6 +58,7 @@ describe("joomla decomposition", () => {
     expect(authoringOf(defaults)).toEqual({
       lando: "^4",
       primary: "appserver",
+      pages: { admin: "administrator/" },
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",

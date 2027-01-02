@@ -9,6 +9,7 @@ export const source = {
   tags: ["joomla", "php", "apache", "mariadb"],
   extends: "lamp",
   config: {
+    pages: { admin: "administrator/" },
     services: { appserver: { allowOverride: true, uploadDirs: ["images"] } },
     tooling: {
       joomla: {

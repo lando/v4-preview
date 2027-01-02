@@ -67,6 +67,7 @@ describe("drupal decomposition", () => {
     expect(authoringOf(defaults)).toEqual({
       lando: "^4",
       primary: "appserver",
+      pages: { admin: "user/login" },
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",

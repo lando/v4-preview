@@ -85,6 +85,7 @@ describe("wordpress-plugin decomposition", () => {
     expect(config).toEqual({
       lando: "^4",
       primary: "appserver",
+      pages: { admin: "wp-admin/" },
       events: { "post-start": [{ task: "wordpress-plugin-sync" }] },
       services: {
         appserver: {
