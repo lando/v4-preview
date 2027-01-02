@@ -25,7 +25,9 @@ describe("pinned PHP downloads", () => {
   test.each([...SUPPORTED_PHP_VERSIONS])(
     "the Xdebug pin for PHP %s declares a valid acquisition",
     (phpVersion) => {
-      decodesEveryAcquisition([phpXdebugBuildStep(phpVersion, { mode: "debug" })]);
+      decodesEveryAcquisition([
+        phpXdebugBuildStep(phpVersion, { mode: "debug" }, "/usr/local/etc/php/conf.d"),
+      ]);
     },
   );
 

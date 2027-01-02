@@ -14,6 +14,7 @@ import { phpComposerTooling } from "./php-composer-tooling.ts";
 import { resolvePhpDbClient } from "./php-db-client.ts";
 import { resolvePhpExtensions } from "./php-extensions.ts";
 import { PHP_FEATURE_ID } from "./php-feature.ts";
+import { phpIniDirectory } from "./php-ini-delivery.ts";
 import { phpLocalLauncher } from "./php-local-launcher.ts";
 import { assertPhpComposerCompatible, resolvePhpComposer } from "./php-prerequisites.ts";
 import { PHP_RUNTIME_POLICY_KEY, resolvePhpRuntimePolicy } from "./php-runtime-policy.ts";
@@ -143,7 +144,14 @@ const makePhpServiceType = (version: SupportedPhpVersion): ServiceType => ({
         ],
         tooling: {
           ...(installsComposer ? phpComposerTooling(input.name) : {}),
-          ...(xdebug === false ? {} : phpXdebugTooling(input.name, via, xdebug.mode)),
+          ...(xdebug === false
+            ? {}
+            : phpXdebugTooling(
+                input.name,
+                via,
+                xdebug.mode,
+                phpIniDirectory(policy, input.service.environment),
+              )),
           ...(xhprof === undefined
             ? {}
             : phpXhprofTooling(input.name, xhprof, { via, port: phpPlannedPort(input.service), webroot })),

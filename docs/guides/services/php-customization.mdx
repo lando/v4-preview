@@ -413,7 +413,8 @@ Explicit opt-ins still matter:
   already have the extension installed. Without it, `lando xdebug status` exits
   with `Xdebug not installed`. Set `xdebug.client_host` to
   `debugger.lando.internal` in your image's PHP ini; FPM's default `clear_env`
-  can drop `XDEBUG_CONFIG` before workers see it.
+  can drop `XDEBUG_CONFIG` before workers see it. `lando xdebug on` and `off`
+  override the `xdebug.mode` that your image or `configFiles.php` sets.
 - `ini:` and `configFiles.php` work on any image or build, and load after
   the image's own ini files. See
   [Use `ini:` with your own image](./php-settings.mdx#use-ini-with-your-own-image).

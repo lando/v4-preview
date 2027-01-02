@@ -58,19 +58,16 @@ esac
       await Bun.write(path, script);
       await chmod(path, 0o755);
     }
-    const task = phpXdebugTooling("php", "cli", "debug").xdebug;
+    const iniDirectory = join(root, "lando", "php");
+    const task = phpXdebugTooling("php", "cli", "debug", iniDirectory).xdebug;
     if (!Array.isArray(task?.cmd) || typeof task.cmd[2] !== "string") {
       throw new TypeError("Missing tooling script");
     }
-    const script = task.cmd[2].replace(
-      'ini="/usr/local/etc/php/conf.d/zz-lando-xdebug.ini"',
-      'ini="$TEST_INI"',
-    );
     const child = Bun.spawn(
       [
         "sh",
         "-c",
-        script,
+        task.cmd[2],
         ...task.cmd.slice(3),
         ...(options.command === "implicit" ? [] : [options.command ?? "status"]),
       ],
@@ -78,7 +75,7 @@ esac
         env: {
           ...process.env,
           PATH: `${root}:${process.env.PATH}`,
-          TEST_INI: join(root, "xdebug.ini"),
+          TEST_INI: join(iniDirectory, "zz-lando-xdebug.ini"),
           TEST_XDEBUG_VERSION: options.xdebugVersion ?? "3.6.0alpha1",
           PROBE_ARGV: join(root, "argv"),
           PROBE_RESULT: options.result ?? "TCP connection failed (Connection refused)",

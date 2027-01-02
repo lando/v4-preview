@@ -20,7 +20,7 @@ const XDEBUG_RELEASE_BY_PHP_VERSION = pins.releases satisfies Readonly<
 
 export const PHP_XDEBUG_PORT = 9003;
 export const PHP_XDEBUG_CLIENT_HOST = DEBUGGER_HOST_ALIAS;
-export const PHP_XDEBUG_INI = "/usr/local/etc/php/conf.d/zz-lando-xdebug.ini";
+const PHP_XDEBUG_FILE = "zz-lando-xdebug.ini";
 
 export const PHP_XDEBUG_MODES = [
   "off",
@@ -81,6 +81,7 @@ export const phpXdebugConfigEnv = (): Readonly<Record<string, string>> => ({
 export const phpXdebugBuildStep = (
   phpVersion: SupportedPhpVersion,
   xdebug: Exclude<PhpXdebug, false>,
+  iniDirectory: string,
 ): ServiceBuildStepIntent => {
   const { mode } = xdebug;
   const { version, sha256, url } = XDEBUG_RELEASE_BY_PHP_VERSION[phpVersion];
@@ -88,7 +89,8 @@ export const phpXdebugBuildStep = (
   const command = [
     "set -eux",
     ...peclBuildCommands(build),
-    `printf "xdebug.mode=${mode}\\nxdebug.client_host=${PHP_XDEBUG_CLIENT_HOST}\\nxdebug.client_port=${String(PHP_XDEBUG_PORT)}\\n" > ${PHP_XDEBUG_INI}`,
+    `mkdir -p ${iniDirectory}`,
+    `printf "xdebug.mode=${mode}\\nxdebug.client_host=${PHP_XDEBUG_CLIENT_HOST}\\nxdebug.client_port=${String(PHP_XDEBUG_PORT)}\\n" > ${iniDirectory}/${PHP_XDEBUG_FILE}`,
   ].join(" && ");
 
   return {
@@ -132,16 +134,18 @@ export const phpXdebugTooling = (
   serviceName: string,
   via: PhpVia,
   mode: string,
+  iniDirectory: string,
 ): Readonly<Record<string, ToolingTaskShape>> => {
   const reload = reloadSnippet(via);
   const script = [
     "set -eu",
-    `ini="${PHP_XDEBUG_INI}"`,
+    `ini="${iniDirectory}/${PHP_XDEBUG_FILE}"`,
     `mode="${mode}"`,
     "service=$1",
     "shift",
     "cmd=${1:-status}",
     "write_ini() {",
+    '  mkdir -p "${ini%/*}"',
     `  printf "xdebug.mode=%s\nxdebug.client_host=%s\nxdebug.client_port=%s\n" "$1" "${PHP_XDEBUG_CLIENT_HOST}" "${String(PHP_XDEBUG_PORT)}" > "$ini"`,
     "}",
     `reload() { ${reload}; }`,

@@ -414,7 +414,7 @@ If a value doesn't change after a restart, look for a later override. Run `lando
     </Step>
   </Scenario>
 
-  <Scenario id="own-image-live" layer="e2e" timeout={600000} platforms={["linux"]} render={false} reason="A service built from its own Alpine Dockerfile, which sets PHP_INI_SCAN_DIR for its own ini directory, gets ini and configFiles.php over the image's values, keeps the image's other values, and sends mail() to Mailpit">
+  <Scenario id="own-image-live" layer="e2e" timeout={600000} platforms={["linux"]} render={false} reason="A service built from its own Alpine Dockerfile, which sets PHP_INI_SCAN_DIR for its own ini directory, gets ini and configFiles.php over the image's values, keeps the image's other values, and sends mail() to Mailpit. The image has no Xdebug, so lando xdebug off reports that, and its setting still wins over configFiles.php">
     <Step name="start">
       <UseFixture name="own-image" />
       <Run command="lando start" />
@@ -423,6 +423,11 @@ If a value doesn't change after a restart, look for a later override. Run `lando
       <Verify command={`lando exec appserver -- php -r 'echo ini_get("memory_limit"), " ", ini_get("default_socket_timeout"), " ", ini_get("user_agent"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)222M 33 from-image\\r?\\n" } }} />
       <Verify command={`lando exec appserver -- php -r 'echo ini_get("memory_limit"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)222M\\r?\\n" } }} />
       <Verify command="lando exec appserver -- php --ini" expect={{ stdout: { regex: "/etc/acme/php/acme\\.ini[\\s\\S]*/usr/local/share/lando/php/zz-config-files\\.ini[\\s\\S]*/usr/local/share/lando/php/zz-lando-mailpit\\.ini[\\s\\S]*/usr/local/share/lando/php/zzz-landofile\\.ini" } }} />
+    </Step>
+    <Step name="xdebug-switch">
+      <Verify command={`lando exec appserver -- php -r 'echo "[", get_cfg_var("xdebug.mode"), "]", PHP_EOL;'`} expect={{ stdout: { regex: "\\[develop\\]" } }} />
+      <Run command="lando xdebug off" expectExit={1} />
+      <Verify command={`lando exec appserver -- php -r 'echo "[", get_cfg_var("xdebug.mode"), "]", PHP_EOL;'`} expect={{ stdout: { regex: "\\[\\]" } }} />
     </Step>
     <Step name="cleared-environment">
       <Verify command={`lando exec appserver -- env -i /usr/local/bin/php -r 'echo ini_get("memory_limit"), " ", ini_get("user_agent"), "|", PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)128M \\|\\r?\\n" } }} />
