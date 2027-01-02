@@ -7,13 +7,14 @@ import { type UninstallResult, UninstallResultSchema, uninstall } from "@lando/e
 import { HostMaintenanceRegistry } from "@lando/engine/runtime/host-maintenance";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { HostChangeId } from "@lando/sdk/schema";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 import { metaUninstallSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { buildUninstallSummary, formatUninstallResult } from "../../src/cli/commands/uninstall.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 
-test("uninstall machine output retains owned classification for manual contributions and blocked roots", async () => {
+test("uninstall machine output retains the selected undo id and owned classification after ownership loss", async () => {
   const completion = metaUninstallSpec.completion;
   if (completion === undefined) throw new Error("Uninstall requires a completion handler");
   const root = mkdtempSync(join(tmpdir(), "lando-uninstall-output-"));
@@ -21,21 +22,37 @@ test("uninstall machine output retains owned classification for manual contribut
   mkdirSync(data);
   const io = createBufferedRendererIO();
   let exitCode = 0;
+  const undoId = "test:trust-browsers";
   const registry = Layer.succeed(HostMaintenanceRegistry, {
     maintainers: [
       {
         id: "fixture",
         pluginId: "@lando/test",
         uninstall: {
+          undoSteps: ["trust-browsers"],
           plan: () =>
             Effect.succeed([
               {
-                id: "helper",
+                id: "trust-browsers",
                 label: "helper",
                 target: join(root, "helper"),
                 status: "owned",
                 destructive: true,
                 detail: "owned helper",
+                change: {
+                  id: HostChangeId.make("test:trust-browsers"),
+                  owner: "@lando/test",
+                  stage: "ca",
+                  summary: "Undo browser trust",
+                  reason: "Remove this installation's browser trust",
+                  consent: "separate",
+                  persistent: false,
+                  requirement: "recommended",
+                  steps: [
+                    { id: "undo", summary: "Undo", argv: ["certutil"], privileged: false, when: "always" },
+                  ],
+                  undo: { _tag: "none", detail: "Nothing further to undo." },
+                },
               },
             ]),
           execute: () => Effect.succeed({ outcome: "manual", detail: "ownership changed" }),
@@ -46,7 +63,7 @@ test("uninstall machine output retains owned classification for manual contribut
   try {
     await runWithRendererHandling(
       metaUninstallSpec.run({
-        flags: { yes: true, purge: true },
+        flags: { yes: true, purge: true, undo: [undoId] },
         _userDataRoot: data,
         _userCacheRoot: join(root, "cache"),
         _userConfRoot: join(root, "config"),
@@ -80,7 +97,7 @@ test("uninstall machine output retains owned classification for manual contribut
     expect(envelope.ok).toBe(false);
     expect(exitCode).toBe(1);
     expect(envelope.result.failed).toBe(true);
-    expect(envelope.result.steps.find((step) => step.id === "fixture:helper")).toMatchObject({
+    expect(envelope.result.steps.find((step) => step.id === undoId)).toMatchObject({
       status: "owned",
       outcome: "manual",
       detail: "ownership changed",

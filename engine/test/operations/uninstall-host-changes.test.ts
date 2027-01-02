@@ -5,7 +5,6 @@ import {
   HostChangeFailedError,
   PrivilegeCredentialsRequiredError,
   UninstallUndoNeedsPurgeError,
-  UninstallUndoUnavailableError,
   UninstallUndoUnknownError,
 } from "@lando/sdk/errors";
 import type { HostMaintenanceContribution } from "@lando/sdk/plugins";
@@ -27,7 +26,6 @@ import { type UninstallOptions, uninstall } from "../../src/operations/uninstall
 import {
   gateContributedUndo,
   planUnlistedReceiptSteps,
-  validateUndoSelection,
 } from "../../src/operations/uninstall-host-changes.ts";
 import { HostMaintenanceRegistry } from "../../src/runtime/host-maintenance.ts";
 import { makeUninstallRoots, sandboxUninstallOptions } from "./uninstall-support.ts";
@@ -153,28 +151,6 @@ describe("consent for a maintainer's recorded undo", () => {
       "owned",
     );
   });
-
-  test("--undo naming a change Lando did not record fails and lists the ones it can undo", async () => {
-    const error = failureOf(
-      await Effect.runPromiseExit(validateUndoSelection([LINGER], ["provider-test:nope"], "purge")),
-    );
-
-    expect(error).toBeInstanceOf(UninstallUndoUnknownError);
-    expect(error).toMatchObject({ unknown: ["provider-test:nope"], known: ["provider-test:enable-linger"] });
-  });
-
-  test("--undo without --purge refuses, naming --purge, because --keep-data keeps every change", async () => {
-    const error = failureOf(
-      await Effect.runPromiseExit(
-        validateUndoSelection([LINGER], ["provider-test:enable-linger"], "keep-data"),
-      ),
-    );
-
-    expect(error).toBeInstanceOf(UninstallUndoNeedsPurgeError);
-    expect(Reflect.get(Object(error), "remediation")).toContain(
-      "`--purge --undo provider-test:enable-linger`",
-    );
-  });
 });
 
 describe("receipts no maintainer lists", () => {
@@ -236,6 +212,7 @@ describe("undoing recorded host changes", () => {
     if (!Exit.isSuccess(exit)) throw new Error("expected uninstall to finish");
     expect(seen.flat().map(({ id }) => String(id))).toEqual(["provider-test:enable-linger"]);
     expect(exit.value.steps.find(({ id }) => id === "provider-test:enable-linger")).toMatchObject({
+      status: "owned",
       outcome: "completed",
     });
     expect(elevated).toEqual(["/usr/bin/loginctl disable-linger dev"]);
@@ -264,7 +241,9 @@ describe("undoing recorded host changes", () => {
       undo: ["all"],
     });
 
-    expect(failureOf(exit)).toBeInstanceOf(UninstallUndoNeedsPurgeError);
+    const error = failureOf(exit);
+    expect(error).toBeInstanceOf(UninstallUndoNeedsPurgeError);
+    expect(error).toMatchObject({ undo: ["all"] });
     expect(elevated).toEqual([]);
     expect(existsSync(roots.userDataRoot)).toBe(true);
   });
@@ -307,14 +286,6 @@ describe("undoing recorded host changes", () => {
       expect(step?.detail).not.toContain("abc123");
     });
 
-    test("--undo is refused with that reason before anything changes", async () => {
-      const { exit, elevated, roots } = await purge(unreadable, { undo: ["all"] });
-
-      expect(failureOf(exit)).toBeInstanceOf(UninstallUndoUnavailableError);
-      expect(elevated).toEqual([]);
-      expect(existsSync(roots.userDataRoot)).toBe(true);
-    });
-
     test("--purge still removes the data root that holds the unreadable record", async () => {
       const { exit, roots } = await purge(unreadable);
 
@@ -326,7 +297,9 @@ describe("undoing recorded host changes", () => {
   test("an unknown --undo id refuses before anything changes", async () => {
     const { exit, elevated, roots } = await purge(await seeded(LINGER), { undo: ["provider-test:nope"] });
 
-    expect(failureOf(exit)).toBeInstanceOf(UninstallUndoUnknownError);
+    const error = failureOf(exit);
+    expect(error).toBeInstanceOf(UninstallUndoUnknownError);
+    expect(error).toMatchObject({ unknown: ["provider-test:nope"], known: ["provider-test:enable-linger"] });
     expect(elevated).toEqual([]);
     expect(existsSync(roots.userDataRoot)).toBe(true);
   });

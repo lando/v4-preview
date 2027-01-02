@@ -33,12 +33,14 @@ export type UninstallPlanStep = typeof UninstallPlanStep.Type;
 
 export const HostUninstallStep = Schema.Struct({
   ...plannedFields,
+  id: Schema.String.annotate({
+    description: "Local step id; list it in undoSteps to declare a receipt-independent undo.",
+  }),
   status: HostUninstallStepStatus,
   preserveOnKeepData: Schema.optionalKey(Schema.Boolean),
   change: Schema.optionalKey(
     HostChange.annotate({
-      description:
-        "The privileged undo the step runs, with its exact commands. Its consent decides whether `--purge` runs it: a `separate` one runs only when `--undo` names it.",
+      description: "The undo with its exact commands, when the maintainer can name commands to run.",
     }),
   ),
   receiptId: Schema.optionalKey(

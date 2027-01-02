@@ -5,6 +5,7 @@ import {
   groupClaimsByEngine,
 } from "@lando/container-runtime/purge-placement";
 import { type UninstallResult, type UninstallStepStatus, plural } from "@lando/engine/operations/uninstall";
+import { shellArg } from "@lando/paths/shell-quote";
 import { type UiDocument, type UiRow, type UiTone, uiCallout, uiRows, uiSection } from "@lando/sdk/ui";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
 
@@ -167,30 +168,31 @@ const unattributableNextStep = (result: UninstallResult): string | undefined => 
   return `To drop ${records.length === 1 ? "that record" : "those records"}, ${commands.join("; ")}; then rerun the purge.`;
 };
 
-const forgetNextStep = (result: UninstallResult): string | undefined => {
+const forgetNextStep = (result: UninstallResult, undoFlags: string): string | undefined => {
   const groups = groupClaimsByEngine(result.unverifiedEngines ?? []);
   if (groups.length === 0) return undefined;
   const endpoints = [...new Set(groups.map((group) => group.endpoint))].join(", ");
   const command = forgetCommand(groups.map((group) => group.id));
-  return `Reconnect to ${endpoints} and retry, or forget those records with \`${command}\`; Lando then removes nothing from that engine.`;
+  return `Reconnect to ${endpoints} and retry, or forget those records with \`${command}${undoFlags}\`; Lando then removes nothing from that engine.`;
 };
 
-const executeCommand = (result: UninstallResult): string => {
+const executeCommand = (result: UninstallResult, undoFlags: string): string => {
   if (result.mode !== "purge") return "lando uninstall --keep-data --yes";
   const ids = (result.unverifiedEngines ?? []).map((claim) => claim.id);
-  return ids.length === 0 ? "lando uninstall --purge --yes" : forgetCommand(ids);
+  return `${ids.length === 0 ? "lando uninstall --purge --yes" : forgetCommand(ids)}${undoFlags}`;
 };
 
-const uninstallNextSteps = (result: UninstallResult): ReadonlyArray<string> => {
+const uninstallNextSteps = (result: UninstallResult, undo: readonly string[]): ReadonlyArray<string> => {
+  const undoFlags = undo.map((id) => ` --undo ${shellArg(id)}`).join("");
   if (result.refused) {
-    const forget = forgetNextStep(result);
+    const forget = forgetNextStep(result, undoFlags);
     return [
-      `Rerun \`${executeCommand(result)}\` after reviewing this plan.`,
+      `Rerun \`${executeCommand(result, undoFlags)}\` after reviewing this plan.`,
       ...(forget === undefined ? [] : [forget]),
     ];
   }
   if (result.dryRun || result.failed) {
-    const forget = forgetNextStep(result);
+    const forget = forgetNextStep(result, undoFlags);
     const unattributable = unattributableNextStep(result);
     const steps = [
       ...(forget === undefined ? [] : [forget]),
@@ -206,7 +208,7 @@ const uninstallNextSteps = (result: UninstallResult): ReadonlyArray<string> => {
   return ["removed allowed Lando-owned uninstall targets."];
 };
 
-export const buildUninstallSummary = (result: UninstallResult): UiDocument => {
+export const buildUninstallSummary = (result: UninstallResult, undo: readonly string[] = []): UiDocument => {
   const engines = result.engines ?? [];
   return {
     title: "Uninstall plan",
@@ -287,12 +289,12 @@ export const buildUninstallSummary = (result: UninstallResult): UiDocument => {
             ]),
           ]),
     ],
-    nextSteps: [...uninstallNextSteps(result)],
+    nextSteps: [...uninstallNextSteps(result, undo)],
     ...(result.steps.length === 0 ? {} : { footer: plural(result.steps.length, "target") }),
   };
 };
 
-export const formatUninstallResult = (result: UninstallResult): string => {
+export const formatUninstallResult = (result: UninstallResult, undo: readonly string[] = []): string => {
   const engines = result.engines ?? [];
   const heading = result.refused
     ? "uninstall refused: destructive execution requires --yes\nuninstall plan"
@@ -323,7 +325,7 @@ export const formatUninstallResult = (result: UninstallResult): string => {
     ...engineLines,
     ...unverified,
     ...unattributable,
-    ...uninstallNextSteps(result),
+    ...uninstallNextSteps(result, undo),
   ].join("\n");
 };
 
@@ -333,7 +335,8 @@ export const renderUninstallResult = (
   setExitCode: (code: number) => void = (code) => {
     process.exitCode = code;
   },
+  undo?: readonly string[],
 ): string => {
   if (result.refused || result.failed) setExitCode(1);
-  return renderUiResult(buildUninstallSummary(result), ctx, () => formatUninstallResult(result));
+  return renderUiResult(buildUninstallSummary(result, undo), ctx, () => formatUninstallResult(result, undo));
 };

@@ -27,7 +27,7 @@ import { makeNssWriter } from "./nss-writer.ts";
 import { INSTALL_TRUST_REMEDIATION } from "./system-trust.ts";
 
 /** The nickname `mkcert -install` gives the root: its serial number in decimal. */
-const mkcertNickname = (root: string): string => {
+export const mkcertNickname = (root: string): string => {
   const serial = parseCertificate(root)?.serialNumber;
   return serial === undefined ? "mkcert development CA" : `mkcert development CA ${BigInt(`0x${serial}`)}`;
 };

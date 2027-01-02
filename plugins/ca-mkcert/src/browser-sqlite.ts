@@ -32,8 +32,12 @@ export const readBrowserSqlite = <A>(path: string, read: (db: Database) => A): A
     closeSync(fd);
   }
   const walPresent = regularFile(`${path}-wal`);
-  regularFile(`${path}-shm`);
+  const shmPresent = regularFile(`${path}-shm`);
   regularFile(`${path}-journal`);
+  if (walPresent && !shmPresent) {
+    // SQLITE_OPEN_READONLY can still create the shared-memory file for an existing WAL.
+    throw new BrowserDatabaseError("The database has a WAL but no shared-memory file");
+  }
   // SQLite otherwise creates -wal and -shm for a closed WAL database, even with READONLY.
   const immutable = header[0] === 2 && header[1] === 2 && !walPresent;
   using db = immutable

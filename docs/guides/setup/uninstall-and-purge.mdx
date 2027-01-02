@@ -146,7 +146,7 @@ lando uninstall --purge --undo provider-lando:enable-linger --dry-run
 lando uninstall --purge --undo provider-lando:enable-linger --yes
 ```
 
-Uninstall asks for administrator access once, before the first step, when a step it will run needs it. Without a terminal it stops with `PrivilegeCredentialsRequiredError` before it changes anything; see [When setup needs administrator access](../install/path-and-setup.mdx#when-setup-needs-administrator-access). An `--undo` name Lando has no record of stops with `UninstallUndoUnknownError`, which lists the names it can undo. If Lando cannot read its record of these changes, for example because the file is damaged, uninstall still runs: the plan says which file it could not read and why, it undoes nothing it recorded, `--undo` stops with `UninstallUndoUnavailableError`, and `--purge` removes the file with the rest of the data root. If an undo command fails, Lando keeps its record and the data root, so you can fix the problem and run the same command again.
+Uninstall asks for administrator access once, before the first step, when a step it will run needs it. Without a terminal it stops with `PrivilegeCredentialsRequiredError` before it changes anything; see [When setup needs administrator access](../install/path-and-setup.mdx#when-setup-needs-administrator-access). An `--undo` name Lando cannot find stops with `UninstallUndoUnknownError`, which lists the names it can undo. If Lando cannot read its system-change receipts, the plan says which file it could not read and why. `--undo all` and undo names that need those receipts stop with `UninstallUndoUnavailableError`. `--undo ca-mkcert:trust-browsers` still works, because it uses a separate record. Purge without an undo still removes the unreadable file. If an undo command fails, Lando keeps its record and the data root, so you can fix the problem and run the same command again.
 
 Changes made before Lando kept these records are not listed this way. If `/etc/systemd/system/user@.service.d/delegate.conf` exists without a record, uninstall leaves it and tells you how to remove it:
 
@@ -159,17 +159,46 @@ If lingering was enabled without a record and nothing else needs a user manager 
 
 ## Remove the local CA
 
-Uninstall leaves the local CA that `lando setup` created in place and trusted, in both `--keep-data` and `--purge`. Every Lando installation on this machine shares that CA, and so does `mkcert` if you use it directly, so uninstalling one installation can't tell whether anything else still needs it. The one exception is the system-store entry setup itself wrote: `--purge --undo ca-mkcert:trust-system-store` removes it while it still holds the certificate setup recorded. Every other Lando installation on this machine then needs `lando setup` again to trust the CA.
+Uninstall keeps the local CA that `lando setup` created, and keeps it trusted, in both `--keep-data` and `--purge`. Every Lando installation on this machine shares that CA, and so does `mkcert` if you use it directly, so one uninstall can't tell whether something else still needs it.
 
-If the shared mkcert directory (`CAROOT`) sits inside a directory purge would delete, purge keeps that directory and deletes the rest. The dry run names the path it will keep. Uninstall still finishes, including removal of the CLI. `CAROOT` stays because other tools and other Lando installs on this machine may use it. Keep `rootCA-key.pem` private. If purge cannot tell whether a protected path is inside a directory it would delete, it stops and leaves the CLI in place so you can fix access and run it again.
+Lando removes only the trust entries it recorded adding, and only when you name them with `--purge --undo` or pass `--undo all`:
 
-The plan lists the CA as a manual step in both modes. It gives you the fingerprint, the directory that holds the CA and its private key, and removal instructions for the trust stores Lando knows about. For browser certificate databases, it prints a removal command only when it finds the CA and can name the entry safely. Those commands require NSS's `certutil`. If Lando can't read a database, it tells you why. Remove the CA yourself from any other store where you added it. None of the commands needs Lando, so they still work after `--purge`. Preview them with:
+- `ca-mkcert:trust-system-store` removes the system-store entry setup wrote, while it still holds the certificate setup recorded.
+- `ca-mkcert:trust-browsers` removes the CA from Linux browser certificate databases. See [Remove the CA from Linux browsers](#remove-the-ca-from-linux-browsers).
+
+After either one, every other Lando installation on this machine needs `lando setup` again to trust the CA.
+
+The rest is yours to remove. The plan lists the CA as a manual step in both modes. It gives the fingerprint, the shared mkcert directory (`CAROOT`) that holds the CA and its private key, and a removal command for each trust store Lando knows about. A browser certificate database gets a command only where Lando finds the CA and can name the entry safely, and those commands need NSS's `certutil`. A database Lando can't read is listed with the reason. Remove the CA yourself from any other store where you added it. None of the commands needs Lando, so they still work after `--purge`. Preview them with:
 
 ```sh
 lando uninstall --purge --dry-run
 ```
 
 Run them after you've uninstalled every Lando installation that uses the CA. Then delete the directory the step names, unless another tool uses it.
+
+Purge never deletes `CAROOT`. If it sits inside a directory purge would delete, purge keeps it and deletes the rest. The dry run names the path it will keep, and uninstall still finishes, including removal of the CLI. Keep `rootCA-key.pem` private. If purge can't tell whether a protected path is inside a directory it would delete, it stops and leaves the CLI in place so you can fix access and run it again.
+
+### Remove the CA from Linux browsers
+
+On Linux, setup and `lando start` record each browser certificate database they add the CA to, along with the certificate they added. To remove those entries while you purge, close your browsers and run:
+
+```sh
+lando uninstall --purge --undo ca-mkcert:trust-browsers --yes
+```
+
+`--undo all` includes this step. Plain `--purge` and `--keep-data` leave browser trust alone. With `--keep-data`, the plan names the undo command instead of listing removal commands for entries Lando can undo. The step needs no administrator access and never touches `CAROOT`.
+
+Lando removes an entry only when it recorded adding the CA to that database and the database still holds that same certificate under the nickname Lando gave it. This works even if you deleted `CAROOT` or replaced the CA. The browser step leaves entries you imported or renamed alone. For the current CA, see the manual local CA step for those entries.
+
+Run the same command with `--dry-run` instead of `--yes` first. The step reads one of three ways:
+
+- `skipped`: Lando has no record, or the trust is already gone. Purge continues, so repeating the command after a successful removal is safe.
+- `owned`: Lando will remove the CA from the browsers it names. The step also names anything in the way, such as a locked database or a missing `certutil`.
+- `manual`: Lando can't read its record. It removes nothing from your browsers and the purge finishes. Use the commands in the manual local CA step, or remove the CA in your browser's certificate settings.
+
+Without `--undo`, a step with trust to remove is also `manual`. It gives the undo command, and a command to remove each entry yourself where Lando can name it safely.
+
+A purge that selects a blocked step fails. So does one where a removal fails. Lando still tries every other database, then keeps the data root and the record for a retry. Close the browser or install `certutil` and rerun with `--purge --undo ca-mkcert:trust-browsers`, or leave that undo out to finish the purge without removing browser trust.
 
 ## Shell profile entries
 

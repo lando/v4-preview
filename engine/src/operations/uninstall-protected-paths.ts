@@ -2,9 +2,9 @@ import { lstat, readdir, realpath, rm, rmdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { isPathWithin } from "@lando/paths";
 import { UninstallProtectedPathError, isErrnoCode } from "@lando/sdk/errors";
-import type { HostUninstallInput } from "@lando/sdk/plugins";
 import { Effect, Exit } from "effect";
 import type { HostMaintenanceRegistryShape } from "../runtime/host-maintenance.ts";
+import { type UninstallMaintenanceInput, hostUninstallInput } from "./uninstall-contributions.ts";
 
 const unresolved = (message: string, remediation: string) =>
   new UninstallProtectedPathError({
@@ -91,7 +91,7 @@ export const removeExcept = async (
 
 export const makePurgePathGuard = (
   registry: HostMaintenanceRegistryShape | undefined,
-  input: HostUninstallInput,
+  input: UninstallMaintenanceInput,
   options: {
     readonly gitProtection: { readonly path: string; readonly kind: "file" | "unknown" } | undefined;
     readonly preservedPaths: readonly string[];
@@ -106,10 +106,7 @@ export const makePurgePathGuard = (
           {
             id: maintainer.id,
             read,
-            input: {
-              ...input,
-              receipts: input.receipts.filter(({ owner }) => owner === maintainer.pluginId),
-            },
+            input: hostUninstallInput(input, maintainer.pluginId, "read"),
           },
         ];
   });
@@ -126,7 +123,7 @@ export const makePurgePathGuard = (
         const canonical = await resolvePath(gitProtection.path);
         if (canonical !== undefined) {
           if (gitProtection.kind === "unknown") {
-            const data = await resolvePath(input.userDataRoot);
+            const data = await resolvePath(input.state.paths.roots.userDataRoot);
             if (data !== undefined && isPathWithin(canonical, data)) {
               throw unresolved(
                 "Git's global ignore file is unknown and Lando configuration and data share a directory.",

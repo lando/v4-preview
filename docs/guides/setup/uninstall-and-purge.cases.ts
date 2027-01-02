@@ -44,4 +44,44 @@ export const cases: readonly GuideCase[] = [
         });
       }),
   },
+  {
+    id: "browser-undo-without-record",
+    reason: "Naming the browser trust undo must preview cleanly when Lando recorded no browser change.",
+    tags: ["uninstall"],
+    layer: "scenario",
+    platforms: ["linux"],
+    run: (context) =>
+      Effect.gen(function* () {
+        const child = yield* context.startCli(
+          "lando uninstall --purge --undo ca-mkcert:trust-browsers --dry-run --format=json",
+        );
+        const result = yield* child.result;
+        expect(result.exitCode, result.stderr).toBe(0);
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          result: {
+            dryRun: true,
+            steps: expect.arrayContaining([
+              expect.objectContaining({ id: "ca-mkcert:trust-browsers", status: "skipped" }),
+            ]),
+          },
+        });
+      }),
+  },
+  {
+    id: "browser-undo-rerun",
+    reason: "A declined purge must not suggest a rerun that drops the requested trust removal.",
+    tags: ["uninstall"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const child = yield* context.startCli(
+          "lando uninstall --purge --undo ca-mkcert:trust-browsers --undo all --format=text --renderer=plain",
+        );
+        const result = yield* child.result;
+        expect(result.exitCode).toBe(1);
+        expect(`${result.stdout}\n${result.stderr}`).toContain(
+          "lando uninstall --purge --yes --undo ca-mkcert:trust-browsers --undo all",
+        );
+      }),
+  },
 ];

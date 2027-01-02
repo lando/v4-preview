@@ -65,7 +65,7 @@ export const decideHostChange = (
 };
 
 /** `@lando/provider-lando` -> `provider-lando`; `@lando/core` -> `core`. */
-const hostChangeOwnerName = (owner: string): string => owner.slice(owner.lastIndexOf("/") + 1);
+export const hostChangeOwnerName = (owner: string): string => owner.slice(owner.lastIndexOf("/") + 1);
 
 export const hostChangeContractError = (change: Pick<HostChange, "id" | "owner">, detail: string) =>
   new HostChangeContractError({

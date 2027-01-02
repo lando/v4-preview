@@ -4,18 +4,21 @@ import { resolveManagedRuntimeTeardown } from "@lando/container-runtime/podman/m
 import { isPathWithin, normalizeHostPlatform } from "@lando/paths";
 import { UninstallRelocatedStorageError } from "@lando/sdk/errors";
 import type { HostChangeReceipt } from "@lando/sdk/schema";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Option, Result } from "effect";
 import { inspectUninstallStorage, relocatedStorageRefusalDetail } from "../install/relocated-storage-refusal";
 import type { HostMaintenanceRegistryShape } from "../runtime/host-maintenance";
 import { classifyManagedProviderMachine } from "../runtime/managed-provider-machine";
 import { inspectGitGlobalIgnore } from "../services/git-global-ignore.ts";
+import { CORE_VERSION } from "../version.ts";
 import type {
   PreparedUninstallCleanup,
   UninstallMode,
   UninstallOptions,
   UninstallPlanStep,
 } from "./uninstall";
-import { planHostUninstallContributions } from "./uninstall-contributions";
+import { type UninstallMaintenanceInput, planHostUninstallContributions } from "./uninstall-contributions";
 import { occupiedFallbackConfig } from "./uninstall-fallback";
 import { gitIgnoreUninstallStep } from "./uninstall-git-ignore.ts";
 import {
@@ -53,12 +56,20 @@ export const buildUninstallPlan = async (
   receipts: ReadonlyArray<HostChangeReceipt> = [],
   unreadableReceipts?: UnreadableReceipts,
 ): Promise<ReadonlyArray<UninstallPlanStep>> => {
+  const paths = uninstallPaths(options);
+  const privateFileAccess = await Effect.runPromise(
+    PrivateFileAccessService.pipe(Effect.provide(PrivateFileAccessService.layer)),
+  );
+  const state = {
+    paths,
+    privateFileAccess,
+    stateStore: makeStateStore({ roots: paths.roots, privateFileAccess, writer: CORE_VERSION }),
+  };
   const built = await buildUninstallPlanWithContributions(
-    { ...options, paths: uninstallPaths(options) },
+    { ...options, paths },
     mode,
-    platform,
+    { platform, receipts, state },
     hostMaintenanceRegistry,
-    receipts,
     unreadableReceipts,
   );
   return presentUninstallPlan(built);
@@ -66,12 +77,12 @@ export const buildUninstallPlan = async (
 
 export const buildUninstallPlanWithContributions = async (
   options: LocatedUninstall,
-  mode?: UninstallMode,
-  platform: ReturnType<typeof normalizeHostPlatform> = normalizeHostPlatform(),
-  hostMaintenanceRegistry: Option.Option<HostMaintenanceRegistryShape> = Option.none(),
-  receipts: ReadonlyArray<HostChangeReceipt> = [],
+  mode: UninstallMode | undefined,
+  maintenance: UninstallMaintenanceInput,
+  hostMaintenanceRegistry: Option.Option<HostMaintenanceRegistryShape>,
   unreadableReceipts?: UnreadableReceipts,
 ): Promise<UninstallPlanBuild> => {
+  const { platform, receipts } = maintenance;
   const { paths } = options;
   const { userDataRoot, userCacheRoot, userConfRoot } = paths.roots;
   const exists = options.exists ?? existsSync;
@@ -118,15 +129,10 @@ export const buildUninstallPlanWithContributions = async (
   const fallbackConfig = mode === "purge" ? occupiedFallbackConfig(options) : undefined;
   const checkProtectedPaths =
     mode === "purge"
-      ? makePurgePathGuard(
-          Option.getOrUndefined(hostMaintenanceRegistry),
-          {
-            platform,
-            userDataRoot,
-            receipts,
-          },
-          { gitProtection, preservedPaths: fallbackConfig?.paths ?? [] },
-        )
+      ? makePurgePathGuard(Option.getOrUndefined(hostMaintenanceRegistry), maintenance, {
+          gitProtection,
+          preservedPaths: fallbackConfig?.paths ?? [],
+        })
       : undefined;
   const recursiveTargets = new Map<string, readonly string[]>();
   const removalStep = (step: UninstallPlanStep, additionalTarget?: string): UninstallPlanStep => {
@@ -236,10 +242,8 @@ export const buildUninstallPlanWithContributions = async (
   const contributionPlan = await Effect.runPromise(
     Effect.result(
       planHostUninstallContributions(Option.getOrUndefined(hostMaintenanceRegistry), {
-        platform,
-        userDataRoot,
+        ...maintenance,
         ...(mode === undefined ? {} : { mode }),
-        receipts,
         undo: options.undo ?? [],
       }),
     ),

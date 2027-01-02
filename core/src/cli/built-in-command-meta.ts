@@ -2444,7 +2444,7 @@ const RAW_BUILT_IN_COMMAND_META = [
       }),
       undo: Flags.string({
         description:
-          "With --purge, also undo this recorded host change, such as provider-lando:enable-linger (repeatable; `all` for every one).",
+          "With --purge, also undo this host change, such as ca-mkcert:trust-browsers (repeatable; use --dry-run for ids or `all` to select every undo).",
         multiple: true,
       }),
       "forget-engine": Flags.string({

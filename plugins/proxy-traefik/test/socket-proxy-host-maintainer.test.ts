@@ -22,6 +22,7 @@ import {
 } from "../src/socket-proxy-helper.ts";
 import { makeSocketProxyHostMaintainer } from "../src/socket-proxy-host-maintainer.ts";
 import { buildInstallScript, buildUninstallScript } from "../src/socket-proxy-units.ts";
+import { makeAckStore } from "./observe-routes-fixture.ts";
 
 const sandbox = () => {
   const root = mkdtempSync(join(tmpdir(), "lando-helper-uninstall-"));
@@ -66,6 +67,7 @@ test.each([
         platform: "linux",
         userDataRoot: fixture.userDataRoot,
         receipts: [],
+        stateStore: makeAckStore([]),
       }),
     );
     expect(steps).toHaveLength(1);
@@ -84,7 +86,12 @@ test("omits the uninstall step outside Linux and WSL", async () => {
   });
   expect(
     await Effect.runPromise(
-      maintainer.uninstall.plan({ platform: "darwin", userDataRoot: "/unused", receipts: [] }),
+      maintainer.uninstall.plan({
+        platform: "darwin",
+        userDataRoot: "/unused",
+        receipts: [],
+        stateStore: makeAckStore([]),
+      }),
     ),
   ).toEqual([]);
 });
@@ -107,6 +114,7 @@ test.skipIf(process.platform === "win32")(
           platform: "linux",
           userDataRoot: fixture.userDataRoot,
           receipts: [],
+          stateStore: makeAckStore([]),
         }),
       );
       expect(step?.status).toBe("manual");
@@ -130,6 +138,7 @@ test.each(["owned", "foreign"])(
           platform: "linux",
           userDataRoot: fixture.userDataRoot,
           receipts: [],
+          stateStore: makeAckStore([]),
         }),
       );
       const step = steps[0];
@@ -140,6 +149,7 @@ test.each(["owned", "foreign"])(
           platform: "linux",
           userDataRoot: fixture.userDataRoot,
           receipts: [],
+          stateStore: makeAckStore([]),
           step,
           ...(kind === "foreign"
             ? {
@@ -252,6 +262,7 @@ test("maps unavailable flock to manual remediation through the maintainer", asyn
         platform: "linux",
         userDataRoot: fixture.userDataRoot,
         receipts: [],
+        stateStore: makeAckStore([]),
       }),
     );
     if (step === undefined) throw new Error("expected a helper step");
@@ -260,6 +271,7 @@ test("maps unavailable flock to manual remediation through the maintainer", asyn
         platform: "linux",
         userDataRoot: fixture.userDataRoot,
         receipts: [],
+        stateStore: makeAckStore([]),
         step,
         run: { run: () => Effect.succeed({ exitCode: 4, stdout: "", stderr: "flock unavailable" }) },
       }),
@@ -275,7 +287,12 @@ test("plans the owned helper's removal as one declared change and runs only that
   const fixture = sandbox();
   try {
     populate(fixture, realpathSync(fixture.userDataRoot));
-    const input = { platform: "linux", userDataRoot: fixture.userDataRoot, receipts: [] } as const;
+    const input = {
+      platform: "linux",
+      userDataRoot: fixture.userDataRoot,
+      receipts: [],
+      stateStore: makeAckStore([]),
+    } as const;
     const [step] = await Effect.runPromise(fixture.maintainer.uninstall.plan(input));
     if (step?.change === undefined) throw new Error("expected a planned removal");
     const ran: string[] = [];
@@ -307,7 +324,12 @@ test("a helper whose files changed after planning is not removed", async () => {
   const fixture = sandbox();
   try {
     populate(fixture, realpathSync(fixture.userDataRoot));
-    const input = { platform: "linux", userDataRoot: fixture.userDataRoot, receipts: [] } as const;
+    const input = {
+      platform: "linux",
+      userDataRoot: fixture.userDataRoot,
+      receipts: [],
+      stateStore: makeAckStore([]),
+    } as const;
     const [step] = await Effect.runPromise(fixture.maintainer.uninstall.plan(input));
     if (step === undefined) throw new Error("expected a helper step");
     const first = fixture.unitPaths[0];

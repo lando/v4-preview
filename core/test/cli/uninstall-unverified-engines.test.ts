@@ -99,9 +99,15 @@ test("an engine's rendered total counts each root once when one root has both cl
   ]);
 });
 
-test("a refused plan's next step keeps its mode, --yes, and the waivers it was reviewed with", () => {
-  const refused = formatUninstallResult(result({ refused: true, unverifiedEngines: claims, steps: [step] }));
-  expect(refused).toContain("lando uninstall --purge --yes --forget-engine 8b850293266d");
+test("both rerun commands keep every requested undo alongside the engine waiver", () => {
+  const refused = formatUninstallResult(result({ refused: true, unverifiedEngines: claims, steps: [step] }), [
+    "ca-mkcert:trust-browsers",
+    "ca-mkcert:trust-system-store",
+  ]);
+  const commands = [...refused.matchAll(/`(lando uninstall [^`]+)`/gu)].map(([, command]) => command);
+  const expected =
+    "lando uninstall --purge --yes --forget-engine 8b850293266d --undo ca-mkcert:trust-browsers --undo ca-mkcert:trust-system-store";
+  expect(commands).toEqual([expected, expected]);
   expect(refused).not.toMatch(/lando uninstall --yes\b/u);
 
   const keeping = formatUninstallResult(result({ refused: true, mode: "keep-data", steps: [step] }));

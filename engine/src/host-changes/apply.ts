@@ -127,7 +127,8 @@ export const hostChangeStepRunner = (
           args,
           ...(step.env === undefined ? {} : { env: step.env }),
           ...(stdin === undefined ? {} : { stdin }),
-          ...(step.timeoutMs === undefined ? {} : { timeoutMs: step.timeoutMs }),
+          // A timed shell step must stop its children too, not only the shell.
+          ...(step.timeoutMs === undefined ? {} : { timeoutMs: step.timeoutMs, capture: true }),
         })
         .pipe(Effect.catch((error) => Effect.succeed({ exitCode: 127, stdout: "", stderr: error.message })));
     }

@@ -15,7 +15,7 @@ import {
   MACOS_SYSTEM_KEYCHAIN,
   landoAnchorPath,
 } from "./system-trust.ts";
-import { quote } from "./uninstall-trust.ts";
+import { quote } from "./uninstall-command.ts";
 
 export const TRUST_SYSTEM_STORE = HostChangeId.make("ca-mkcert:trust-system-store");
 

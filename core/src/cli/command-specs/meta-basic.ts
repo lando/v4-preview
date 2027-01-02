@@ -418,17 +418,16 @@ export const metaUninstallSpec: LandoCommandSpec<UninstallResult, unknown, Priva
   run: (input) => uninstall(uninstallOptionsFromInput(input)),
   completion: (result) =>
     result.refused || result.failed ? { ok: false, exitCode: 1 } : { ok: true, exitCode: 0 },
-  render: (result, _input, ctx) => renderUninstallResult(result, ctx),
+  render: (result, input, ctx) =>
+    renderUninstallResult(result, ctx, undefined, stringArrayFlag(specFlagsOf(input), "undo")),
   prepareExecution: ({ input, context }) => {
     const modules = bundledPluginModules();
     const prepare = makePrepareUninstallCleanup(providerPurgeHooks(modules), undefined, undefined, {
       hostEnv: context.env,
     });
+    const options = uninstallOptionsFromInput(input, prepare);
     return Result.succeed({
-      operation: uninstall(
-        { ...uninstallOptionsFromInput(input, prepare), env: context.env },
-        context.coldConfig,
-      ),
+      operation: uninstall({ ...options, env: context.env }, context.coldConfig),
       runtime: Layer.mergeAll(
         PrivateFileAccessService.layer,
         // sudo may ask once, before the first step, only in a terminal run.
@@ -439,7 +438,8 @@ export const metaUninstallSpec: LandoCommandSpec<UninstallResult, unknown, Priva
         }).pipe(Layer.provideMerge(BunProcessRunner.layer)),
         makeHostMaintenanceRegistryLayer(modules),
       ),
-      render: (value, renderContext) => renderUninstallResult(value, renderContext, context.setExitCode),
+      render: (value, renderContext) =>
+        renderUninstallResult(value, renderContext, context.setExitCode, options.undo),
     });
   },
 };

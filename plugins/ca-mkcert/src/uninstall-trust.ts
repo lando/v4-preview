@@ -6,16 +6,14 @@
  * purge deletes. Planning only reads
  * files: the uninstall contract offers no subprocesses.
  *
- * The one entry Lando can prove it made is the system-store anchor its setup wrote, recorded as
- * `ca-mkcert:trust-system-store`. Uninstall offers to remove it (with `--purge --undo`) only while
- * the installed anchor's SHA-256 equals the digest setup recorded; otherwise the step is manual and
- * names the exact commands. `--keep-data` leaves it, since the apps it keeps still serve HTTPS.
+ * Uninstall offers to undo the trust Lando can prove it added: the setup-recorded system-store
+ * anchor and this CA's entries in recorded browser databases. `--keep-data` leaves both.
  */
-import { X509Certificate, createHash } from "node:crypto";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
-import { isErrnoCode } from "@lando/sdk/errors";
-import type { HostMaintenanceContribution } from "@lando/sdk/plugins";
+import { causeMessage, isErrnoCode } from "@lando/sdk/errors";
+import type { HostMaintenanceContribution, HostUninstallInput } from "@lando/sdk/plugins";
 import {
   type HostChangeReceipt,
   type HostChangeStep,
@@ -29,15 +27,17 @@ import { Effect } from "effect";
 
 import { mkcertCaRoot, protectedMkcertPaths } from "./caroot-location.ts";
 import { type HostEnv, locateBundles } from "./homebrew-trust.ts";
-import { SYSTEM_NSS_DATABASE, inventoryNssDatabases } from "./nss-databases.ts";
-import { inspectNssStore, nssDisplayText, usableNssLabel } from "./nss-store.ts";
+import { parseCertificate } from "./host-trust.ts";
+import { mkcertNickname } from "./nss-trust.ts";
 import {
   LANDO_ANCHOR_NAME,
   LINUX_ANCHOR_STORES,
   MACOS_STAGED_ROOT,
   MACOS_SYSTEM_KEYCHAIN,
 } from "./system-trust.ts";
+import { quote, runCommand as run } from "./uninstall-command.ts";
 import { javaKeystoreCommand } from "./uninstall-java.ts";
+import { BROWSER_UNDO_STEP, planNssRemoval, runBrowserUndo } from "./uninstall-nss.ts";
 
 export const LOCAL_CA_MAINTAINER_ID = "local-ca";
 export const LOCAL_CA_TRUST_STEP_ID = "trust";
@@ -54,84 +54,17 @@ export interface LocalCaHostAccess {
   readonly readText: (path: string) => string | undefined;
 }
 
-export interface LocalCaIdentity {
-  readonly serial: string;
+interface LocalCaIdentity {
   readonly nickname: string;
   readonly sha1: string;
   readonly sha256: string;
 }
-
-/** mkcert names trust entries after the decimal serial (`caUniqueName`). */
-export const localCaIdentity = (pem: string): LocalCaIdentity => {
-  const certificate = new X509Certificate(pem);
-  const serial = BigInt(`0x${certificate.serialNumber}`).toString(10);
-  return {
-    serial,
-    nickname: `mkcert development CA ${serial}`,
-    sha1: certificate.fingerprint.replaceAll(":", ""),
-    sha256: certificate.fingerprint256,
-  };
-};
-
-export const quote = (value: string): string =>
-  /^[\w@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
-
-const run = (command: string): string => `Run \`${command}\`.`;
 
 /** The host the plan describes. */
 interface Host {
   readonly platform: HostPlatform;
   readonly access: LocalCaHostAccess;
 }
-
-/**
- * Each user database is opened through a directory that links only its own files, because
- * NSS loads the modules a sandboxed browser can name in `pkcs11.txt`.
- */
-const nssRemoval = async ({ platform, access }: Host, pem: string): Promise<ReadonlyArray<string>> =>
-  (await inventoryNssDatabases(access.env, platform)).flatMap((database) => {
-    const store = inspectNssStore(database, pem);
-    const displayDir = nssDisplayText(database.dir);
-    switch (store.kind) {
-      case "absent":
-        return [];
-      case "unreadable":
-        return [`Lando could not inspect ${displayDir}: ${nssDisplayText(store.reason)}.`];
-      case "present": {
-        if (!usableNssLabel(store) || displayDir !== database.dir) {
-          return [
-            `Remove the local CA from ${displayDir} in your browser's certificate settings; Lando cannot safely name the entry in a command.`,
-          ];
-        }
-        const nickname = quote(store.label);
-        // `certutil -D` deletes one trust record. NSS still trusts a chain that includes the CA through
-        // a second one, so clear that one first.
-        const both = store.legacy !== "missing" && store.modern !== "missing";
-        const clearLegacy = (certutil: string, dir: string) =>
-          both ? `${certutil} -M -d ${dir} -n ${nickname} -t ,, && ` : "";
-        if (database.dir === SYSTEM_NSS_DATABASE) {
-          const dir = `sql:${database.dir}`;
-          return [
-            run(
-              `${clearLegacy("sudo env NSS_TRUST_TYPE=NSS certutil", dir)}sudo certutil -D -d ${dir} -n ${nickname}`,
-            ),
-          ];
-        }
-        // Keep Snap's `current` link: the user may run this after a refresh moved it to a new revision.
-        const cert = quote(posix.join(database.dir, "cert9.db"));
-        const key = quote(posix.join(database.dir, "key4.db"));
-        return [
-          run(
-            `(db=$(mktemp -d) && trap 'rm -r "$db"' EXIT && ln -s ${cert} "$db/cert9.db" && ln -s ${key} "$db/key4.db" && ${clearLegacy("NSS_TRUST_TYPE=NSS certutil", '"sql:$db"')}certutil -D -d "sql:$db" -n ${nickname})`,
-          ),
-        ];
-      }
-      default: {
-        const exhaustive: never = store;
-        return exhaustive;
-      }
-    }
-  });
 
 const systemStoreCommands = (
   { platform, access }: Host,
@@ -179,29 +112,72 @@ const systemStoreCommands = (
   }
 };
 
-const manualDetail = Effect.fnUntraced(function* (host: Host, caroot: string, pem: string) {
-  const finish = `Then delete ${caroot}, which holds the CA's private key, unless another tool uses it.`;
-  let ca: LocalCaIdentity;
-  try {
-    ca = localCaIdentity(pem);
-  } catch (cause) {
-    if (!(cause instanceof Error)) throw cause;
-    return `${posix.join(caroot, ROOT_FILE)} is not a readable certificate, so Lando cannot name its trust entries. Remove it from your trust stores with your OS tools. ${finish}`;
-  }
-  const nss = yield* Effect.promise(() => nssRemoval(host, pem));
-  const brew = (yield* Effect.promise(() => locateBundles(host.access.env, host.platform))).map(
-    ({ prefix }) => run(`${quote(posix.join(prefix, "bin", "brew"))} postinstall ca-certificates`),
+const planTrustSteps = Effect.fnUntraced(function* (input: HostUninstallInput, access: LocalCaHostAccess) {
+  const { platform } = input;
+  const caroot = mkcertCaRoot(platform, access.env);
+  const rootPath = caroot === undefined ? undefined : join(caroot, ROOT_FILE);
+  const read = yield* Effect.result(
+    Effect.try({
+      try: () => (rootPath === undefined ? undefined : access.readText(rootPath)),
+      catch: causeMessage,
+    }),
   );
-  const java = javaKeystoreCommand(host.platform, host.access, ca.nickname);
-  return [
-    `Lando leaves this local CA (SHA-256 ${ca.sha256}) trusted because every Lando installation on this machine and mkcert itself share it.`,
+  const pem = read._tag === "Success" ? read.success : undefined;
+  const certificate = pem === undefined ? undefined : parseCertificate(pem);
+  const { manual, browserStep } = yield* planNssRemoval(
+    input,
+    access,
+    certificate === undefined ? undefined : pem,
+  );
+  if (caroot === undefined) {
+    return [
+      browserStep,
+      step({ target: "mkcert CAROOT", status: "skipped", detail: "mkcert has no CA directory here." }),
+    ];
+  }
+  if (read._tag === "Failure") {
+    return [
+      browserStep,
+      step({
+        target: caroot,
+        status: "manual",
+        detail: `Lando could not read ${rootPath} (${read.failure}). Remove the local CA from your trust stores with your OS tools, then delete ${caroot} unless another tool uses it.`,
+      }),
+    ];
+  }
+  if (pem === undefined) {
+    return [browserStep, step({ target: caroot, status: "skipped", detail: `No local CA in ${caroot}.` })];
+  }
+  const finish = `Then delete ${caroot}, which holds the CA's private key, unless another tool uses it.`;
+  if (certificate === undefined) {
+    return [
+      browserStep,
+      step({
+        target: caroot,
+        status: "manual",
+        detail: `${posix.join(caroot, ROOT_FILE)} is not a readable certificate, so Lando cannot name its trust entries. Remove it from your trust stores with your OS tools. ${finish}`,
+      }),
+    ];
+  }
+  const ca = {
+    nickname: mkcertNickname(pem),
+    sha1: certificate.fingerprint.replaceAll(":", ""),
+    sha256: certificate.fingerprint256,
+  };
+  const brew = (yield* Effect.promise(() => locateBundles(access.env, platform))).map(({ prefix }) =>
+    run(`${quote(posix.join(prefix, "bin", "brew"))} postinstall ca-certificates`),
+  );
+  const java = javaKeystoreCommand(platform, access, ca.nickname);
+  const detail = [
+    `Lando keeps the local CA files (SHA-256 ${ca.sha256}) and any trust not selected for removal because other Lando installations and mkcert may use them.`,
     "After uninstalling every Lando installation, remove it from the trust stores Lando knows about with your OS tools:",
-    ...systemStoreCommands(host, caroot, ca),
-    ...nss,
+    ...systemStoreCommands({ platform, access }, caroot, ca),
+    ...manual,
     ...(java === undefined ? [] : [run(java)]),
     ...(brew.length === 0 ? [] : ["Once the system store no longer trusts it:", ...brew]),
     finish,
   ].join(" ");
+  return [browserStep, step({ target: caroot, status: "manual", detail })];
 });
 
 const step = (fields: Pick<HostUninstallStep, "target" | "status" | "detail">): HostUninstallStep => ({
@@ -209,31 +185,6 @@ const step = (fields: Pick<HostUninstallStep, "target" | "status" | "detail">): 
   label: "local CA trust",
   destructive: false,
   ...fields,
-});
-
-const planTrustStep = Effect.fnUntraced(function* (host: Host) {
-  const { platform, access } = host;
-  const caroot = mkcertCaRoot(platform, access.env);
-  if (caroot === undefined) {
-    return step({ target: "mkcert CAROOT", status: "skipped", detail: "mkcert has no CA directory here." });
-  }
-  const rootPath = join(caroot, ROOT_FILE);
-  let pem: string | undefined;
-  try {
-    pem = access.readText(rootPath);
-  } catch (cause) {
-    const reason = cause instanceof Error ? cause.message : String(cause);
-    return step({
-      target: caroot,
-      status: "manual",
-      detail: `Lando could not read ${rootPath} (${reason}). Remove the local CA from your trust stores with your OS tools, then delete ${caroot} unless another tool uses it.`,
-    });
-  }
-  if (pem === undefined) {
-    return step({ target: caroot, status: "skipped", detail: `No local CA in ${caroot}.` });
-  }
-  const detail = yield* manualDetail(host, caroot, pem);
-  return step({ target: caroot, status: "manual", detail });
 });
 
 /** Where setup put the trusted copy: the Linux anchor or the staged macOS copy. */
@@ -350,15 +301,19 @@ export const makeLocalCaHostMaintainer = (
   return {
     id: LOCAL_CA_MAINTAINER_ID,
     uninstall: {
+      undoSteps: [BROWSER_UNDO_STEP],
       protectedPaths: ({ platform }) => protectedMkcertPaths(platform, host.env),
-      plan: ({ platform, receipts }) =>
-        Effect.map(planTrustStep({ platform, access: host }), (planned) => {
-          const receipt = receipts.find(({ id }) => id === TRUST_SYSTEM_STORE_ID);
-          return receipt === undefined ? [planned] : [planAnchorStep(host, receipt), planned];
+      plan: (input) =>
+        Effect.map(planTrustSteps(input, host), (planned) => {
+          const receipt = input.receipts.find(({ id }) => id === TRUST_SYSTEM_STORE_ID);
+          return receipt === undefined ? planned : [planAnchorStep(host, receipt), ...planned];
         }),
-      // The CA-wide trust step is always manual or skipped; only the recorded anchor runs.
-      execute: ({ step: planned, receipts, run }) => {
-        const receipt = receipts.find(({ id }) => id === planned.receiptId);
+      execute: (input) => {
+        const { step: planned, run } = input;
+        if (planned.id === BROWSER_UNDO_STEP) {
+          return runBrowserUndo(input, host);
+        }
+        const receipt = input.receipts.find(({ id }) => id === planned.receiptId);
         if (planned.id === LOCAL_CA_ANCHOR_STEP_ID && receipt !== undefined) {
           return runAnchorUndo(host, receipt, planned, run);
         }

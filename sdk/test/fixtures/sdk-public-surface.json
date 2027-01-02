@@ -1,6 +1,13 @@
 {
   "applyActivationServicesSignature": "readonly activationServices?: readonly ServiceName[]",
   "hostMaintenanceTeardownSignature": "teardown?: (input: { readonly paths: HostRuntimePaths; readonly platform: HostPlatform; readonly stateStore: PluginStateStore; }) => Effect.Effect<HostTeardownResult, never>",
+  "hostMaintenanceUndoStepsSignature": "readonly undoSteps?: ReadonlyArray<string>",
+  "hostUninstallInputFields": [
+    "readonly platform: HostPlatform",
+    "readonly userDataRoot: string",
+    "readonly receipts: ReadonlyArray<HostChangeReceipt>",
+    "readonly stateStore: PluginStateStore"
+  ],
   "yamlMappingKeyTextSignature": "(key: string, indent: string, style?: \"quoted\" | \"flow\") => string",
   "routerContributionFields": [
     "capabilities",

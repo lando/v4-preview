@@ -11,7 +11,7 @@ import {
   causeMessage,
   isErrnoCode,
 } from "@lando/sdk/errors";
-import type { HostChangeReceipt, UninstallStepResult } from "@lando/sdk/schema";
+import type { UninstallStepResult } from "@lando/sdk/schema";
 import type { ProcessRunner } from "@lando/sdk/services";
 import type { holdExclusiveLandoUse } from "@lando/state-store/in-use-lock";
 import { type Context, Effect, type Option } from "effect";
@@ -26,6 +26,7 @@ import { teardownManagedProviderMachine } from "../runtime/managed-provider-mach
 import type { UninstallMode, UninstallOptions, UninstallPlanStep, UninstallResult } from "./uninstall";
 import {
   type ElevateCapability,
+  type UninstallMaintenanceInput,
   conflictResultStep,
   contributionBlocksUserDataRoot,
   executeHostUninstallContribution,
@@ -113,9 +114,9 @@ const foreignBinEntries = (
     .map((name) => ({ path: join(binDir, name), canonical: join(canonical, name), literal: true }));
 };
 
-/** What the uninstall entry resolved before execution: receipts, and the plan it already built. */
+/** What the uninstall entry resolved before execution: maintenance inputs, and the plan it already built. */
 interface UninstallExecution {
-  readonly receipts: ReadonlyArray<HostChangeReceipt>;
+  readonly maintenance: UninstallMaintenanceInput;
   readonly receiptStore?: HostChangeReceiptStore;
   readonly runner?: Context.Service.Shape<typeof ProcessRunner>;
   readonly planBuild?: UninstallPlanBuild;
@@ -168,9 +169,8 @@ export const executeUninstall = async (
       (await buildUninstallPlanWithContributions(
         options,
         mode,
-        platform,
+        execution.maintenance,
         hostMaintenanceRegistry,
-        execution.receipts,
       ));
   } catch (cause) {
     if (cause instanceof UninstallContributionConflictError) {
@@ -325,8 +325,6 @@ export const executeUninstall = async (
               });
         const result = await Effect.runPromise(
           executeHostUninstallContribution(contribution, {
-            platform,
-            userDataRoot,
             ...(run === undefined ? {} : { run }),
             ...(execution.receiptStore === undefined ? {} : { receipts: execution.receiptStore }),
           }),
