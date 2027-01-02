@@ -40,7 +40,7 @@ A denied quote is `refused` with its denial code and no capacity figures; `budge
 
 ## Ask only about what the project hasn't approved
 
-A local workspace can use the host access that its project had when the workspace was created, such as an outside mount, a secret file, or the SSH agent, for as long as the project's approval lasts. Lando applies this wherever it looks up a saved approval for the folder, so `lando start`, tooling, and one-off containers there get the same answer as `workspace:start`. An adapter has nothing to copy or confirm.
+A local workspace can use the host access that its project's configuration used when the workspace was created, such as an outside mount, a secret file, or the SSH agent, whenever that access is approved for the project. Lando applies this wherever it looks up a saved approval for the folder, so `lando start`, tooling, and one-off containers there get the same answer as `workspace:start`. An adapter has nothing to copy or confirm.
 
 - `HostApprovalRequiredError` lists only the items that still need an answer. Show those, and point a person at the host to `lando workspace:start <name>` in a terminal.
 - Host code, such as a TypeScript Landofile or a `:host` step, always needs the workspace's own approval. So does access that the workspace's Landofile adds or widens.

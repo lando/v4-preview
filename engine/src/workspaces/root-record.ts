@@ -1,5 +1,6 @@
 import { recheckGitWorktreePin } from "@lando/git/worktree-pin";
 import { Effect } from "effect";
+import { hasWorkspaceFolderName } from "./folder.ts";
 import { openWorkspaceTarget } from "./state.ts";
 
 /**
@@ -10,6 +11,8 @@ import { openWorkspaceTarget } from "./state.ts";
  */
 export const workspaceAtRoot = Effect.fnUntraced(
   function* (root: string) {
+    // Every project that needs an approval asks, and reading the ledger costs more as its history grows.
+    if (!hasWorkspaceFolderName(root)) return undefined;
     const state = yield* (yield* openWorkspaceTarget).get;
     const workspace = state?.workspaces.find(({ checkout }) => checkout?.root === root);
     if (workspace?.checkout === undefined) return undefined;

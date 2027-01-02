@@ -262,6 +262,16 @@ test("what runs on the host is asked about again, and alone", () =>
     ]);
   }));
 
+test("approving the project after a refused create is enough for the workspace too", () =>
+  withSharedMount(async (fixture) => {
+    await revoke(fixture, fixture.projectRoot);
+    expect(asked(await refusal(create(fixture, "later")))).toEqual(["bind-mount services web mounts 0"]);
+
+    await inTerminal(fixture, () => Effect.runPromise(plainStart(fixture, fixture.projectRoot)));
+    const { receipt } = await Effect.runPromise(start(fixture, "later"));
+    expect(receipt.workspace).toMatchObject({ state: "running", trust: "inherited" });
+  }));
+
 test("access that the project gave up before the workspace was created cannot be brought back", () =>
   withLocalFixture({ services, routes: false }, async (fixture) => {
     const shared = await outsideFolder(fixture);
