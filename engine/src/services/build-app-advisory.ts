@@ -3,9 +3,8 @@
  * start. They run before the build phase, outside its task tree and dependency gates, with their
  * output kept in the transcript only. A success is recorded like any app step, so it runs once
  * per container; a failure is reported only as the step's coded warning, and its failed receipt
- * makes the next start try again. A cleanly exited container has no work to do and gets no
- * receipt for skipped or interrupted steps. A build-results cache that cannot be read or written is
- * reported the same way: the step's bookkeeping never fails a start either.
+ * makes the next start try again. Skips for cleanly exited containers leave no receipt.
+ * A build-results cache that cannot be read or written also warns without failing startup.
  */
 import { mapFailures } from "@lando/sdk/command-result";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
@@ -108,10 +107,7 @@ export const runAdvisoryAppSteps = Effect.fnUntraced(function* (
       }
       // Only an exec that failed to finish can race with the container's exit. A command that
       // reported a failure of its own still needs its warning.
-      if (
-        result !== undefined &&
-        (result.providerFailure !== undefined || result.containerEnded !== undefined)
-      ) {
+      if (result?.providerFailure !== undefined || result?.containerEnded !== undefined) {
         const latest = yield* inspect(step.service);
         if (completed(latest) && (containerId === undefined || latest?.containerId === containerId))
           return undefined;
