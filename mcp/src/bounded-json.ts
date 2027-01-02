@@ -286,9 +286,16 @@ class BoundedJsonWriter {
     }
     if (typeof value === "string") {
       this.#assertBoundedInputString(value);
-      if (position !== "under-secret" && scope?.masksKnownSecretsOnly?.() === true)
-        this.#appendString(this.#projectString(value, this.#redactor.redactKnownBounded));
-      else this.#appendString(scope?.stringIsExempt(value) ? value : this.#projectString(value));
+      if (scope?.stringIsExempt(value)) {
+        this.#appendString(value);
+        return;
+      }
+      const redacted = this.#projectString(value);
+      this.#appendString(
+        redacted !== value && position !== "under-secret" && scope?.masksKnownSecretsOnly?.() === true
+          ? this.#projectString(value, this.#redactor.redactKnownBounded)
+          : redacted,
+      );
       return;
     }
     if (typeof value === "number") {

@@ -9,25 +9,25 @@ import {
 const maskedToken = JSON.stringify(REDACTED);
 
 /** A redactor that throws must not leak its input, so the whole string is masked instead. */
-const redactOrMask = (text: string, redact: (text: string) => string): string => {
+const redactOrMask = (text: string, redactor: Pick<Redactor, "redactString">): string => {
   try {
-    return redact(text);
+    return redactor.redactString(text);
   } catch {
     return REDACTED;
   }
 };
 
-const redactStringToken = (token: string, redactString: Redactor["redactString"]): string => {
+const redactStringToken = (token: string, redactor: Pick<Redactor, "redactString">): string => {
   try {
     const decoded: unknown = JSON.parse(token);
     if (typeof decoded !== "string") return maskedToken;
-    return JSON.stringify(redactString(decoded));
+    return JSON.stringify(redactOrMask(decoded, redactor));
   } catch {
     return maskedToken;
   }
 };
 
-const redactTokens = (json: string, redactString: Redactor["redactString"]): string => {
+const redactTokens = (json: string, redactor: Pick<Redactor, "redactString">): string => {
   const parts: string[] = [];
   let cursor = 0;
   let remaining = 0;
@@ -45,7 +45,7 @@ const redactTokens = (json: string, redactString: Redactor["redactString"]): str
     }
     if (cursor >= json.length) throw new Error("Expected a complete JSON string token.");
     cursor += 1;
-    parts.push(json.slice(remaining, start), redactStringToken(json.slice(start, cursor), redactString));
+    parts.push(json.slice(remaining, start), redactStringToken(json.slice(start, cursor), redactor));
     remaining = cursor;
   }
   parts.push(json.slice(remaining));
@@ -65,12 +65,11 @@ export const encodeRedactedJson = (
 ): string => {
   const json = JSON.stringify(value);
   if (json === undefined) throw new Error("Expected a JSON document.");
-  const redactString = (text: string): string => redactor.redactString(text);
-  if (policy === undefined) return redactTokens(json, redactString);
+  if (policy === undefined) return redactTokens(json, redactor);
   if (!json.includes('"')) return json;
-  const redact = (text: string): string => redactOrMask(text, redactString);
+  const redact = (text: string): string => redactOrMask(text, redactor);
   const { redactKnown } = redactor;
-  const known = redactKnown === undefined ? undefined : (text: string) => redactOrMask(text, redactKnown);
+  const known = redactKnown && ((text: string): string => redactOrMask(text, { redactString: redactKnown }));
   return JSON.stringify(redactValueWith(redact, isSecretFieldName, JSON.parse(json), policy, known));
 };
 

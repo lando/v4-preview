@@ -300,9 +300,15 @@ export const redactValueWith = (
   ): unknown => {
     if (current === null || current === undefined) return current;
     if (typeof current === "string") {
-      if (mode === "ordinary" && currentScope?.masksKnownSecretsOnly?.() === true)
-        return (redactKnown ?? redactString)(current);
-      return currentScope?.stringIsExempt(current) === true ? current : redactString(current);
+      if (currentScope?.stringIsExempt(current) === true) return current;
+      const redacted = redactString(current);
+      // Few strings change, so only those pay for the schema question.
+      return redacted !== current &&
+        mode === "ordinary" &&
+        redactKnown !== undefined &&
+        currentScope?.masksKnownSecretsOnly?.() === true
+        ? redactKnown(current)
+        : redacted;
     }
     if (typeof current === "number") return redactNumber(redactString, current, currentScope);
     if (typeof current !== "object") return current;
