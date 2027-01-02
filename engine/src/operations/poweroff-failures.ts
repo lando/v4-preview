@@ -109,10 +109,10 @@ export const providerInventoryFailure = (providerId: string, error: unknown) => 
   error,
 });
 
-export const unobservedRuntimeError = (providerId: ProviderId) =>
+export const unobservedRuntimeError = (providerId: ProviderId, retryCommand: string) =>
   new ProviderUnavailableError({
     providerId,
     operation: "getStatus",
     message: "The provider reported a running runtime but no runtime inventory was observed.",
-    remediation: "Restore provider access or stop its recorded apps explicitly, then retry `lando poweroff`.",
+    remediation: `Run \`lando doctor\` to check the provider, then retry \`${retryCommand}\`.`,
   });

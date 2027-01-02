@@ -35,7 +35,10 @@ const shellFailStdout = (carrier: ShellRedactionCarrier, script: string, env?: R
       shell.exec(`${script}; exit 7`, env === undefined ? undefined : { env }),
     ).pipe(
       Effect.flip,
-      Effect.map((error) => error.stdout ?? ""),
+      Effect.map((error) => {
+        if (error._tag !== "ShellExecError") throw error;
+        return error.stdout ?? "";
+      }),
     ),
   ).pipe(Effect.provide(shellLayer));
 

@@ -48,18 +48,14 @@ export const valueAtPath = (value: unknown, path: ValidationIssuePath): unknown 
   return current;
 };
 
-// A value under an inert field is data, so no expression-based repair applies to it.
-const expressionSiteValue = (value: unknown, path: ValidationIssuePath): unknown =>
-  inertLandofilePath(path) ? undefined : valueAtPath(value, path);
-
-// Text an expression produced is data too: only a value its author wrote as it stands gets the
-// literal-text repair.
-const literalSiteValue = (
+// Only interpret text that was authored at this site. Inert fields and generated text are data.
+const authoredSiteValue = (
   value: unknown,
   path: ValidationIssuePath,
   authoredValueAt: AuthoredValueAt | undefined,
 ): unknown => {
-  const effective = expressionSiteValue(value, path);
+  if (inertLandofilePath(path)) return undefined;
+  const effective = valueAtPath(value, path);
   return authoredValueAt === undefined || authoredValueAt(path) === effective ? effective : undefined;
 };
 
@@ -303,7 +299,7 @@ type AuthoredValueAt = (path: ValidationIssuePath) => unknown;
 const suggestionForLeaf = (
   issue: SchemaIssueLeaf,
   parsed: unknown,
-  authoredValueAt: AuthoredValueAt | undefined,
+  authoredSite: unknown,
 ): string | undefined => {
   const path = issue.path.map((segment) => (typeof segment === "number" ? segment : String(segment)));
   const repair = reasonSuggestion(issue, path, parsed);
@@ -332,8 +328,8 @@ const suggestionForLeaf = (
           ? "Remove the recipe line. If you want to scaffold from a recipe, `lando init` writes the recipe block."
           : undefined) ??
         issue.suggestion ??
-        bareShellParameterSuggestion(literalSiteValue(parsed, path, authoredValueAt), path) ??
-        planTimeTemplateSuggestion(expressionSiteValue(parsed, path)) ??
+        bareShellParameterSuggestion(authoredSite, path) ??
+        planTimeTemplateSuggestion(authoredSite) ??
         (issue.reason === "image.invalid-reference"
           ? 'Use a lowercase repository name with an optional :tag or @digest, such as "nginx:1.27" or "ghcr.io/org/app:latest".'
           : undefined) ??
@@ -386,8 +382,9 @@ export const landofileIssuesFromSchema = (
     const path = leaf.path.map((segment) => (typeof segment === "number" ? segment : String(segment)));
     const excluded = excludedVariantField(path);
     if (excluded !== undefined) return { path, ...forbiddenVariantKey(excluded) };
-    const deferred = deferredTemplateCause(leaf, expressionSiteValue(parsed, path));
-    const suggestion = deferred?.suggestion ?? suggestionForLeaf(leaf, parsed, options.authoredValueAt);
+    const site = authoredSiteValue(parsed, path, options.authoredValueAt);
+    const deferred = deferredTemplateCause(leaf, site);
+    const suggestion = deferred?.suggestion ?? suggestionForLeaf(leaf, parsed, site);
     const key = path.at(-1);
     const message =
       typeof key === "string" && leaf.reason === "environment.null-value"

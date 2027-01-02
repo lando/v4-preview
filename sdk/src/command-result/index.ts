@@ -36,6 +36,7 @@ export {
   type ProjectedFailure,
   annotateFailureContext,
   annotateFailureRole,
+  annotateWorkspaceReceipt,
   commandFailureCause,
   failureDefectCause,
   failureOutcomeFromCause,

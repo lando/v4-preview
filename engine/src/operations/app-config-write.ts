@@ -17,7 +17,9 @@ import { variantTarget } from "../config-write/variant-target.ts";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "../config-write/verbs.ts";
 import { type ValueType, writeValidationErrorFromIssues } from "../config-write/write-core.ts";
 import { findDiscoveredLandofilePath, loadLandofileLayers } from "../services/landofile-live.ts";
+import { setAppConfigBatch } from "./app-config-batch.ts";
 import { setOutcome, unsetOutcome } from "./app-config-effective.ts";
+import type { AppConfigResult } from "./app-config-result.ts";
 import { appConfigDocument, appConfigStore } from "./app-config-write-document.ts";
 import { warnSavedConfigFindings } from "./app-config-write-findings.ts";
 import { canonicalAppRoot } from "./app-root-identity.ts";
@@ -34,6 +36,8 @@ interface AppConfigKeyOptions {
 
 export interface AppConfigSetOptions extends AppConfigKeyOptions {
   readonly value?: string;
+  readonly batchSource?: string;
+  readonly redactValue?: boolean;
   readonly type?: ValueType;
 }
 
@@ -79,23 +83,49 @@ const warnMutationFindings = (
     readonly changed: boolean;
     readonly dryRun: boolean;
     readonly affectedPaths: readonly string[];
+    readonly changedPaths?: readonly string[] | undefined;
     readonly remainingIssues?: readonly ValidationIssue[] | undefined;
+    readonly redactValue?: boolean | undefined;
   },
 ) =>
   outcome.changed && !outcome.dryRun
     ? warnSavedConfigFindings({
         root,
         file,
-        changedPaths: outcome.affectedPaths,
+        changedPaths: outcome.changedPaths ?? outcome.affectedPaths,
         reported: outcome.remainingIssues ?? [],
+        redactValue: outcome.redactValue,
       })
     : Effect.void;
 
 export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppConfigSetOptions) {
+  if (options.batchSource !== undefined) {
+    if (
+      options.key !== undefined ||
+      options.path !== undefined ||
+      options.value !== undefined ||
+      options.type !== undefined
+    )
+      return yield* Effect.fail(
+        new LandofileWriteValidationError({
+          file: "",
+          message: "A batch cannot also set a single value.",
+          issues: [validationIssue([], "Conflicting set inputs.")],
+          remediation: "Pass only --from-file with optional --local and --dry-run.",
+        }),
+      );
+    const root = yield* mutationRoot(options.cwd);
+    const target = appConfigTarget(root, options.local ? "local" : "canonical");
+    const outcome = yield* setAppConfigBatch(target, options.batchSource, options.dryRun === true);
+    yield* warnMutationFindings(root, target.file, { ...outcome, redactValue: true });
+    const { changedPaths, remainingIssues, ...receipt } = outcome;
+    const result: Extract<AppConfigResult, { subcommand: "set" }> = receipt;
+    return result;
+  }
   const key = options.key ?? options.path;
   if (key === undefined || options.value === undefined)
     return yield* Effect.fail(missingKey("set", options.local));
-  const { value: raw, type } = options;
+  const { value: raw, type, redactValue } = options;
   const root = yield* mutationRoot(options.cwd);
   const target = appConfigTarget(root, options.local ? "local" : "canonical");
   const store = appConfigStore(target, "set");
@@ -106,9 +136,7 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
       const content = yield* document.readText;
       const checkedValue = yield* checkRecipeOptionEdit(
         { appRoot: root, targetFile: target.file, content },
-        key,
-        raw,
-        type,
+        { key, raw, type, redactValue },
       );
       return yield* runSetVerb({
         ...document,
@@ -119,12 +147,13 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
         key,
         raw,
         type,
+        redactValue,
         dryRun,
         masking: authoredMasking,
       });
     }),
   );
-  yield* warnMutationFindings(root, store.file, outcome);
+  yield* warnMutationFindings(root, store.file, { ...outcome, redactValue });
   const value = yield* Schema.decodeUnknownEffect(LandofileSourceValue)(
     encodeLandofileSourceValue(outcome.value),
   ).pipe(Effect.orDie);

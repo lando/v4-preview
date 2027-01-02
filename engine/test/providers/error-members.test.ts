@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { RedactionService } from "@lando/redaction/service";
+import type { ExecutionPolicyError, ExecutionSessionClosedError } from "@lando/sdk/errors";
 import { ProviderUnavailableError, ServiceStartError } from "@lando/sdk/errors";
 import {
   type HostChangeApplyError,
@@ -8,6 +9,7 @@ import {
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
 import { Effect, Result, Schema, type Scope } from "effect";
+import { isAdmissionError } from "../../src/execution/admission.ts";
 import { providerMemberPolicy } from "../../src/providers/output-policy.ts";
 import { assertRedactedError } from "./fixtures/assert-redacted-error.ts";
 import { canary, plan, registryLayer } from "./fixtures/error-registry.ts";
@@ -19,7 +21,11 @@ const calls: Readonly<
     string,
     | ((
         provider: RuntimeProviderShape,
-      ) => Effect.Effect<unknown, ProviderError | HostChangeApplyError, Scope.Scope>)
+      ) => Effect.Effect<
+        unknown,
+        ProviderError | HostChangeApplyError | ExecutionPolicyError | ExecutionSessionClosedError,
+        Scope.Scope
+      >)
     | undefined
   >
 > = memberCalls;
@@ -46,6 +52,7 @@ test.each(Object.entries(providerMemberPolicy).filter(([, [, errors]]) => errors
     expect(Result.isFailure(result)).toBe(true);
     if (Result.isSuccess(result)) throw new Error(`Expected ${member} to fail`);
     const original = member === "isAvailable" || member === "listArtifacts" ? availabilityError : memberError;
+    if (isAdmissionError(result.failure)) throw result.failure;
     await assertRedactedError(result.failure, original);
     const encoded =
       member === "isAvailable" || member === "listArtifacts"

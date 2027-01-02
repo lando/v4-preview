@@ -75,17 +75,15 @@ test.each(["engine outage", "unretired publication"] as const)(
       message: "Connection close failed",
       remediation: "Check open connections.",
     });
-    const client = {
-      ...api,
-      info:
-        scenario === "engine outage"
-          ? Effect.failCause(mergeFailure(Cause.fail(outage), Cause.fail(cleanup), "cleanup"))
-          : engine.api.info,
-    };
+    if (scenario === "engine outage")
+      engine.inject(
+        "storage.identity",
+        Effect.failCause(mergeFailure(Cause.fail(outage), Cause.fail(cleanup), "cleanup")),
+      );
 
     const exit = await Effect.runPromiseExit(
       bringDown(plan, {
-        api: client,
+        api,
         ctx: { providerId: provider, env: {}, remediation: "Retry cleanup." },
         endpointNamespace,
         volumes: true,
@@ -167,7 +165,7 @@ test.each(["exact removal", "teardown"] as const)(
     if (!helper) throw new TypeError("Missing stale helper");
     helper.status = "exited";
     const outage = engineOutage(providerId);
-    engine.observers.set("container.inspect", () => engine.fail("engine.info", outage));
+    engine.observers.set("container.inspect", () => engine.fail("storage.identity", outage));
     const api = { info, request: engine.request };
     const plane = makeProviderDataPlane({
       providerId,

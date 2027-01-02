@@ -15,6 +15,7 @@ import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
 import { AbsolutePath, AppId, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Stream } from "effect";
+import { podmanMarkerResponseFor } from "./provider-fixture.ts";
 import { runScopedExit } from "./scope-helpers.ts";
 
 const providerId = ProviderId.make("lando");
@@ -71,6 +72,8 @@ const makeMinimalFakeApi = (): PodmanApiClient => {
     ping: Effect.succeed(undefined),
     request: (request: EngineHttpRequest) =>
       Effect.sync((): EngineHttpResponse => {
+        const marker = podmanMarkerResponseFor(request);
+        if (marker !== undefined) return marker;
         if (request.method === "POST" && request.path.includes("/exec")) {
           return { status: 201, body: JSON.stringify({ Id: "exec-fake-1" }) };
         }

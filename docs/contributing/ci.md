@@ -62,6 +62,41 @@ Record per-PR macOS and Windows performance results as advisory. Treat nightly p
 
 Finish the report with separate conclusions for **selected CI** and **broader acceptance**, each using the outcome vocabulary above. List every outstanding mandatory or applicable conditional row and its blocker or next action. Broader acceptance is `pass` only when all required evidence is current and passing; absent evidence must remain visible even when selected CI passes.
 
+### Compare local unit shard results
+
+On Linux x64, use a trusted, clean checkout with the pinned Bun, bootstrapped dependencies, generated SDK declarations, and both container helpers. Capture runs repository code. Never use it to run an untrusted PR. Start with the plan to inspect the revision, shard size and input digests without running tests.
+
+```bash
+bun scripts/hybrid-ci.ts plan 1/4
+evidence=$(mktemp -d)
+bun scripts/hybrid-ci.ts capture 1/4 "$evidence/local"
+bun scripts/hybrid-ci.ts compare 1/4 "$evidence/local" "$evidence/reference"
+```
+
+For the last command, put an existing second capture of the same revision in `$evidence/reference`. Each capture needs a fresh directory outside the checkout. Keep the directory private. The raw `unit.xml` may contain sensitive output. Do not upload it or commit it.
+
+Capture runs `bun run test:unit:shard 1/4` with `LANDO_TEST_RESULTS_DIR`. It measures elapsed time locally and omits the hosted timing collector's `--timings` and `--update-timings` flags. The receipt records the ordered selection, report and case digests, counts, commit, tree, original parents and setup fingerprints. For a GitHub pull request merge ref, compare the synthetic merge commit with its base and head parents in that order. Testing the branch tip alone does not cover that merge. A new merge commit needs fresh evidence.
+
+Linux shards normally include platform-specific skips. Capture keeps a receipt for a successful command with skips and exits nonzero with `captured-with-skips`. This tool cannot distinguish optional skips from required ones.
+
+Comparison recomputes the plan and reads both reports. For valid reports, inspect `local` and `reference` for case and skip counts, case digests and XML digests. Case identity includes skip status. A case mismatch, invalid report or changed input yields `incomparable`.
+
+When cases agree but either report includes skips or the reference has only `unit.xml`, comparison returns `matching-cases-incomplete` and lists the reasons. An XML file alone supplies no authenticated provenance or reference duration. Both incomplete and incomparable results exit nonzero.
+
+`matching-observations` means the recorded inputs and cases agree. Local files and timestamps cannot prove independent execution, installed dependencies, runner identity or hosted success. Every result is advisory and ineligible for reuse. Required checks still run. A future verifier would need authoritative workflow, job, attempt, revision and artifact evidence before counting any saved work.
+
+#### Compare a hosted observation
+
+After a successful Linux unit shard uploads its results, the advisory step tries to print one `hosted-observation` JSON line. It skips the attempt near the job deadline. The step reconstructs the plan from the checkout after the tests finish and summarizes the finished JUnit file. It prints counts and digests without test names or paths. A missing observation provides no evidence.
+
+Check the run, attempt, shard and checkout against GitHub. Save only the JSON object from that step as `observation.json`. In the same trusted checkout used for the local capture, run the comparison with the matching shard number.
+
+```bash
+bun scripts/hybrid-ci.ts compare-hosted 1/4 "$evidence/local" observation.json
+```
+
+This comparison always exits nonzero. A different revision or file selection prevents comparison. Matching cases remain incomplete, with separate reasons for skips and different job inputs such as a different Linux image. Compare the case digests across runs. The XML digest identifies the reported bytes, including run-specific timing, and cannot be independently checked without the report. Candidate code can forge the entire observation.
+
 ### Reproduce the problem first
 
 A fix starts from a failure you've seen on current `main`. Reproduce it in an isolated temp app with the command a user would run, and put the command, its output, and the provider in the PR description or in the issue it closes. Reviewers can then check the fix against the failure, not a description of it.
@@ -125,7 +160,7 @@ Ready pull requests select the highest profile needed by their changed paths:
 | `docs` | Markdown/MDX under `docs/`, except `docs/guides/`; site files under `docs/public/`, `docs/src/`, and `docs/test/` | Linux static checks and the docs build |
 | `guides` | Anything under `docs/guides/`, including fixtures, and `landofile/test/fixtures/golden-corpus-digests.json` | Docs work plus Linux and Windows x64 guide scenarios, Linux guide fixture parity tests, live Linux `@smoke` plus changed guides' e2e scenarios, and their build prerequisites |
 | `runtime` | Other code, recipes, tests, configuration, lockfiles, and unknown paths | Guide work plus the complete unit shards, isolation regressions, and performance budgets |
-| `providers` | Provider and container-runtime paths, service-lando, provider contracts, `.github/workflows/ci.yml`, local actions, or CI selection and runner scripts | Runtime work plus live Linux x64 provider integration |
+| `providers` | Provider and container-runtime paths, service-lando, provider contracts, `.github/workflows/ci.yml`, local actions, or CI selection and runner scripts | Runtime work plus live Linux x64 provider integration, and [PHP extension builds](#update-the-php-extension-pins) if a pin or how they build changed |
 
 Mixed changes select the highest profile: `docs`, `guides`, `runtime`, then `providers`. An empty comparison selects `runtime`; unavailable comparison history selects `providers`. A Git command failure fails selection. Deleted and renamed paths count too. The path rules live in `scripts/ci-selection.ts`. `bun test --changed` is a local convenience, not the merge gate.
 
@@ -135,7 +170,7 @@ The queue also runs `container-helper-arm64` and `guide-scenarios-linux-arm64` w
 
 PRs that change what starting an app on Windows needs also run `runtime-bundle-win32-x64`, `build-windows-x64`, and `provider-integration-windows-x64`. Those paths include the container runtime, the managed provider, the router, the host proxy, file sync, certificates, uninstall, the runtime bundle scripts, the container helper, source files named for Windows, and `ci.yml`. `affectsWindowsApp` in `scripts/ci-selection.ts` has the full list. The merge queue never runs these three jobs for this reason, and pushes to `main` always do. See [Start an app on Windows](#start-an-app-on-windows).
 
-Pushes to `main`, manual `ci` dispatches, and pull requests changing the root `.bun-version` or a platform build path run broad hosted coverage, including all six binary artifacts required by the release workflow. Platform build paths include the tests assigned to `build-*` jobs in `scripts/test-selections.ts`, their local support modules and fixtures, the platform build and smoke scripts, the native libc binding module `engine/src/runtime/libc.ts`, the Time Machine exclusion that uses it, `engine/src/scratch-app/backup-exclusion.ts`, and `managed-file/src/staged-create.ts`, which moves a new project into place, with its tests. Other unit tests under `core/test/build/` use the normal `runtime` profile. Each POSIX build lane round-trips those bindings natively and checks that the binary hands a shared pipe back in blocking mode; Windows has no such flag, so those checks skip there. The toolchain rule applies even when the PR also changes other paths. Nightly and the scheduled evidence workflows own deep live suites and platform journeys. Use manual `ci` dispatch when another PR needs the broad hosted checks before merge.
+Pushes to `main`, manual `ci` dispatches, and pull requests changing the root `.bun-version` or a platform build path run broad hosted coverage, including all six binary artifacts required by the release workflow. Platform build paths include the tests assigned to `build-*` jobs in `scripts/test-selections.ts`, their local support modules and fixtures, the platform build and smoke scripts, the native libc binding module `engine/src/runtime/libc.ts`, the Time Machine exclusion that uses it, `engine/src/scratch-app/backup-exclusion.ts`, the Windows program lookup module `engine/src/runtime/windows-program-lookup.ts`, and `managed-file/src/staged-create.ts`, which moves a new project into place, with its tests. Other unit tests under `core/test/build/` use the normal `runtime` profile. Each POSIX build lane round-trips those bindings natively and checks that the binary hands a shared pipe back in blocking mode; Windows has no such flag, so those checks skip there. The toolchain rule applies even when the PR also changes other paths. Nightly and the scheduled evidence workflows own deep live suites and platform journeys. Use manual `ci` dispatch when another PR needs the broad hosted checks before merge.
 
 First attempts for main pushes share a CI concurrency group. GitHub lets the running check finish and keeps only the newest pending push. Superseded pending commits do not get their own checks or dev prerelease. When CI succeeds on the latest commit of the burst, `.github/workflows/release.yml` publishes the dev prerelease for that commit. The prerelease takes its number from that CI run, so `v4.0.0-dev.N` matches what `lando --version` prints and a later build always has a higher number. A main rerun keeps its own group so it cannot displace a pending push. PRs cancel older runs for the same PR; merge-group and manual runs have separate groups for each run.
 
@@ -378,7 +413,15 @@ Even with `--file`, selection walks imports from every shard-eligible test. Its 
 
 Whenever the changed set touches `sdk/src/schema/` or `scripts/persisted-stores/`, the listing prints a hint naming the `schema-contracts` preset; see [generated schema and bundled-codegen gates](#generated-schema-and-bundled-codegen-gates).
 
-A changed `package.json`, `tsconfig*.json`, `bunfig.toml`, `bun.lock`, or `.bun-version` selects every test, with one exception. When a workspace package's `package.json` differs from the merge base only in `exports` entries and metadata fields (`author`, `bugs`, `contributors`, `description`, `funding`, `homepage`, `keywords`, `license`, `repository`), the selector picks the tests that import a changed, added, or removed subpath, tests that import the manifest and read a changed field, tests that name its repository path in a string, and tests or scripts that scan every workspace manifest. A module that imports the manifest but reads only unchanged fields, such as `version`, does not count. A changed subpath pattern (`./*`) or a change to any other field, including `scripts`, `version`, `landoPlugin`, and dependencies, still selects every test.
+A tool configuration file inside a guide fixture, recipe fixture, or recipe scaffold counts as project data. For example, changing `docs/guides/node/fixtures/node-vite/package.json` selects the Node guide and tests that read the fixture. An actual workspace manifest still follows the workspace rules.
+
+For workspace changes, the selector compares the current files with the merge base.
+
+- A change confined to `dependencies` and `devDependencies` selects the workspace's tests. Runtime dependency changes also select tests in dependent workspaces. A workspace's development dependencies apply only to that workspace.
+- For `bun.lock`, the selector follows the old and new dependency trees. A changed package resolution selects every workspace that uses that copy, including through transitive dependencies. Changes to the lockfile format, overrides, root dependencies, or entries the selector can't attribute select every test.
+- A workspace `package.json` change confined to `exports` and metadata (`author`, `bugs`, `contributors`, `description`, `funding`, `homepage`, `keywords`, `license`, `repository`) selects importers of changed, added, or removed subpaths. Changes to wildcard exports or other fields such as `scripts`, `version`, and `landoPlugin` select every test.
+
+The selector also follows readers of changed files, including tests or scripts that scan workspace manifests. A module that imports a manifest and reads only unchanged fields, such as `version`, doesn't count as a reader of a changed field. Changes to the root `package.json`, `bunfig.toml`, or `.bun-version` select every test. Typecheck-only changes to `tsconfig*.json` select configuration readers. Run `bun run typecheck` to check the types.
 
 Guide selection is separate from unit selection and has its own count line:
 
@@ -603,18 +646,23 @@ bun run update:php-extensions
 
 The updater verifies every committed tarball against its SHA-256 checksum first. For each extension and PHP version it then picks the newest release PECL marks stable whose own PHP range allows that version. It never moves a pin backwards. It writes `plugins/service-lando/src/services/php-extension-pins.json` only if a pin changes.
 
-With Docker running, build the changed pins locally:
+With Docker running, build what you changed, or name the builds yourself:
 
 ```bash
+bun run scripts/check-php-extensions-build.ts --changed-since origin/main
 bun run scripts/check-php-extensions-build.ts 8.3:redis 8.4:redis,igbinary
 bun run scripts/check-php-extensions-build.ts 8.6:all
 ```
 
-Each argument is one image build that runs Lando's own install command, then fails if an extension does not load, loads at another version, or makes PHP print a startup warning. `<version>:all` builds every extension that PHP version supports in one image. It also compares the extensions the image loads before that with the table in `php-extension-catalog.ts`.
+Each argument is one image build that runs Lando's own install command, then fails if an extension does not load, loads at another version, calls a function PHP does not have, or makes PHP print a startup warning. `<version>:all` builds every extension that PHP version supports in one image, and Xdebug in another. It also compares the extensions the image loads before that with the table in `php-extension-catalog.ts`.
+
+`--changed-since` builds the pins your branch changed since it left that revision. If the recipes, the install command, or Lando's PHP layer changed, it also builds everything on the oldest, default, and newest PHP versions. A recipe change that affects only another version isn't covered by that, so name that build yourself. The `php-extension-builds-linux-x64` CI job runs `--changed-since` on every `providers` pull request, and builds nothing when nothing about PHP extensions changed. On a push to `main` it covers only the last commit, so the nightly job below is what checks merged changes together.
 
 The daily `php-extensions-bump` workflow builds only changed pins, on Linux x64 and Linux arm64 runners, before it opens or updates the PR. It does not auto-merge. If a new release does not build on one PHP version, the workflow fails and files a `php-extensions-bump automation failure` issue. Record that release under `broken` in the pins file, as `"<extension>": { "<php version>": "<release>" }`, in a normal PR. The updater then keeps the current pin for that PHP version until PECL has something newer.
 
 To add an extension, add its recipe to `php-extension-catalog.ts`, run the updater, and build it on every PHP version. Leave out a version it does not build on. For a PECL extension, record the release under `broken`, delete the extension's entry under `extensions`, and run the updater again.
+
+A new PHP version often drops names that PECL releases still use. If PHP kept the same thing under another name, add the pair to `RENAMED_MACROS` in `php-pecl-build.ts`, which fixes every extension at once. If one release needs a real source change that its project has already made, or that PHP's `UPGRADING.INTERNALS` spells out, put a small edit in that recipe's `patch`. It applies only to the release it names, so it stops applying when the pin moves. Otherwise leave that PHP version out.
 
 The nightly `php-extensions` job builds the whole catalog on the oldest, default, and newest PHP versions on both architectures. On every PHP version it also checks that the image loads exactly the extensions the catalog says it does.
 
@@ -640,9 +688,21 @@ The check adds the PHP `zip` extension to the stock PHP CLI image for every supp
 
 The daily `wp-cli-bump` workflow runs the same check on Linux x64 and Linux arm64 runners before it opens or updates the PR. A failure on either one blocks publication. The workflow does not auto-merge. A failed run changes nothing for apps, which keep installing the committed pin. If you see a `wp-cli-bump automation failure` issue, its quoted log shows which check failed; the linked run has the rest.
 
+## Refresh Mutagen and its bundled agents
+
+Run `bun run update:mutagen` on Linux with Bun and Python 3.8 or newer. The updater reads the [latest stable Mutagen release](https://github.com/mutagen-io/mutagen/releases/latest) and its `SHA256SUMS`. When a newer release is available it downloads the macOS and Linux x64 and arm64 archives and the Windows x64 ZIP. It checks each archive's size and SHA-256 before checking the archive layout for the CLI, the agent bundle and its Linux amd64, arm64 and ARMv7 members. It never executes downloaded programs.
+
+The daily `mutagen-bump` workflow proposes `plugins/file-sync-mutagen/mutagen-pin.json` and its generated `mutagen-versions.json` in one rolling PR for review. Changes to the generated manifest select provider integration and the Windows native app lifecycle check on the PR. An unchanged release skips archive downloads. Use `bun run update:mutagen --verify-current` to recheck all five archives when the pin is current without changing files. Run `bun run codegen:mutagen-versions` to regenerate the manifest offline and `bun run test:selection mutagen-bump` for the updater and provisioning checks.
+
+## Refresh the private Windows Docker CLI
+
+Run `bun run update:docker-cli` with Bun and Info-ZIP's `unzip` on Linux. The updater reads the [Docker Official Images catalog](https://github.com/docker-library/docker/blob/master/versions.json) for stable Docker 29 on Windows x64. A major version change needs separate review. The updater checks the official download URL and archive SHA-256, then reads the single `docker/docker.exe` member and checks its Windows x64 executable header. It records the size and SHA-256 of both files in `plugins/file-sync-mutagen/src/docker-cli-pin.json`. Ordinary `bun run codegen:docker-cli-versions` regenerates the tool manifest offline.
+
+The daily `docker-cli-bump` workflow proposes only the pin and manifest. Run `bun run test:selection docker-cli-bump` to check the updater, provisioning and transport locally. Before merging, check that the Windows x64 native app lifecycle job reports accelerated Mutagen sync and shares files in both directions. The CLI stays in Lando's private `mutagen-docker` directory. System Docker and the Mutagen release pin are independent.
+
 ## Extend the internal maintenance workflows
 
-`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, `php-extensions-bump.yml`, `wp-cli-bump.yml`, and `test-timings-refresh.yml`. It runs only on `main` and keeps one rolling PR per caller up to date with the caller's owned paths. The `Lando Maintenance` GitHub App, not `GITHUB_TOKEN`, pushes the branch and opens the PR, so each new head starts the PR's own `pull_request` CI without manual run approval, including the required `ci` check. The workflow never force-pushes or auto-merges.
+`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `mutagen-bump.yml`, `docker-cli-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, `php-extensions-bump.yml`, `wp-cli-bump.yml`, and `test-timings-refresh.yml`. It runs only on `main` and keeps one rolling PR per caller up to date with the caller's owned paths. The `Lando Maintenance` GitHub App, not `GITHUB_TOKEN`, pushes the branch and opens the PR, so each new head starts the PR's own `pull_request` CI without manual run approval, including the required `ci` check. The workflow never force-pushes or auto-merges.
 
 ### Know when a run publishes
 
@@ -1069,7 +1129,7 @@ bun run scripts/test-reporters/run-guide-scenarios.ts \
 
 Expect two passing tests in the first run and one passing scenario in the second. The nightly guide sweep still includes this scenario on the managed provider; it does not rerun the separate activation selection.
 
-Provider integration also runs as platform-specific jobs (`provider-integration-<platform>`). Every provider job runs the provider contract layer. `provider-integration-linux-x64-runner` also runs the live setup-driven Podman/Docker integration path above, including contract cases that need the managed socket. `provider-integration-windows-x64` also [starts an app](#start-an-app-on-windows). Linux arm64, macOS, and Windows arm64 stop after contract coverage. Each provider job emits a `::notice title=ci-timing::...` line. Linux x64 splits live coverage across the required `suite` matrix cells described in [Provider integration](#provider-integration), each with a 50-minute timeout. Linux arm64 and Windows x64 have 25-minute caps; macOS and Windows arm64 have 20-minute caps. If a provider job fails, look for its `provider-integration-diagnostics-<platform>` artifact on the run page. Linux x64 artifacts include the runner and suite in the name: `provider-integration-diagnostics-linux-x64-<runner>-<suite>`.
+Provider integration also runs as platform-specific jobs (`provider-integration-<platform>`). Every provider job runs the provider contract layer. `provider-integration-linux-x64-runner` also runs the live setup-driven Podman/Docker integration path above, including contract cases that need the managed socket. `provider-integration-windows-x64` also [starts an app](#start-an-app-on-windows). Linux arm64, macOS, and Windows arm64 stop after contract coverage. Each provider job emits a `::notice title=ci-timing::...` line. Linux x64 splits live coverage across the required `suite` matrix cells described in [Provider integration](#provider-integration), each with a 50-minute timeout. The `providers` cell stops its integration test step after 38 minutes so a hung test leaves time to collect diagnostics and upload the last 100 lines of each test log. Linux arm64 and Windows x64 have 25-minute caps; macOS and Windows arm64 have 20-minute caps. If a provider job fails, look for its `provider-integration-diagnostics-<platform>` artifact on the run page. Linux x64 artifacts include the runner and suite in the name: `provider-integration-diagnostics-linux-x64-<runner>-<suite>`.
 
 ## Lint guide YAML and negative fixtures
 
@@ -1136,9 +1196,9 @@ It compares the merge base of `HEAD` and `origin/main` with the files on disk. T
 
 The `guides`, `runtime`, and `providers` PR profiles run generated guide scenarios on Linux x64 and Windows x64. PRs changing architecture-sensitive planning paths and merge-queue runs of those profiles add Linux arm64 (see [the CI tier table](#choose-the-ci-tier)). Broad CI runs them on all six platforms through `guide-scenarios-<platform>` jobs.
 
-Each job uses `.github/actions/setup-ci` with `codegen: 'true'` to run `bun run codegen`, which includes guide scenarios. The job validates guide metadata and transcript artifacts, then runs `test/scenarios/generated/guides/**` through the guide scenario wrapper so failures annotate the MDX source. The Linux x64 job also runs `bun run test:selection guide-fixtures` (golden corpus, provenance invariant, Landofile schema parity, and fixture lint/plan parity), so guide fixture and digest changes are validated without widening the PR to full `runtime` unit shards. The macOS Intel job selects `--non-live`, which leaves out files whose scenarios are all e2e and would only be skipped.
+Each job uses `.github/actions/setup-ci` with `codegen: 'true'` to run `bun run codegen`, which includes guide scenarios. The job validates guide metadata and transcript artifacts, then runs `test/scenarios/generated/guides/**` through the guide scenario wrapper so failures annotate the MDX source. The Linux x64 job also runs `bun run test:selection guide-fixtures` (golden corpus, provenance invariant, Landofile schema parity, and fixture lint/plan parity), so guide fixture and digest changes are validated without widening the PR to full `runtime` unit shards. Both macOS jobs select `--non-live`, which leaves out files whose scenarios are all e2e and would only be skipped.
 
-Windows x64 and macOS Intel run two shards each. Windows arm64 runs three. Each shard passes `--shard=<i>/<n>` to the wrapper. Bun distributes the selected files round-robin in path order, so each file runs in exactly one shard. A failed shard fails the platform job and the `ci` check.
+Windows x64, macOS Intel, and macOS arm64 run two shards each. Windows arm64 runs three. Each shard passes `--shard=<i>/<n>` to the wrapper. Bun distributes the selected files round-robin in path order, so each file runs in exactly one shard. A failed shard fails the platform job and the `ci` check.
 
 When a platform's p90 exceeds 75% of its 30-minute cap, increase the shard count in `.github/workflows/ci.yml` rather than raising `timeout-minutes`. In that job, extend `strategy.matrix.shard` and set the denominator in `--shard=<i>/<n>` to the new number of entries. Each extra shard uses another runner.
 
@@ -1156,7 +1216,7 @@ The live region exists so a hung job leaves evidence of where it stopped; see th
 
 The e2e `@smoke` scenarios run in `guide-e2e-linux-x64-runner`, so the generated-scenario job above does not wait for the binary or spend its time limit on them. Each of its four shards downloads the Linux x64 compiled binary, provisions the same managed Podman socket that provider integration uses, sets `LANDO_GUIDE_E2E=1`, and runs its assigned scenarios one at a time. The wrapper's `--smoke-e2e` flag selects those files from their generated headers. On `pull_request` and `merge_group` runs, CI also passes `--include-changed` with `CI_BASE_SHA` (`HEAD^1` on `pull_request`, or `merge_group.base_sha`) and `CI_HEAD_SHA`, which adds Linux-eligible non-`@smoke` `[e2e]` scenarios for guides affected by the diff.
 
-To keep PR shards inside the 30-minute job cap, PR CI defers scenarios to nightly if their authored timeout exceeds 10 minutes (`600000` ms) or they require nightly-only host setup (such as `bun-shell-scripts:smoke-published-url`'s `CURL_CA_BUNDLE`). If more than 6 extra scenarios qualify, PR CI defers all of them and runs only `@smoke` scenarios. The warning and job summary point to [Request live guides before review](#request-live-guides-before-review): optional Live guides passes `--include-deferred`, admits the timeout- and count-deferred scenarios, weights each admitted scenario at its full authored timeout, and raises that job's cap to 90 minutes. Nightly-only host setup deferrals stay deferred. Check `bun run test:affected` before you push. In CI, look for the `guide-e2e-changed` warning and the list of deferred scenarios and reasons in the first shard's job summary. Deferrals do not fail the job. If comparison history cannot be resolved, the wrapper warns and falls back to `@smoke` only. Non-git failures and missing generated files still fail closed.
+To keep PR shards inside the 22-minute test step of the 30-minute job, PR CI defers scenarios to nightly if their authored timeout exceeds 10 minutes (`600000` ms) or they require nightly-only host setup (such as `bun-shell-scripts:smoke-published-url`'s `CURL_CA_BUNDLE`). If more than 6 extra scenarios qualify, PR CI defers all of them and runs only `@smoke` scenarios. The warning and job summary point to [Request live guides before review](#request-live-guides-before-review): optional Live guides passes `--include-deferred`, admits the timeout- and count-deferred scenarios, weights each admitted scenario at its full authored timeout, and raises that job's cap to 90 minutes. Nightly-only host setup deferrals stay deferred. Check `bun run test:affected` before you push. In CI, look for the `guide-e2e-changed` warning and the list of deferred scenarios and reasons in the first shard's job summary. Deferrals do not fail the job. If comparison history cannot be resolved, the wrapper warns and falls back to `@smoke` only. Non-git failures and missing generated files still fail closed.
 
 With `--shard=<i>/<n>`, the wrapper splits scenarios the way the unit shards are split: longest first, by the median Linux x64 duration recorded in `.guide-e2e-timings.json`, each file going to the shard with the lowest estimated total. The same planner and timing file serve PR CI's `--smoke-e2e` shards and [nightly's `--e2e` shards](#nightly-provider-lando-e2e). A scenario with no recording uses the median of the recorded scenarios in its selection. A changed-guide scenario with no recording weighs at least that median: a quarter of its authored timeout in PR CI, or the full authored timeout when admitted with `--include-deferred` in optional Live guides. Once CI has timed it, the recording replaces that estimate. The Laravel testing and Statamic scenarios stay on one shard, because Statamic reuses the Laravel recipe's PHP image and Composer cache and takes about twice as long without them. The wrapper refuses to shard if the timing file names a scenario that is not a generated `[e2e]` scenario; regenerate guides or refresh the file. Nightly runs every `[e2e]` scenario, including those outside the smoke shards, above the timeout ceiling, or above the PR cap.
 
@@ -1166,7 +1226,7 @@ Refresh `.guide-e2e-timings.json` from the Linux x64 guide e2e job logs, then co
 bun run scripts/update-guide-e2e-timings.ts --runs=30
 ```
 
-The script needs an authenticated `gh` CLI. A scenario that no fetched log ran keeps its committed value. A unit test in `scripts/test-reporters/run-guide-scenarios.test.ts` reads the shard count and job limit from each workflow. It estimates each leg from the recorded Linux x64 times, multiplied by 1.4 for nightly because a leg can take that much longer on a slow night. It fails when that estimate plus provider setup (4.5 minutes in `ci.yml`, 6 in `nightly.yml`) leaves less than a tenth of the limit free. Add a shard when that happens.
+The script needs an authenticated `gh` CLI. A scenario that no fetched log ran keeps its committed value. A unit test in `scripts/test-reporters/run-guide-scenarios.test.ts` reads the shard count and job limit from each workflow. It estimates each leg from the recorded Linux x64 times, multiplied by 1.4 for nightly because a leg can take that much longer on a slow night. It fails when that estimate plus provider setup (4.5 minutes in `ci.yml`, 6 in `nightly.yml`) leaves less than a tenth of the limit free. For PRs it also checks that the baseline smoke estimate leaves 10% of the test step free and that setup and the full step leave three minutes for diagnostics. Additional changed scenarios can consume the step margin. Add a shard when the baseline exceeds either timing budget.
 
 Before a live selection or e2e guide runner uses your local compiled CLI, it checks the build stamp beside the executable. From the repository root, run `(cd core && bun run build)` on POSIX or `bun --cwd=core run build` on Windows if `core/dist/lando` is missing, is not executable, has no stamp, or was built from different sources. Uncommitted source changes count; changes to tests or contributor docs do not. To test a downloaded artifact or an older release on purpose, point `LANDO_SCENARIO_E2E_BINARY` at it. The runner checks the stamp only for `core/dist/lando`.
 
@@ -1193,7 +1253,7 @@ LANDO_TEST_PODMAN_SOCKET=/tmp/podman.sock \
 bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e
 ```
 
-A failing shard uploads its guide internal transcripts and `guide-e2e-provider-diagnostics-<run-id>-<runner>-shard<n>` with the Podman service log and recent journal output.
+A failing shard uploads its guide internal transcripts and `guide-e2e-provider-diagnostics-<run-id>-<runner>-shard<n>` with `doctor.json` and recent journal output.
 
 ## Nightly provider-lando e2e
 

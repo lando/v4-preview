@@ -18,7 +18,7 @@ export interface StateBucketBackend {
   ) => Effect.Effect<void, StateStoreError>;
   readonly remove: (file: string) => Effect.Effect<void, StateStoreError>;
   readonly exists: (file: string) => Effect.Effect<boolean, StateStoreError>;
-  readonly quarantine: (file: string, nowMillis: number) => Effect.Effect<void>;
+  readonly quarantine: (file: string, nowMillis: number) => Effect.Effect<void, StateStoreError>;
   readonly withLock: <A, E>(
     file: string,
     operation: string,
@@ -66,7 +66,10 @@ export const buildStateBucket = <A, I>(
   const writeOptions = {
     ...(spec.mode === undefined ? {} : { mode: spec.mode }),
   };
-  const quarantine = Clock.currentTimeMillis.pipe(Effect.flatMap((now) => backend.quarantine(file, now)));
+  // A pending rename must settle before cancellation releases the lock to another writer.
+  const quarantine = Clock.currentTimeMillis.pipe(
+    Effect.flatMap((now) => Effect.uninterruptible(backend.quarantine(file, now))),
+  );
 
   const handleCorrupt = (cause: unknown): Effect.Effect<A | null, StateStoreError> => {
     switch (onCorrupt) {
@@ -163,7 +166,7 @@ export const buildStateBucket = <A, I>(
 
   const readForMutation = readValue(handleCorrupt);
   const get = (
-    onCorrupt === "quarantine" && lockMode === "advisory" && !discardNewer && !isCustomCodec(codec)
+    onCorrupt === "quarantine" && lockMode === "advisory"
       ? readValue(() => lock("get", readForMutation))
       : readForMutation
   ).pipe(Effect.withSpan("StateBucket.get"));

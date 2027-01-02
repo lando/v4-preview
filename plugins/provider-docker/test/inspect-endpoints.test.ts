@@ -36,7 +36,7 @@ const inspectBody = JSON.stringify({
 test("Docker inspect reports actual transport without planned HTTP metadata", async () => {
   // Given
   const api: DockerApiClient = {
-    info: Effect.succeed({}),
+    info: Effect.succeed({ ID: "fixture-docker" }),
     request: () => Effect.succeed({ status: 200, body: inspectBody }),
   };
   const provider = await Effect.runPromise(
@@ -57,7 +57,7 @@ test("Docker inspect reports actual transport without planned HTTP metadata", as
 test("Docker list leaves planless TCP bindings as TCP rather than guessing HTTP", async () => {
   // Given
   const api: DockerApiClient = {
-    info: Effect.succeed({}),
+    info: Effect.succeed({ ID: "fixture-docker" }),
     request: (input) =>
       Effect.succeed({
         status: 200,
@@ -93,7 +93,7 @@ test("Docker list leaves planless TCP bindings as TCP rather than guessing HTTP"
 test("Docker list keeps the reporting provider id and the raw provider label", async () => {
   // Given a container whose own provider label claims another provider.
   const api: DockerApiClient = {
-    info: Effect.succeed({}),
+    info: Effect.succeed({ ID: "fixture-docker" }),
     request: (input) =>
       Effect.succeed({
         status: 200,
@@ -138,7 +138,7 @@ test.each([
   async ({ status, body, observation }) => {
     // Given
     const api: DockerApiClient = {
-      info: Effect.succeed({}),
+      info: Effect.succeed({ ID: "fixture-docker" }),
       request: () => Effect.succeed({ status, body }),
     };
     const provider = await Effect.runPromise(
@@ -158,7 +158,7 @@ test.each(["paused", "restarting"])(
     // Given
     const body = JSON.parse(inspectBody);
     const api: DockerApiClient = {
-      info: Effect.succeed({}),
+      info: Effect.succeed({ ID: "fixture-docker" }),
       request: () =>
         Effect.succeed({
           status: 200,
@@ -190,7 +190,7 @@ test.each([
   async ({ status, body, observation }) => {
     // Given a discovered container whose follow-up inspect returns the case response.
     const api: DockerApiClient = {
-      info: Effect.succeed({}),
+      info: Effect.succeed({ ID: "fixture-docker" }),
       request: (input) =>
         Effect.succeed(
           input.path.startsWith("/containers/json")

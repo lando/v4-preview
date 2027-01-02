@@ -37,9 +37,17 @@ const optionName = (path: ValidationIssuePath) =>
 
 export const checkRecipeOptionEdit = Effect.fnUntraced(function* (
   replacement: LandofileReplacement,
-  key: string,
-  raw: string,
-  type: ValueType | undefined,
+  {
+    key,
+    raw,
+    type,
+    redactValue,
+  }: {
+    readonly key: string;
+    readonly raw: string;
+    readonly type: ValueType | undefined;
+    readonly redactValue: boolean | undefined;
+  },
 ) {
   const file = replacement.targetFile;
   const path = yield* Effect.fromResult(parseConfigPath(key, file, "set"));
@@ -53,16 +61,32 @@ export const checkRecipeOptionEdit = Effect.fnUntraced(function* (
   );
   if (!producer) return;
   const implicit = name !== undefined && type === undefined;
-  const value = implicit ? raw : yield* Effect.fromResult(parseConfigValue(raw, type ?? "yaml", file));
+  const value = implicit
+    ? raw
+    : yield* Effect.fromResult(parseConfigValue(raw, type ?? "yaml", file, redactValue));
   const options = name === undefined ? value : { [name]: value };
   if (!isPlainRecord(options)) return;
   const issues = [];
   for (const [option, entry] of Object.entries(options)) {
-    const result = yield* port.value.check(producer, option, entry, implicit ? "answer" : "authored");
+    const result = yield* port.value.check(
+      producer,
+      option,
+      entry,
+      implicit ? "answer" : "authored",
+      redactValue,
+    );
     if (!result) return;
     if (result.accepted) {
       if (!wholeMap) return result.value;
       continue;
+    }
+    if (wholeMap && redactValue) {
+      issues.push({
+        path,
+        message: "The bundled recipe rejected an entry in the option mapping.",
+        suggestion: "Check that the mapping uses declared option names and valid values, then retry.",
+      });
+      break;
     }
     issues.push({
       path: ["recipe", "options", option],
@@ -163,4 +187,35 @@ export const publishRecipeOptionWarnings = Effect.fnUntraced(function* (landofil
       context: { file, option: name },
     })),
   );
+});
+
+/** Check authored literals against the producer selected by the combined candidate. */
+export const checkBatchRecipeOptions = Effect.fnUntraced(function* (
+  replacement: LandofileReplacement,
+  decoded: LoadScopedLandofile | undefined,
+  authored: Record<string, unknown>,
+  paths: readonly ValidationIssuePath[],
+) {
+  const port = yield* Effect.serviceOption(RecipeOptionCheck);
+  if (Option.isNone(port)) return;
+  const recipe =
+    decoded === undefined
+      ? yield* inspectReplacementRecipe(replacement, yield* scopedLandofileRuntimeInputs)
+      : decoded.document.recipe;
+  const producer = bundledProducer(recipe);
+  // An override in a higher layer must not hide a rejected value in the target.
+  const options = getAtPath(authored, ["recipe", "options"]);
+  if (!producer || !isPlainRecord(options)) return;
+  for (const [name, value] of Object.entries(options)) {
+    if (
+      !paths.some(
+        ([root, field, key]) =>
+          root === "recipe" &&
+          (field === undefined || (field === "options" && (key === undefined || key === name))),
+      )
+    )
+      continue;
+    const result = yield* port.value.check(producer, name, value, "authored", true);
+    if (result && !result.accepted) return ["recipe", "options", name];
+  }
 });

@@ -257,6 +257,7 @@ const annotated = (file: unknown): string => {
 /** What each Lando 3 setting can be called after conversion, where that is not its own name. */
 const NEW_NAMES: Readonly<Record<string, readonly string[]>> = {
   healthcheck: ["readiness"],
+  meUser: ["user"],
   hogfrom: ["mailFrom"],
   app_mount: ["appMount"],
   config: ["configFiles", "mounts"],

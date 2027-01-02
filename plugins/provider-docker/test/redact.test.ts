@@ -14,7 +14,7 @@ test.each([
   const body =
     status === 500 ? JSON.stringify({ message: `engine said ${canary}` }) : `invalid JSON ${canary}`;
   const api: DockerApiClient = {
-    info: Effect.succeed({}),
+    info: Effect.succeed({ ID: "fixture-docker" }),
     request: () => Effect.succeed({ status, body }),
   };
   const provider = await Effect.runPromise(

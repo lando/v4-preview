@@ -11,7 +11,12 @@ import {
   landoServiceStoreName,
   planAppIdentity,
 } from "@lando/sdk/schema";
-import { type ApplyOptions, BuildOrchestrator, RuntimeProviderRegistry } from "@lando/sdk/services";
+import {
+  AppPlanner,
+  type ApplyOptions,
+  BuildOrchestrator,
+  RuntimeProviderRegistry,
+} from "@lando/sdk/services";
 import {
   makeExecutableAppPlanFixture,
   makeServicePlanFixture,
@@ -92,7 +97,8 @@ test.each(["unrecorded", "recorded", "retained sharing"] as const)(
         };
         const calls = { commands: 0, bound: 0 };
         const providerRecords: (AppliedAppPlan | undefined)[] = [];
-        const run = yield* globalStart({ loaded: { ...loaded, plan: target } }).pipe(
+        const run = yield* globalStart().pipe(
+          Effect.provideService(AppPlanner, { plan: () => Effect.succeed(target) }),
           Effect.provideService(RuntimeProviderRegistry, {
             ...registry,
             appliedPlansFor: (root) =>
@@ -209,7 +215,8 @@ test.each(["legacy", "scoped", "failed-build"] as const)(
           message: "Sibling build failed",
           remediation: "Fix the fixture build.",
         });
-        const outcome = yield* globalStart({ services: ["mail"], loaded: { ...loaded, plan: scoped } }).pipe(
+        const outcome = yield* globalStart({ services: ["mail"] }).pipe(
+          Effect.provideService(AppPlanner, { plan: () => Effect.succeed(scoped) }),
           Effect.provideService(RuntimeProviderRegistry, fixture),
           Effect.provideService(BuildOrchestrator, {
             ...builds,

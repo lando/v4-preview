@@ -23,11 +23,13 @@ import {
 } from "@lando/sdk/services";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Clock, type Context, Effect, Option, Result } from "effect";
+import { type AdmissionError, isAdmissionError } from "../execution/admission.ts";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
 import { effectiveToolingForPlan, toolingSourcePathForPlan } from "../planner/effective-tooling.ts";
 import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { ApprovalsSettled } from "../project-approval/authorize.ts";
 import { requireStepEnvironment } from "../project-approval/plan-exposure.ts";
+import { scratchProjectRoot } from "../scratch-app/identity.ts";
 import { inlineScratchInvocation } from "../services/event-command-executor.ts";
 import { type EventRuntimeError, isEventRuntimeError } from "../tooling/event-errors.ts";
 import { checkToolingService } from "../tooling/service-target.ts";
@@ -130,8 +132,8 @@ const stepFailure = (
   options: EventRuntimeOptions,
   leaf: ToolingStepLeaf | ResolvedToolingStepLeaf,
   error: unknown,
-): LandofileEventStepFailedError | HostApprovalRequiredError => {
-  if (error instanceof HostApprovalRequiredError) return error;
+): LandofileEventStepFailedError | HostApprovalRequiredError | AdmissionError => {
+  if (isAdmissionError(error) || error instanceof HostApprovalRequiredError) return error;
   return eventStepFailure(
     {
       event: options.event,
@@ -219,6 +221,7 @@ const runInvocation = Effect.fnUntraced(function* (
     invocationOptions.compiled ??
     (yield* compileToolingInvocations({
       admitted: yield* admitToolingTask({
+        plan: options.plan,
         name: tool,
         task,
         source: { path: toolingSourcePathForPlan(options.plan, tool), task: tool },
@@ -344,15 +347,16 @@ const runTask = Effect.fnUntraced(function* (
           remediation: "Provide the selected ShellRunner in the event runtime.",
         }),
       );
+    const root = scratchProjectRoot(options.plan);
     const script = yield* runBunShellTooling(
       {
         name: leaf.task,
         yes: leaf.flags?.yes,
-        cwd: String(options.plan.root),
+        cwd: root,
         plan: options.plan,
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       },
-      String(options.plan.root),
+      root,
     ).pipe(
       Effect.provideService(PrivateFileAccessService, options.privateFileAccess),
       Effect.provideService(ShellRunner, options.hostRunner),

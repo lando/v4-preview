@@ -6,12 +6,20 @@ import { resolveManagedRuntimeDir } from "@lando/container-runtime/podman/manage
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  ProviderId,
+  ServiceName,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Stream } from "effect";
 import { makeRuntimeProvider, persistAppliedPlan } from "../src/index.ts";
 import { buildPodmanServiceArgs } from "../src/podman-service-args.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
+import { podmanMarkerResponse } from "./provider-fixture.ts";
 import { installLinuxRuntimeFixture } from "./support/installed-runtime-fixture.ts";
 
 const app = AppId.make("offline-rescue");
@@ -49,6 +57,10 @@ test.each(["pre-helper", "unmarked", "damaged"] as const)(
       unix: socket,
       fetch(request) {
         const path = new URL(request.url).pathname;
+        if (request.method === "GET" && path.endsWith("/volumes/lando-storage-identity-v1")) {
+          const { body, status } = podmanMarkerResponse();
+          return new Response(body, { status });
+        }
         requests.push(`${request.method} ${path}`);
         if (path.endsWith("/info")) return Response.json({ version: { Version: "6.0.2" } });
         if (path.endsWith("/logs")) return new Response("rescue log\n");
@@ -84,7 +96,6 @@ test.each(["pre-helper", "unmarked", "damaged"] as const)(
         AbsolutePath.make(join(root, "state")),
         ownerOnlyFileAccess,
       );
-      await Effect.runPromise(persistAppliedPlan(state, plan));
       const provider = await Effect.runPromise(
         makeRuntimeProvider({
           platform: "linux",
@@ -106,6 +117,11 @@ test.each(["pre-helper", "unmarked", "damaged"] as const)(
           },
         }),
       );
+      const engineIdentity = await Effect.runPromise(
+        provider.readEngineIdentity ?? Effect.succeed(undefined),
+      );
+      if (engineIdentity === undefined) throw new Error("Missing marker from reachable runtime");
+      await Effect.runPromise(persistAppliedPlan(state, appliedPlanRecord({ ...plan, engineIdentity })));
       requests.length = 0;
       // When real provider operations use the reachable API.
       expect(await Effect.runPromise(provider.inspect({ app, service, plan }))).toMatchObject({
@@ -234,21 +250,23 @@ test.each([false, undefined])("starting init:%s does not prepare a sibling's nat
           ping: Effect.void,
           request: (request) =>
             Effect.succeed(
-              request.method === "GET"
-                ? {
-                    status: 200,
-                    body: JSON.stringify({
-                      Id: "selected-id",
-                      Config: {
-                        Labels: {
-                          "dev.lando.app": app,
-                          "dev.lando.app-root": plan.root,
-                          "dev.lando.service": service,
+              request.method === "GET" && request.path === "/volumes/lando-storage-identity-v1"
+                ? podmanMarkerResponse()
+                : request.method === "GET"
+                  ? {
+                      status: 200,
+                      body: JSON.stringify({
+                        Id: "selected-id",
+                        Config: {
+                          Labels: {
+                            "dev.lando.app": app,
+                            "dev.lando.app-root": plan.root,
+                            "dev.lando.service": service,
+                          },
                         },
-                      },
-                    }),
-                  }
-                : { status: 204, body: "" },
+                      }),
+                    }
+                  : { status: 204, body: "" },
             ),
         },
         podmanService: {

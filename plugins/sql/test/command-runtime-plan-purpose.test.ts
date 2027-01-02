@@ -21,6 +21,7 @@ import {
 } from "@lando/sdk/schema";
 import {
   AppPlanner,
+  type ArtifactLookupSpec,
   type ArtifactPullSpec,
   CommandConfirmation,
   DataMover,
@@ -49,7 +50,9 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-test("restore reads the desired series from the image, even when create planning would refuse the app", async () => {
+const scenarios = ["restore", "idle catalog", "foreign catalog", "reachable catalog"] as const;
+
+test.each(scenarios)("%s resolves desired series without create planning", async (scenario) => {
   const root = mkdtempSync(join(tmpdir(), "lando-sql-plan-purpose-"));
   roots.push(root);
   const providerId = ProviderId.make("test");
@@ -109,7 +112,15 @@ test("restore reads the desired series from the image, even when create planning
     services: database({}),
     primaryService: undefined,
   });
-  const recorded = appliedPlanRecord({ ...desired, services: database({ image: "8.0" }) });
+  const engine = {
+    fingerprint: `podman-storage-v1:${"a".repeat(64)}`,
+    endpoint: "unix:///managed/podman.sock",
+  };
+  const recorded = appliedPlanRecord({
+    ...desired,
+    services: database({ image: "8.0" }),
+    ...(scenario === "restore" ? {} : { engineIdentity: engine }),
+  });
   const pulls: ArtifactPullSpec[] = [];
   const snapshot = SnapshotInfo.make({
     owner: identity,
@@ -137,6 +148,22 @@ test("restore reads the desired series from the image, even when create planning
   const provider = {
     ...TestRuntimeProvider,
     id: providerId,
+    ...(scenario === "restore"
+      ? {}
+      : {
+          engineIdentity: engine,
+          readEngineIdentity: Effect.succeed(
+            scenario === "idle catalog"
+              ? undefined
+              : scenario === "foreign catalog"
+                ? { ...engine, fingerprint: `podman-storage-v1:${"b".repeat(64)}` }
+                : engine,
+          ),
+          getStatus: Effect.succeed({ state: "idle" as const }),
+          ensureReady: Effect.die("Catalog listing must not prepare the runtime."),
+        }),
+    findArtifact: ({ ref }: ArtifactLookupSpec) =>
+      Effect.succeed({ providerId, ref, imageId: "sha256:mysql-runtime" }),
     pullArtifact: (spec: ArtifactPullSpec) => {
       pulls.push(spec);
       return Effect.succeed({
@@ -243,6 +270,16 @@ test("restore reads the desired series from the image, even when create planning
       }),
     ),
   );
+  if (scenario !== "restore") {
+    const listed = await Effect.runPromise(
+      runDbCommand({ action: "snapshots" }).pipe(Effect.provide(layers)),
+    );
+    expect(listed).toMatchObject({
+      restoreMatch: scenario === "reachable catalog" ? "image" : "version-series",
+    });
+    expect(pulls).toEqual([]);
+    return;
+  }
   // When
   const outcome = await Effect.runPromise(
     runDbCommand({ action: "restore", snapshotId: "snap-1" }).pipe(

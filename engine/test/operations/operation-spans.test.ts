@@ -61,13 +61,14 @@ test("nests provider inspection under the operation span when info runs against 
     })),
   ).toEqual([
     { name: "AppOperation.infoForPlan", parent: Option.none() },
+    { name: "AppPlacement.requireOwningEngine", parent: Option.some("AppOperation.infoForPlan") },
     { name: "Connections.observePlan", parent: Option.some("AppOperation.infoForPlan") },
     { name: "RuntimeProvider.inspect", parent: Option.some("Connections.observePlan") },
     { name: "Connections.collectObserved", parent: Option.some("AppOperation.infoForPlan") },
   ]);
   const operation = spans[0];
-  const collection = spans[1];
-  const inspection = spans[2];
+  const collection = spans[2];
+  const inspection = spans[3];
   expect(operation).toBeDefined();
   expect(inspection).toBeDefined();
   if (operation === undefined || collection === undefined || inspection === undefined)
@@ -75,5 +76,5 @@ test("nests provider inspection under the operation span when info runs against 
   expect(Option.getOrUndefined(collection.parent)?.spanId).toBe(operation.spanId);
   expect(Option.getOrUndefined(inspection.parent)?.spanId).toBe(collection.spanId);
   expect(inspection.traceId).toBe(operation.traceId);
-  expect(spans.map((span) => span.status._tag)).toEqual(["Ended", "Ended", "Ended", "Ended"]);
+  expect(spans.map((span) => span.status._tag)).toEqual(["Ended", "Ended", "Ended", "Ended", "Ended"]);
 });

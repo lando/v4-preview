@@ -16,6 +16,8 @@ export const killProcessTree = (pid: number, signal: "SIGTERM" | "SIGKILL", deta
   try {
     process.kill(detached ? -pid : pid, signal);
   } catch (cause) {
+    // Darwin skips zombies when signaling a group and returns EPERM if no live member remains.
+    if (detached && process.platform === "darwin" && isErrnoCode(cause, "EPERM")) return;
     if (!isErrnoCode(cause, "ESRCH")) throw cause;
   }
 };

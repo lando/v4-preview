@@ -5,16 +5,9 @@ import type { LanguageSource } from "../language/errors.ts";
 import type { ParsedWorkflowLanguage } from "../language/parse.ts";
 import { tokenSource } from "../language/template.ts";
 import { planningError } from "./errors.ts";
-import { validateJobGraph } from "./graph.ts";
-import {
-  type ConditionInput,
-  type ConditionIntent,
-  type DependencyCause,
-  type StrategyIntent,
-  classifyCondition,
-  expandJob,
-} from "./job-evaluation.ts";
+import type { ConditionInput, ConditionIntent, DependencyCause, StrategyIntent } from "./job-evaluation.ts";
 import { jobMapping } from "./job-fields.ts";
+import { jobRegistry } from "./registry.ts";
 
 export type { ConditionIntent, LegIntent, StrategyIntent } from "./job-evaluation.ts";
 // Private, unredacted static intent. Only the report projection may turn it into output.
@@ -50,7 +43,7 @@ const dependencyCause = Effect.fnUntraced(function* (
   const causes = direct.filter(isCause);
   const because = causes.length > 0 ? causes : lineage.filter(isCause);
   if (because.length === 0) return {};
-  const unknown = yield* classifyCondition({
+  const unknown = yield* jobRegistry.condition.evaluate({
     ...input,
     facts: { ...input.facts, needs: Object.fromEntries(direct.map(({ job }) => [job, {}])) },
     snapshot: { ...input.snapshot, ancestorJobs: lineage.map(() => ({})) },
@@ -70,7 +63,7 @@ export const analyzeWorkflow = Effect.fn("ActionsPlanning.analyzeWorkflow")(func
 ) {
   const file = parsed.source.file;
   const jobs = parsed.workflow.jobs;
-  const order = yield* validateJobGraph(
+  const order = yield* jobRegistry.graph.evaluate(
     jobs.map((job) => {
       const raw = jobMapping(parsed.token, job.id.value);
       return {
@@ -81,7 +74,7 @@ export const analyzeWorkflow = Effect.fn("ActionsPlanning.analyzeWorkflow")(func
     }),
     parsed.source,
   );
-  let remaining = 256;
+  let remaining: number = jobRegistry.expansion.limits.legs;
   const known = new Map<string, NeedFacts>();
   const lineages = new Map<string, ReadonlySet<string>>();
   const intents: JobIntent[] = [];
@@ -107,7 +100,7 @@ export const analyzeWorkflow = Effect.fn("ActionsPlanning.analyzeWorkflow")(func
       snapshot: { cancelled: false, previousSteps: [], ancestorJobs: results(lineage).map(ancestorStatus) },
       source: conditionSource,
     };
-    const decided = yield* classifyCondition(input);
+    const decided = yield* jobRegistry.condition.evaluate(input);
     const condition =
       decided.status === "never"
         ? { ...decided, ...(yield* dependencyCause(input, results(needs), results(lineage))) }
@@ -115,7 +108,7 @@ export const analyzeWorkflow = Effect.fn("ActionsPlanning.analyzeWorkflow")(func
     known.set(id, condition.status === "never" ? skipped : (assumptions.get(id) ?? {}));
     let strategy: StrategyIntent = { status: "not-applicable" };
     if (condition.status !== "never") {
-      const expansion = yield* expandJob({ job, raw, facts: jobFacts, remaining, file });
+      const expansion = yield* jobRegistry.expansion.evaluate({ job, raw, facts: jobFacts, remaining, file });
       remaining -= expansion.budgetUsed;
       strategy = expansion.strategy;
     }

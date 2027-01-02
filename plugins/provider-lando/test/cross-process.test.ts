@@ -32,7 +32,7 @@ import { Effect, Schema } from "effect";
 import type { PodmanServiceRunner } from "../src/podman-service-runner.ts";
 import { decodeNetworkCreate } from "./network-fixture.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
-import { makeProviderLayer } from "./provider-fixture.ts";
+import { makeProviderLayer, podmanMarkerResponseFor } from "./provider-fixture.ts";
 import { installLinuxRuntimeFixture } from "./support/installed-runtime-fixture.ts";
 
 const providerId = ProviderId.make("lando");
@@ -213,6 +213,8 @@ const makeFakePodmanState = (options: { readonly failVolumeRemove?: () => boolea
     ping: Effect.succeed(undefined),
     request: (request) =>
       Effect.sync((): EngineHttpResponse => {
+        const marker = podmanMarkerResponseFor(request);
+        if (marker !== undefined) return marker;
         calls.push(request);
         if (request.path === "/info") return { status: 200, body: '{"ID":"test-daemon"}' };
         const containerMatch = request.path.match(/^\/containers\/([^/?]+)(?:\/([^?]+))?/u);

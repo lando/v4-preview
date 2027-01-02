@@ -26,6 +26,8 @@ export const TEMPLATE_COMPLETION_OUTCOMES = ["success", "failure", "interrupted"
 // Privacy allowlist for packaged templates, reviewed separately from external catalogs.
 export const BUNDLED_TELEMETRY_TEMPLATE_IDS = [
   "drupal-module",
+  "full-stack",
+  "ghost-theme",
   "hugo",
   "mailpit",
   "mean",

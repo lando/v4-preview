@@ -1,8 +1,10 @@
 import { httpJsonFetch } from "@lando/engine/services/json-fetch";
+import { isDownloadError } from "@lando/http-client/downloader-errors";
+import { formatRetryAfterWait, retryAfterRemediation } from "@lando/http-client/downloader-retry-after";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { DownloadFetchError, RecipeSourceError, causeMessage } from "@lando/sdk/errors";
 import { displaySource } from "@lando/source-acquisition";
-import type { NpmRegistryTransport } from "@lando/source-acquisition/npm";
+import { type NpmRegistryTransport, npmPackumentUrl } from "@lando/source-acquisition/npm";
 import { Schema } from "effect";
 import { type AuthenticatedArchiveTransport, defaultArchiveTransport } from "./archive-transport";
 import type { NpmRegistryConfig } from "./npm-registry-config";
@@ -33,10 +35,11 @@ const Packument = Schema.Struct({
   ),
 });
 
+const redactText = (text: string, config: NpmRegistryConfig): string =>
+  createStandaloneRedactor("secrets", { authoritativeTokens: config.redactionTokens }).redactString(text);
+
 const failureDetail = (cause: unknown, config: NpmRegistryConfig): string =>
-  createStandaloneRedactor("secrets", { authoritativeTokens: config.redactionTokens }).redactString(
-    causeMessage(cause),
-  );
+  redactText(causeMessage(cause), config);
 
 const displayRegistry = displaySource;
 
@@ -59,8 +62,7 @@ export const defaultNpmRegistryClient = (
   const fetchPackument: NpmRegistryTransport["packument"] = async (packageName, options) => {
     const config = await snapshot();
     const registry = config.registryFor(packageName, registryUrl);
-    const encoded = packageName.replace(/\//gu, "%2f");
-    const url = `${registry.replace(/\/+$/u, "")}/${encoded}`;
+    const url = npmPackumentUrl(registry, packageName);
     const authorization = config.authorizationFor(url, registry);
     let response: Awaited<ReturnType<typeof httpJsonFetch>>;
     try {
@@ -90,13 +92,22 @@ export const defaultNpmRegistryClient = (
       });
     }
     if (response.status < 200 || response.status >= 300) {
+      const auth = isAuthStatus(response.status);
+      const retryAfterMs = response.retryAfterMs;
+      const waitSuffix =
+        retryAfterMs !== undefined && retryAfterMs > 0
+          ? ` and asked Lando to wait ${formatRetryAfterWait(retryAfterMs)}`
+          : "";
       throw new RecipeSourceError({
-        message: `npm registry ${displayRegistry(registry)} returned HTTP ${response.status} for "${packageName}".`,
+        message: `npm registry ${displayRegistry(registry)} returned HTTP ${response.status}${waitSuffix} for "${packageName}".`,
         source: packageName,
-        kind: isAuthStatus(response.status) ? "auth" : "registry-failed",
-        remediation: isAuthStatus(response.status)
+        kind: auth ? "auth" : "registry-failed",
+        remediation: auth
           ? config.authRemediation(registry)
-          : "Check the npm registry URL and network access, then retry.",
+          : retryAfterMs !== undefined && retryAfterMs > 0
+            ? retryAfterRemediation(retryAfterMs)
+            : "Check the npm registry URL and network access, then retry.",
+        ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
       });
     }
     try {
@@ -123,13 +134,33 @@ export const defaultNpmRegistryClient = (
       });
     } catch (cause) {
       const auth = cause instanceof DownloadFetchError && isAuthStatus(cause.status);
+      const retryAfterMs = cause instanceof DownloadFetchError ? cause.retryAfterMs : undefined;
+      const redactedCause =
+        cause instanceof DownloadFetchError
+          ? new DownloadFetchError({
+              message: redactText(cause.message, config),
+              urlOrigin: redactText(cause.urlOrigin, config),
+              reason: cause.reason,
+              transportCode:
+                cause.transportCode === undefined ? undefined : redactText(cause.transportCode, config),
+              status: cause.status,
+              retryAfterMs: cause.retryAfterMs,
+              trustCause: cause.trustCause,
+              attempts: cause.attempts,
+              remediation: redactText(cause.remediation, config),
+            })
+          : undefined;
       throw new RecipeSourceError({
         message: `Could not download npm tarball for "${resolved.packageName}": ${failureDetail(cause, config)}`,
         source: resolved.packageName,
         kind: auth ? "auth" : "download-failed",
         remediation: auth
           ? config.authRemediation(registry)
-          : "Check the tarball URL, network access, and certificate trust, then retry.",
+          : isDownloadError(cause)
+            ? redactText(cause.remediation, config)
+            : "Check the tarball URL, network access, and certificate trust, then retry.",
+        ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+        ...(redactedCause === undefined ? {} : { cause: redactedCause }),
       });
     }
   };

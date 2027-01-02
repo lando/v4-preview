@@ -449,5 +449,9 @@ export class LandofileIncludeError extends Schema.TaggedError<LandofileIncludeEr
     layer: Schema.optional(LandofileLayer).annotate({
       description: "The Landofile layer whose include resolution reached the failing entry.",
     }),
+    retryAfterMs: Schema.optional(Schema.Number).annotate({
+      description:
+        "Server-requested Retry-After wait in milliseconds from a 429/503 response; absent when no valid hint was sent.",
+    }),
   },
 ) {}

@@ -41,6 +41,7 @@ export const mapSourceAcquisitionError = (error: SourceAcquisitionError) =>
     source: error.source,
     kind: includeKind(error.kind),
     remediation: error.remediation,
+    ...(error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }),
   });
 
 export const runSource = <A>(

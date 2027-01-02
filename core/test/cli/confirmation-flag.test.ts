@@ -186,6 +186,7 @@ describe("registry-wide confirmation flags", () => {
         "app:storage:prune",
         "apps:gc",
         "apps:poweroff",
+        "apps:workspace:remove",
         "db:export",
         "db:import",
         "db:reset",
@@ -193,6 +194,7 @@ describe("registry-wide confirmation flags", () => {
         "db:snapshots:prune",
         "meta:global:rebuild",
         "meta:plugin:remove",
+        "meta:snapshots:forget",
         "meta:snapshots:gc",
       ],
       // Only what the user can recreate in one command: a new entry skips the CLI question.

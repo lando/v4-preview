@@ -17,14 +17,11 @@ import { Result } from "effect";
 
 export type ValueType = "string" | "number" | "boolean" | "json" | "yaml";
 
-export interface ValueParseFailure {
-  readonly type: ValueType;
-  readonly raw: string;
+interface ValueParseFailure {
   readonly message: string;
 }
 
-const fail = (type: ValueType, raw: string, message: string): Result.Result<never, ValueParseFailure> =>
-  Result.fail({ type, raw, message });
+const fail = (message: string): Result.Result<never, ValueParseFailure> => Result.fail({ message });
 
 // A line starting with `---` or `...` followed by whitespace or the end of the
 // line is always a YAML document marker; it cannot appear inside any scalar.
@@ -145,24 +142,21 @@ const nonJsonProblem = (value: unknown): string | undefined => {
 
 const parseYamlDocument = (raw: string): Result.Result<unknown, ValueParseFailure> => {
   if (hasDocumentMarker(raw)) {
-    return fail("yaml", raw, "A config value is one YAML document without `---` or `...` markers.");
+    return fail("A config value is one YAML document without `---` or `...` markers.");
   }
   try {
     const value: unknown = Bun.YAML.parse(raw);
     if (hasYamlTag(raw, value)) {
       return fail(
-        "yaml",
-        raw,
         "A config value cannot carry a YAML tag. Remove the tag, quote it inside the value, or pass `--type string` to store the text as written.",
       );
     }
     const problem = nonJsonProblem(value);
-    return problem === undefined ? Result.succeed(value) : fail("yaml", raw, problem);
+    return problem === undefined ? Result.succeed(value) : fail(problem);
   } catch (cause) {
-    if (cause instanceof SyntaxError) return fail("yaml", raw, "The value is not valid YAML.");
+    if (cause instanceof SyntaxError) return fail("The value is not valid YAML.");
     // Bun's parser and the data walk are recursive, so deeply nested input exhausts the stack.
-    if (cause instanceof RangeError)
-      return fail("yaml", raw, "The value is too deeply nested to store as config data.");
+    if (cause instanceof RangeError) return fail("The value is too deeply nested to store as config data.");
     throw cause;
   }
 };
@@ -235,14 +229,19 @@ export const projectYamlPermissionModes = (
   return restore(candidate);
 };
 
-export const parseTypedValue = (raw: string, type: ValueType): Result.Result<unknown, ValueParseFailure> => {
+export const parseTypedValue = (
+  raw: string,
+  type: ValueType,
+  redactValue = false,
+): Result.Result<unknown, ValueParseFailure> => {
+  const shown = () => (redactValue ? "The value" : `\`${raw}\``);
   switch (type) {
     case "string":
       return Result.succeed(raw);
     case "number": {
       const num = Number(raw.trim());
       if (raw.trim() === "" || !Number.isFinite(num)) {
-        return fail("number", raw, `\`${raw}\` is not a finite number.`);
+        return fail(`${shown()} is not a finite number.`);
       }
       return Result.succeed(num);
     }
@@ -250,13 +249,19 @@ export const parseTypedValue = (raw: string, type: ValueType): Result.Result<unk
       const t = raw.trim();
       if (t === "true") return Result.succeed(true);
       if (t === "false") return Result.succeed(false);
-      return fail("boolean", raw, `\`${raw}\` is not a boolean (expected \`true\` or \`false\`).`);
+      return fail(`${shown()} is not a boolean (expected \`true\` or \`false\`).`);
     }
     case "json":
       try {
-        return Result.succeed(JSON.parse(raw) as unknown);
+        const value: unknown = JSON.parse(raw);
+        return Result.succeed(value);
       } catch (cause) {
-        return fail("json", raw, `\`${raw}\` is not valid JSON: ${causeMessage(cause)}`);
+        if (!(cause instanceof SyntaxError)) throw cause;
+        return fail(
+          redactValue
+            ? "The value is not valid JSON."
+            : `${shown()} is not valid JSON: ${causeMessage(cause)}`,
+        );
       }
     case "yaml":
       return parseYamlDocument(raw);

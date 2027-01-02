@@ -71,7 +71,7 @@ test.each([
   }
 });
 
-test("CI routes failed-shard timings outside the baseline refresh artifact names", async () => {
+test("CI separates failed-shard timings and reports observations only after success", async () => {
   const strings = Schema.Record(Schema.String, Schema.String);
   const ciWorkflow = await Bun.file(resolve(import.meta.dirname, "../../../.github/workflows/ci.yml")).text();
   const { jobs } = Schema.decodeUnknownSync(
@@ -99,6 +99,15 @@ test("CI routes failed-shard timings outside the baseline refresh artifact names
   const testStep = steps.findIndex((step) => step.run?.startsWith("bun run test:unit:shard "));
   const upload = steps.slice(testStep + 1).find((step) => step.uses?.startsWith("actions/upload-artifact@"));
 
+  const shard = "${{ matrix.shard }}/4";
+  expect(steps[testStep]?.run).toBe(`bun run test:unit:shard ${shard}`);
+  expect(steps.at(-2)?.uses).toBe("./.github/actions/upload-test-results");
+  expect(steps.at(-1)?.run).toContain("elapsed >= 0 && elapsed < 1200");
+  expect(steps.at(-1)).toMatchObject({
+    if: "${{ success() && steps.unit-tests.outcome == 'success' }}",
+    "continue-on-error": true,
+    run: expect.stringContaining(`timeout -k 2s 15s bun scripts/hybrid-ci.ts observe-hosted ${shard}`),
+  });
   expect(steps[testStep]?.env?.LANDO_TEST_SHARD_TIMINGS).toBe("${{ runner.temp }}/unit-test-timings.json");
   expect(upload).toMatchObject({
     if: "${{ !cancelled() && (steps.unit-tests.outcome == 'success' || steps.unit-tests.outcome == 'failure') }}",

@@ -1,4 +1,6 @@
 import { join } from "node:path";
+import type { EngineHttpRequest } from "@lando/container-runtime/engine-api";
+import { PODMAN_STORAGE_IDENTITY_VOLUME } from "@lando/container-runtime/podman/storage-identity";
 import { fixtureHelperOptionsFor } from "@lando/container-runtime/testing/exec-supervision";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeTestStateStore, withTestVolumeLocks } from "@lando/engine/testing/state-store";
@@ -53,3 +55,18 @@ export const makeProviderLayer = (
 };
 export const bringUp: typeof apply = (plan, options) =>
   apply(plan, { ...fixtureHelperOptionsFor(options.api), ...options });
+
+export const podmanMarkerResponse = (uuid = "c58cacbb-4dbe-4f0b-bd86-8dc9bf9a390c") => ({
+  status: 200,
+  body: JSON.stringify({
+    Name: PODMAN_STORAGE_IDENTITY_VOLUME,
+    Driver: "local",
+    Options: {},
+    Labels: { "dev.lando.storage-identity-version": "1", "dev.lando.storage-identity": uuid },
+  }),
+});
+
+export const podmanMarkerResponseFor = ({ method, path }: EngineHttpRequest) =>
+  method === "GET" && path === `/volumes/${PODMAN_STORAGE_IDENTITY_VOLUME}`
+    ? podmanMarkerResponse()
+    : undefined;

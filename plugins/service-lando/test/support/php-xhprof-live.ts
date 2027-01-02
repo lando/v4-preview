@@ -2,6 +2,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { serviceContainerName } from "@lando/container-runtime/plan";
+import { makePodmanStorageIdentity } from "@lando/container-runtime/podman/storage-identity";
 import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { dispatchesArtifactBuild } from "@lando/engine/services/build-artifact-runner";
 import { buildKeyForService } from "@lando/engine/services/build-key";
@@ -9,14 +10,20 @@ import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/tran
 import { buildArtifactWithSources } from "@lando/engine/testing/build-source-store";
 import { makeTestStateStore, recordCreatedVolume } from "@lando/engine/testing/state-store";
 import { bringDown, bringUp, exec, layer as providerLayer } from "@lando/provider-lando";
-import { type CurrentExecutableAppPlan, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import {
+  type AppliedAppPlan,
+  type CurrentExecutableAppPlan,
+  ServiceName,
+  type ServicePlan,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
 import { RuntimeProvider, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { liveBuildLabels, makeLiveBuildApi } from "./live-build-cache.ts";
 import { planOwnershipFixture } from "./php-ownership-stack.ts";
 
 export interface ProfiledApp {
-  readonly plan: CurrentExecutableAppPlan;
+  readonly plan: AppliedAppPlan;
   readonly provider: RuntimeProviderShape;
   readonly exec: (
     service: string,
@@ -70,7 +77,12 @@ export const startProfiledApp = async (input: {
       await rm(root, { recursive: true, force: true });
     }
   };
+  let applied: AppliedAppPlan;
   try {
+    // Direct bringUp bypasses the provider's apply-time storage binding.
+    const engineIdentity = await Effect.runPromise(
+      makePodmanStorageIdentity(api, input.socketPath, { providerId: provider.id }).ensure(),
+    );
     await Effect.runPromise(acquirePlanImages(plan, api));
     const services: Array<ServicePlan> = [];
     for (const service of Object.values(plan.services)) {
@@ -103,6 +115,7 @@ export const startProfiledApp = async (input: {
           recordCreatedVolume(provider, started, fact).pipe(Effect.provide(stateStore)),
       }).pipe(Effect.provide(stateStore)),
     );
+    applied = appliedPlanRecord({ ...started, engineIdentity });
   } catch (error) {
     await stop().catch((cleanup: unknown) => {
       throw new AggregateError([error, cleanup], `${id} failed to start, and its cleanup failed too`);
@@ -110,7 +123,7 @@ export const startProfiledApp = async (input: {
     throw error;
   }
   return {
-    plan,
+    plan: applied,
     provider,
     exec: (service, command) =>
       Effect.runPromise(

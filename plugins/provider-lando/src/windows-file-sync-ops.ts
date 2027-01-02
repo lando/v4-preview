@@ -2,14 +2,27 @@ import { volumeWitnessImage } from "@lando/container-runtime/data-plane";
 import { libpodPullDialect } from "@lando/container-runtime/dialect";
 import type { PodmanApiClient, ProviderErrorContext } from "@lando/container-runtime/engine-api";
 import { pullImage as runtimePullImage } from "@lando/container-runtime/image-pull";
+import { guardActivePodmanStorage } from "@lando/container-runtime/provider-assembly";
 import { mapFailures } from "@lando/sdk/command-result";
+import { sha256Hex } from "@lando/sdk/digest";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import { type AppPlanBase, type HostPlatform, hostPlatformFamily } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  type ContainerDisposition,
+  type EngineIdentity,
+  type HostPlatform,
+  hostPlatformFamily,
+} from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { inspectAppliedFileSync, verifiedFileSyncSessions } from "./applied-file-sync.ts";
-import { inspectWindowsSyncHelper, removeWindowsSyncHelper } from "./windows-sync-helper.ts";
+import {
+  inspectRecordedWindowsSyncBinding,
+  inspectWindowsSyncHelper,
+  prepareRecordedWindowsSyncDisposal,
+  removeWindowsSyncHelper,
+} from "./windows-sync-helper.ts";
 import { quiesceRetainedWindowsSyncWriters } from "./windows-sync-recovery.ts";
 import {
   makeWindowsSyncTargetOperations,
@@ -21,14 +34,22 @@ export interface WindowsFileSyncDeps {
   readonly platform: HostPlatform;
   readonly shouldManageRuntime: boolean;
   readonly ctx: ProviderErrorContext;
-  readonly podmanApi?: PodmanApiClient;
+  readonly podman?: {
+    readonly api: PodmanApiClient;
+    readonly readEngineIdentity: Effect.Effect<EngineIdentity | undefined>;
+  };
   readonly appliedPlanState?: PluginStateStore;
   readonly ensureEffect: Effect.Effect<void, ProviderUnavailableError>;
 }
 
 export type WindowsFileSyncProviderContribution = Pick<
   RuntimeProviderShape,
-  "inspectAppliedFileSync" | "prepareFileSyncTargets" | "quiesceRetainedFileSync" | "disposeFileSyncTargets"
+  | "inspectAppliedFileSync"
+  | "prepareFileSyncTargets"
+  | "quiesceRetainedFileSync"
+  | "disposeFileSyncTargets"
+  | "inspectRecordedFileSyncDisposal"
+  | "prepareRecordedFileSyncDisposal"
 >;
 
 export const makeWindowsFileSyncOps = (
@@ -37,38 +58,15 @@ export const makeWindowsFileSyncOps = (
   readonly supportsPreparedVolume: boolean;
   readonly operations: WindowsFileSyncProviderContribution;
 } => {
-  const { platform, shouldManageRuntime, ctx, podmanApi, appliedPlanState, ensureEffect } = deps;
+  const { platform, shouldManageRuntime, ctx, podman, appliedPlanState, ensureEffect } = deps;
   const family = hostPlatformFamily(platform);
-  if (family !== "win32" || appliedPlanState === undefined || podmanApi === undefined) {
+  if (family !== "win32" || appliedPlanState === undefined || podman === undefined) {
     return { supportsPreparedVolume: false, operations: {} };
   }
 
+  const { api: podmanApi, readEngineIdentity } = podman;
   const windowsSyncImage = volumeWitnessImage.ref;
-  const windowsSyncTargets =
-    shouldManageRuntime && podmanApi.request !== undefined
-      ? makeWindowsSyncTargetOperations(podmanApi, appliedPlanState, (image) =>
-          runtimePullImage(podmanApi, image, {
-            ctx,
-            dialect: libpodPullDialect,
-            policy: "missing",
-          }).pipe(
-            Effect.asVoid,
-            mapFailures((cause) =>
-              cause instanceof ProviderUnavailableError
-                ? cause
-                : new ProviderUnavailableError({
-                    providerId: "lando",
-                    operation: "prepareFileSyncTargets",
-                    message: "Could not prepare the pinned Windows sync helper image.",
-                    remediation: "Retry after checking the managed Podman image store.",
-                    cause,
-                  }),
-            ),
-          ),
-        )
-      : undefined;
-
-  if (windowsSyncTargets === undefined) {
+  if (!shouldManageRuntime || podmanApi.request === undefined) {
     return {
       supportsPreparedVolume: false,
       operations: {
@@ -77,6 +75,32 @@ export const makeWindowsFileSyncOps = (
       },
     };
   }
+
+  const guarded = guardActivePodmanStorage(podmanApi, {
+    providerId: ctx.providerId,
+    read: readEngineIdentity,
+  });
+  const disposalApi = { ...guarded.api, verifyStorage: guarded.verify };
+  const windowsSyncTargets = makeWindowsSyncTargetOperations(guarded.api, appliedPlanState, (image) =>
+    runtimePullImage(guarded.api, image, {
+      ctx,
+      dialect: libpodPullDialect,
+      policy: "missing",
+    }).pipe(
+      Effect.asVoid,
+      mapFailures((cause) =>
+        cause instanceof ProviderUnavailableError
+          ? cause
+          : new ProviderUnavailableError({
+              providerId: "lando",
+              operation: "prepareFileSyncTargets",
+              message: "Could not prepare the pinned Windows sync helper image.",
+              remediation: "Retry after checking the managed Podman image store.",
+              cause,
+            }),
+      ),
+    ),
+  );
 
   const resolveVerifiedSessions = (
     plan: AppPlanBase,
@@ -127,6 +151,7 @@ export const makeWindowsFileSyncOps = (
         inspectAppliedFileSync(appliedPlanState, podmanApi, plan),
       prepareFileSyncTargets: (plan: AppPlanBase) =>
         ensureEffect.pipe(
+          Effect.andThen(guarded.verify),
           Effect.andThen(prepareWindowsSyncTargets(plan, windowsSyncImage, windowsSyncTargets)),
           Effect.map(({ targets }) => ({
             targets: targets.map(({ session, endpoint, permissions }) => ({
@@ -141,9 +166,14 @@ export const makeWindowsFileSyncOps = (
             })),
           })),
         ),
-      quiesceRetainedFileSync: Effect.fn("LandoProvider.quiesceRetainedFileSync")(function* (
-        plan: AppPlanBase,
-      ) {
+      quiesceRetainedFileSync: Effect.fn("LandoProvider.quiesceRetainedFileSync")(function* ({
+        plan,
+        containers: disposition,
+      }: {
+        readonly plan: AppPlanBase;
+        readonly containers: ContainerDisposition;
+      }) {
+        yield* guarded.verify;
         const specs = yield* resolveVerifiedSessions(plan, "quiesceRetainedFileSync", {
           unverified: "Retained sync plan cannot be verified.",
           unverifiedRemediation: "Restore the recorded app plan before retrying retained cleanup.",
@@ -152,9 +182,10 @@ export const makeWindowsFileSyncOps = (
         });
         const preparedVolumeNames: string[] = [];
         const targets = yield* Effect.forEach(specs, ({ session, permissions }) =>
-          inspectWindowsSyncHelper(podmanApi, appliedPlanState, {
+          inspectWindowsSyncHelper(guarded.api, appliedPlanState, {
             appId: String(plan.id),
             appName: plan.name,
+            root: plan.identity?.appRoot ?? plan.root,
             service: String(session.service),
             mountKey: session.mountKey,
             image: windowsSyncImage,
@@ -171,12 +202,29 @@ export const makeWindowsFileSyncOps = (
             }),
           ),
         );
-        yield* quiesceRetainedWindowsSyncWriters(podmanApi, plan, targets);
-        return { preparedVolumeNames };
+        const receipts = yield* quiesceRetainedWindowsSyncWriters(guarded.api, plan, targets, disposition);
+        return { preparedVolumeNames, ...receipts };
       }),
+      inspectRecordedFileSyncDisposal: (app, targets, runtimeObserved) =>
+        Effect.forEach(targets, (target) =>
+          inspectRecordedWindowsSyncBinding(
+            appliedPlanState,
+            app,
+            target,
+            runtimeObserved ? podmanApi : undefined,
+          ),
+        ).pipe(
+          Effect.map((bindings) => ({
+            supported: bindings.every((entry) => entry.supported),
+            identity: sha256Hex(JSON.stringify(bindings)),
+          })),
+        ),
+      prepareRecordedFileSyncDisposal: ({ app, targets }) =>
+        prepareRecordedWindowsSyncDisposal(disposalApi, appliedPlanState, ctx, app, targets),
       disposeFileSyncTargets: Effect.fn("LandoProvider.disposeFileSyncTargets")(function* (
         plan: AppPlanBase,
       ) {
+        yield* guarded.verify;
         const owned = yield* resolveVerifiedSessions(plan, "disposeFileSyncTargets", {
           unverified: "The applied accelerated mount plan cannot be verified for cleanup.",
           unverifiedRemediation: "Restore the saved app plan before retrying sync cleanup.",
@@ -185,11 +233,12 @@ export const makeWindowsFileSyncOps = (
         });
         for (const { session, permissions } of owned) {
           yield* removeWindowsSyncHelper(
-            podmanApi,
+            disposalApi,
             appliedPlanState,
             {
               appId: String(plan.id),
               appName: plan.name,
+              root: plan.identity?.appRoot ?? plan.root,
               service: String(session.service),
               mountKey: session.mountKey,
               image: windowsSyncImage,

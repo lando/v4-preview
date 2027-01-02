@@ -26,7 +26,7 @@ test.each([false, true])(
       makeRuntimeProvider({
         platform: "linux",
         dockerApi: {
-          info: Effect.succeed({}),
+          info: Effect.succeed({ ID: "fixture-docker" }),
           request: (request) => {
             if (request.path.startsWith("/containers/json?"))
               return Effect.succeed({ status: 200, body: "[]" });

@@ -81,6 +81,7 @@ test("inspects the physical container and reports its physical create evidence",
   );
 
   // When the provider observes the service.
+  requests.length = 0;
   const runtime = await Effect.runPromise(provider.inspect({ app: plan.id, service: service.name, plan }));
 
   // Then it asks for the physical container and reports that container's labels unchanged.

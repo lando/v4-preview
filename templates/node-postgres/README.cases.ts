@@ -11,7 +11,7 @@ const run = (context: ScenarioContext, ...args: string[]) =>
 export const cases: readonly GuideCase[] = [
   {
     id: "preview-and-init-parity",
-    reason: "Compare the bundled plan and generated files with direct recipe initialization",
+    reason: "Verify the bundled template replaces both recipe starter files with equivalent outputs",
     tags: ["template", "node-postgres"],
     layer: "scenario",
     run: (context) =>
@@ -28,6 +28,17 @@ export const cases: readonly GuideCase[] = [
           source: { kind: "bundled" },
           template: { id: "node-postgres" },
         });
+        expect(planned.files).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              path: "package.json",
+              action: "render",
+              replaced: true,
+              existed: false,
+            }),
+            expect.objectContaining({ path: "server.js", action: "copy", replaced: true, existed: false }),
+          ]),
+        );
         yield* Effect.promise(async () => {
           await expect(lstat(starter)).rejects.toMatchObject({ code: "ENOENT" });
         });
@@ -61,7 +72,11 @@ export const cases: readonly GuideCase[] = [
             expect(bytes, path).toEqual(await readFile(join(legacy, path)));
             expect(new Bun.CryptoHasher("sha256").update(bytes).digest("hex"), path).toBe(digest);
           }
+          expect(Bun.YAML.parse(await readFile(join(starter, ".lando.yml"), "utf8"))).toMatchObject({ name });
           expect(JSON.parse(await readFile(join(starter, "package.json"), "utf8"))).toMatchObject({ name });
+          expect(await readFile(join(starter, "server.js"))).toEqual(
+            await readFile(new URL("./files/server.js", import.meta.url)),
+          );
         });
       }),
   },

@@ -15,7 +15,11 @@ import { withBuildProvider } from "../services/build-orchestrator.ts";
 import { refuseTakenAppId } from "./app-id-collision.ts";
 import { requireOrdinarySuspensionPlan, requireOrdinarySuspensionRuntime } from "./checkpoint-context.ts";
 import { applyWorktreeSeed } from "./checkpoint-seed-apply.ts";
-import { logicalSeed, sourcePlanForSeedSuspension } from "./checkpoint-seed-copy.ts";
+import {
+  logicalSeed,
+  requireRunningSeedDatabase,
+  sourcePlanForSeedSuspension,
+} from "./checkpoint-seed-copy.ts";
 import { loadSeedInput, seedRuntime } from "./checkpoint-seed-input.ts";
 import { seedRefused } from "./checkpoint-seed-selection.ts";
 import { sqlParticipant } from "./checkpoint-stores.ts";
@@ -74,7 +78,7 @@ const seedLocked = Effect.fnUntraced(function* (worktree: WorktreeSeed, sourcePi
         "seed-provider-mismatch",
         "Live seeding requires both apps on the same provider and engine.",
       );
-    yield* requireOwningEngine(selected, "user", [input.source]);
+    yield* requireOwningEngine(selected, "user", [input.source], "before-preparation");
   }
   const databases = new Set(
     input.kind === "live"
@@ -94,10 +98,15 @@ const seedLocked = Effect.fnUntraced(function* (worktree: WorktreeSeed, sourcePi
     ? yield* sqlParticipant()
     : undefined;
   const provider = yield* prepare;
+  if (input.kind === "live") yield* requireOwningEngine(provider, "user", [input.source]);
   if (sourceToSuspend !== undefined)
     yield* requireOrdinarySuspensionRuntime({ plan: sourceToSuspend, provider });
   yield* refuseTakenAppId(target, provider, yield* registry.readAppliedPlanStrict(plan));
   const seed = { input, plan, provider, participant };
+  if (input.kind === "live") {
+    for (const { source } of input.stores)
+      if (source.kind === "sql") yield* requireRunningSeedDatabase(provider, input.source, source.service);
+  }
   const builds = yield* BuildOrchestrator;
   const { plan: built } = yield* withBuildProvider(builds.build(plan), provider);
   const prepared = yield* prepareServiceCertificates(built);

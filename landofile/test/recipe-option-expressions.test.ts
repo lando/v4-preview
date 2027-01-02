@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ServiceName } from "@lando/sdk/schema";
 import { Cause, Effect, Exit, Option } from "effect";
+import { lintLandofile } from "../src/lint.ts";
 import { loadLandofileFile, loadLandofileLayers } from "../src/service.ts";
 
 const withApp = async <A>(files: Readonly<Record<string, string>>, run: (appRoot: string) => Promise<A>) => {
@@ -249,6 +250,42 @@ describe("recipe option expressions in a loaded Landofile", () => {
       },
     );
   });
+
+  test.each([
+    ["init", "{{ env.LANDO_TYPED_DATA }}", "Expected true, false"],
+    ["init", "{{ load('./generated.json') }}", "Expected true, false"],
+    ["profiles", "{{ env.LANDO_TYPED_DATA }}", "Expected array"],
+  ] as const)(
+    "reports the type of %s returned by %s without interpreting it again",
+    async (field, expression, expected) => {
+      const data = "{{ app.name }}";
+      await withEnv({ LANDO_TYPED_DATA: data }, () =>
+        withApp(
+          {
+            ".lando.yml": "name: typed\n",
+            ".lando.base.yml": `services:\n  web:\n    image: alpine\n    ${field}: "${expression}"\n`,
+            "generated.json": JSON.stringify(data),
+          },
+          async (cwd) => {
+            const failure = await Effect.runPromise(load(cwd).pipe(Effect.flip));
+            if (failure._tag !== "LandofileValidationError") throw failure;
+            const lint = await Effect.runPromise(lintLandofile({ cwd }));
+            for (const issues of [failure.issues, lint.violations]) {
+              expect(issues).toMatchObject([
+                {
+                  path: ["services", "web", field],
+                  message: expect.stringContaining(expected),
+                  source: { file: join(cwd, ".lando.base.yml"), layer: "base" },
+                  line: 4,
+                },
+              ]);
+              expect(issues[0]?.suggestion).toBeUndefined();
+            }
+          },
+        ),
+      );
+    },
+  );
 
   test("materializes a whole recipe option reference from merged provenance", async () => {
     await withApp(

@@ -1,6 +1,7 @@
+import { maskProbeDefects } from "@lando/container-runtime/healthcheck-attempt";
 import { boundHealthcheckAttempt, runHealthcheckPhases } from "@lando/container-runtime/healthcheck-probe";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
-import { FailureRoleAnnotation, mapDefectCause, mapFailures } from "@lando/sdk/command-result";
+import { mapFailures, unscopedFailureReason } from "@lando/sdk/command-result";
 import {
   HealthcheckError,
   type HealthcheckTargetUnsupportedError,
@@ -10,7 +11,8 @@ import type { ProbeResult } from "@lando/sdk/probe";
 import type { AppId, AppPlanBase, HealthcheckPlan, ServiceName } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import type { ProcessResult, RuntimeProviderShape } from "@lando/sdk/services";
-import { Cause, Context, Effect, Exit } from "effect";
+import { Effect, Exit } from "effect";
+import { type AdmissionError, isAdmissionError } from "../../execution/admission.ts";
 import {
   type HostProbeRunners,
   interruptOnAbort,
@@ -26,6 +28,7 @@ export interface HealthcheckResult {
 }
 
 export type HealthcheckRunError =
+  | AdmissionError
   | HealthcheckTimeoutError
   | HealthcheckError
   | HealthcheckTargetUnsupportedError;
@@ -64,13 +67,8 @@ const makeAttempt = Effect.fnUntraced(function* <E extends { readonly message: s
 ): Effect.fn.Return<AttemptStatus, E> {
   const completed = yield* Effect.exit(attempt);
   if (Exit.isFailure(completed)) {
-    const [reason] = completed.cause.reasons;
-    if (
-      completed.cause.reasons.length !== 1 ||
-      reason === undefined ||
-      !Cause.isFailReason(reason) ||
-      Context.getOrUndefined(Cause.reasonAnnotations(reason), FailureRoleAnnotation) !== undefined
-    )
+    const reason = unscopedFailureReason(completed.cause);
+    if (reason?._tag !== "Fail" || isAdmissionError(reason.error))
       return yield* Effect.failCause(completed.cause);
     return { _tag: "provider", message: reason.error.message };
   }
@@ -159,9 +157,13 @@ export const makeHealthcheckRunner: (deps: {
         (attempt) => attempt._tag === "ok",
       ).pipe(
         Effect.catchCause((cause) =>
-          Effect.failCause(mapDefectCause(cause, () => "Healthcheck command defect.")),
+          Effect.failCause(maskProbeDefects(cause, "Healthcheck command defect.")),
         ),
-        mapFailures(() => toProbeError(service, "Healthcheck attempt failed while settling.")),
+        mapFailures((error) =>
+          isAdmissionError(error)
+            ? error
+            : toProbeError(service, "Healthcheck attempt failed while settling."),
+        ),
       ),
       deps.signal,
     );

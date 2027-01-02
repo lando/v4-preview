@@ -25,6 +25,7 @@ import { AppId, PortablePath } from "@lando/sdk/schema";
 import type { ProviderError } from "@lando/sdk/services";
 import { Cause, Context, Effect, Exit, Result, Schema, Stream } from "effect";
 import { FakeEngine, type Operation } from "./support/fake-engine.ts";
+import { storageMarkerName } from "./support/fake-engine-assets.ts";
 
 const secret = "ephemeral-registered-secret-identity-canary";
 const debugCause = { private: secret };
@@ -309,8 +310,9 @@ const helperAcquisitionFailure = async (
     Effect.scoped(provider.snapshotVolume({ volume: { app: AppId.make("fixture"), store: "data" } })),
   );
   if (!Exit.isFailure(exit)) throw new Error("Expected helper failure");
-  // FakeEngine supplies identity via api.info, without a request to the container API.
-  expect(engine.requests).toEqual([]);
+  expect(engine.requests).toEqual([
+    { method: "GET", operation: "storage.identity", path: `/volumes/${storageMarkerName}` },
+  ]);
   return failureOutcomeFromCause(exit.cause).error;
 };
 

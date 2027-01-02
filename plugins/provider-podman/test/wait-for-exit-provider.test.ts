@@ -71,6 +71,7 @@ test("waitForExit does not send a Podman wait request after the caller aborts", 
     );
 
     // When
+    requestedPaths.length = 0;
     const exit = await Effect.runPromiseExit(
       Effect.scoped(
         provider.waitForExit({ app: appId, service: serviceName }, { signal: controller.signal }),

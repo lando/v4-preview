@@ -3,6 +3,7 @@ import { internalErrorRemediation } from "@lando/sdk/command-result";
 import { VolumeOperationError } from "@lando/sdk/errors";
 import type { EphemeralRunSpec } from "@lando/sdk/services";
 import { Context, Effect } from "effect";
+import { requireAppVolume } from "./app-volume-reservation.ts";
 import type { DataPlaneApiClient, ProviderDataPlaneOptions } from "./data-plane.ts";
 import { ensureEphemeral2xx } from "./ephemeral-http-failure.ts";
 import { confirmHelperEngine } from "./helper-engine.ts";
@@ -57,6 +58,8 @@ export const ensureEphemeralVolumes = Effect.fnUntraced(function* (
 ) {
   const mounts = spec.mounts ?? [];
   if (mounts.length === 0) return;
+  const stores = [...new Set(mounts.map((mount) => mount.store))];
+  for (const name of stores) yield* requireAppVolume(options, "run.volume", name);
   const owner = spec.owner;
   const plan = owner?.plan;
   if (owner === undefined || plan === undefined || plan.identity === undefined || plan.id !== owner.app) {
@@ -74,7 +77,6 @@ export const ensureEphemeralVolumes = Effect.fnUntraced(function* (
     );
   }
   const bound = yield* guardedMountVolumes;
-  const stores = [...new Set(mounts.map((mount) => mount.store))];
   for (const name of stores) {
     const store = plan.stores.find((candidate) => candidate.name === name);
     if (store === undefined) {

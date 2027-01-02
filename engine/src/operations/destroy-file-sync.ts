@@ -4,6 +4,7 @@ import {
   type AppPlanBase,
   type FileSyncQuiesceResult,
   type FileSyncSessionInfo,
+  appliedPlanRecord,
   fileSyncDisposalCommitted,
   planFileSyncDisposal,
 } from "@lando/sdk/schema";
@@ -31,12 +32,14 @@ import {
 import { acquireFileSyncEngine } from "./file-sync-acquire.ts";
 import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { sameFileSyncSessionSpec } from "./file-sync-paths.ts";
+import { verifyFileSyncStorage, withFileSyncStorage } from "./file-sync-storage.ts";
 import { markUpgradeTeardown } from "./upgrade-teardown-boundary.ts";
 
 type DestroyFileSync = {
   readonly applicable: boolean;
   readonly resumed: boolean;
-  readonly quiesceRetained: Effect.Effect<void, FileSyncStopError | ProviderError>;
+  readonly checkStorage: Effect.Effect<void, FileSyncStopError>;
+  readonly quiesceRetained: Effect.Effect<FileSyncQuiesceResult, FileSyncStopError | ProviderError>;
   readonly dispose: Effect.Effect<FileSyncQuiesceResult, FileSyncError | ProviderError>;
   readonly complete: Effect.Effect<void, FileSyncStopError>;
   /**
@@ -53,7 +56,7 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
 ): Effect.fn.Return<DestroyFileSync, FileSyncError | ProviderError, StateStore> {
   const { plan, app } = target;
   const bundle = yield* fileSyncBundle(plan);
-  const retained = yield* pendingStartDisposal(app, plan);
+  const retained = yield* pendingStartDisposal(app, plan, provider);
   const inspected =
     provider.inspectAppliedFileSync === undefined
       ? {
@@ -90,6 +93,18 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
       message,
       remediation,
     });
+  const recorded = savedPlan ?? (target.phase === "applied" ? target.plan : undefined);
+  const appliedStorage =
+    applied.status === "accelerated" && (retained === undefined || inspected.status === "accelerated")
+      ? yield* verifyFileSyncStorage(provider, {
+          ...(recorded === undefined ? {} : appliedPlanRecord(recorded)),
+          appId: app.id,
+          engineId: applied.engineId,
+          source: "applied plan",
+        })
+      : undefined;
+  const storage = retained?.storage ?? appliedStorage;
+  const checkStorage = storage?.check ?? Effect.void;
   // Applied / journal identity: acquire the recorded engine, not the desired selection.
   const engine: FileSyncEngineShape | undefined =
     applied.status === "accelerated"
@@ -100,7 +115,8 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
         )
       : undefined;
   const lifecycle = applied.status === "accelerated" ? engine?.appLifecycle : undefined;
-  const phase = lifecycle === undefined ? undefined : yield* lifecycle.disposalPhase(app);
+  const phase =
+    lifecycle === undefined ? undefined : yield* withFileSyncStorage(storage, lifecycle.disposalPhase(app));
   const resumed = phase !== undefined && fileSyncDisposalCommitted(phase);
   if (resumed) yield* markUpgradeTeardown(plan.id);
   const applicable =
@@ -109,10 +125,13 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
   let sessions: readonly FileSyncSessionInfo[] = [];
   if (applicable && engine !== undefined && !resumed) {
     if (retained === undefined) {
-      sessions = yield* engine.listSessions({ app });
+      sessions = yield* withFileSyncStorage(storage, engine.listSessions({ app }));
     } else {
-      const inventory = yield* recordedSessionInventory(app, retained, { prior: inspected, engine }).pipe(
-        mapFailureErrors((cause) => acceleratedStartStopError(app, cause)),
+      const inventory = yield* withFileSyncStorage(
+        storage,
+        recordedSessionInventory(app, retained, { prior: inspected, engine }).pipe(
+          mapFailureErrors((cause) => acceleratedStartStopError(app, cause)),
+        ),
       );
       sessions = inventory.sessions;
     }
@@ -132,9 +151,10 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
       return {
         applicable: false,
         resumed,
-        quiesceRetained: Effect.void,
+        checkStorage,
+        quiesceRetained: Effect.succeed({}),
         dispose: Effect.succeed({}),
-        complete: retained?.clear ?? Effect.void,
+        complete: checkStorage.pipe(Effect.andThen(retained?.clear ?? Effect.void)),
         forget: Effect.void,
       };
     case "accelerated":
@@ -164,7 +184,7 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
   if (!retainedUnapplied && !resumed && !hasExactFileSyncSessionCoverage(applied.sessions, sessions))
     return yield* Effect.fail(coverageError());
   const quiesceRetainedWriters = Effect.gen(function* () {
-    if (!retainedUnapplied || resumed || quiesceRetained === undefined) return;
+    if (!retainedUnapplied || resumed || quiesceRetained === undefined) return {};
     if (
       !sessions.every(({ spec }) =>
         applied.sessions.some((planned) => sameFileSyncSessionSpec(planned, spec)),
@@ -176,7 +196,10 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
     )
       return yield* Effect.fail(coverageError());
     yield* markUpgradeTeardown(cleanupPlan.id);
-    const { preparedVolumeNames } = yield* quiesceRetained(cleanupPlan);
+    const { preparedVolumeNames, ...receipt } = yield* quiesceRetained({
+      plan: cleanupPlan,
+      containers: "remove",
+    });
     if (
       retained?.record.phase === "apply-intent" &&
       !preparedVolumeNames.every((name) =>
@@ -191,26 +214,34 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
         ),
       );
     }
+    return receipt;
   });
   const dispose = Effect.gen(function* () {
     if (phase === "completed") return {};
     const receipt = !retainedUnapplied && quiesce !== undefined ? yield* quiesce({ app: plan.id, plan }) : {};
     const remaining = phase === undefined ? undefined : planFileSyncDisposal(phase);
-    if (remaining === undefined || remaining.includes("drain"))
+    if (remaining === undefined || remaining.includes("drain")) {
+      yield* checkStorage;
       yield* readyFileSyncTargets(provider, cleanupPlan);
+    }
     if (lifecycle !== undefined && remaining !== undefined) {
       // Provider target cleanup sits between disposal and the completed receipt.
       for (const operation of remaining) {
         if (operation === "dispose") yield* markUpgradeTeardown(cleanupPlan.id);
+        yield* checkStorage;
         if (operation !== "completeDisposal") yield* lifecycle[operation](app);
       }
       if (disposeTargets !== undefined) yield* disposeTargets(cleanupPlan);
-      if (remaining.includes("completeDisposal")) yield* lifecycle.completeDisposal(app);
+      if (remaining.includes("completeDisposal")) {
+        yield* checkStorage;
+        yield* lifecycle.completeDisposal(app);
+      }
     } else {
       if (engine === undefined) {
         return yield* Effect.fail(failure("An accelerated mount has no matching file sync engine."));
       }
       yield* markUpgradeTeardown(cleanupPlan.id);
+      yield* checkStorage;
       yield* terminateFileSyncSessions(app, sessions).pipe(Effect.provideService(FileSyncEngine, engine));
       if (disposeTargets !== undefined) yield* disposeTargets(cleanupPlan);
     }
@@ -219,10 +250,11 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
   return {
     applicable,
     resumed,
-    quiesceRetained: quiesceRetainedWriters,
-    dispose,
-    complete: retained?.clear ?? Effect.void,
-    forget: (lifecycle?.forgetDisposal?.(app) ?? Effect.void).pipe(
+    checkStorage,
+    quiesceRetained: withFileSyncStorage(storage, quiesceRetainedWriters),
+    dispose: withFileSyncStorage(storage, dispose),
+    complete: checkStorage.pipe(Effect.andThen(retained?.clear ?? Effect.void)),
+    forget: withFileSyncStorage(storage, lifecycle?.forgetDisposal?.(app) ?? Effect.void).pipe(
       Effect.catch(({ message, remediation }) =>
         publishCommandWarnings([
           {

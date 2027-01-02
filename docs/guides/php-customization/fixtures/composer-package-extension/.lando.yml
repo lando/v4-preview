@@ -1,0 +1,7 @@
+name: php-composer-package-extension
+services:
+  app:
+    type: "php:8.3"
+    composer:
+      packages:
+        wsdltophp/packagebase: "^5"

@@ -182,6 +182,8 @@ lando mcp --allow profile:list --allow profile:show
 
 If XHGui is stopped, both commands print the `lando start` command that brings it back. They read XHGui's default SQLite storage only.
 
+If either command reports `AppPlacementError`, reconnect to the engine that holds the app's profiles. Starting XHGui on another engine won't show those runs. On Podman, [check the storage marker result](../setup/provider-selection.mdx#act-on-what-the-marker-check-found).
+
 ## Profile only the requests you choose
 
 Profiling adds work to every request. On Apache, the browser also waits while PHP sends the profile to XHGui, usually tens of milliseconds. With `via: fpm`, PHP finishes the response first, unless your app leaves an output buffer with its own callback open. To leave the other requests alone, set `xhprof: trigger` and run `lando start`:

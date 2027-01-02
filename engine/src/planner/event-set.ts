@@ -142,6 +142,12 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
   const { appSlug, defaultDomain, deferredSites } = materialized;
   const nativeSlug = landoNativeAppSlug({ slug: appSlug, identity: input.identity });
   landofile = materialized.landofile;
+  // A managed override that names a workspace opts the app out of host-proxy before any service
+  // feature is declared, so validation and endpoint projection read the same feature set.
+  const { isolation, issues: isolationIssues } = decodeWorktreeIsolation(
+    input.kind === undefined || input.kind === "user" ? landofile[WORKTREE_ISOLATION_KEY] : undefined,
+  );
+  const includeHostProxy = isolation?.workspace === undefined;
   const appDefaults = resolveUserAppDefaults(appName, appRoot, pathsService, globalConfig);
   const hostProvider = yield* hostProviderIdFrom(globalConfig?.defaultProvider);
   const provider = landofile.provider ?? hostProvider;
@@ -184,6 +190,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
     ),
     ...(unavailableSites.length === 0 ? {} : { unavailableSites }),
     ...(mode === undefined ? {} : { mode }),
+    includeHostProxy,
   });
   const dormant =
     candidates === undefined
@@ -247,9 +254,6 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
     appSlug,
     nativeSlug,
   });
-  const { isolation, issues: isolationIssues } = decodeWorktreeIsolation(
-    input.kind === undefined || input.kind === "user" ? landofile[WORKTREE_ISOLATION_KEY] : undefined,
-  );
   const { routes, issues: routeIsolationIssues } = isolateWorktreeRoutes(
     validated.routes,
     isolation,
@@ -282,6 +286,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
     host,
     env: materialized.context.env,
     gpgForward: resolveGpgAgentIntent({ landofile, globalConfig }).forward,
+    includeHostProxy,
     routes,
   });
   const issues = [

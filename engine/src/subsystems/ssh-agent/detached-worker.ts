@@ -1,3 +1,4 @@
+import { activePodmanStorageIdentity } from "@lando/container-runtime/provider-assembly";
 import { type RootOverrides, makeLandoPaths } from "@lando/paths";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -89,6 +90,10 @@ export const startDetachedAgentRelayWorker = Effect.fn("AgentRelay.startDetached
       if (options.app.kind === "global")
         return yield* Effect.fail(workerError("Global apps cannot forward an agent."));
       const entry = hostProxyWorkerEntry();
+      const approvedStorage =
+        options.delivery === "volume-relay"
+          ? yield* activePodmanStorageIdentity(options.plan.provider)
+          : undefined;
       const configuration = {
         app: { id: options.app.id, root: options.app.root, kind: options.app.kind },
         plan: { id: options.plan.id, provider: options.plan.provider },
@@ -100,7 +105,14 @@ export const startDetachedAgentRelayWorker = Effect.fn("AgentRelay.startDetached
       };
       const input: AgentRelayWorkerInput = {
         ...configuration,
-        configDigest: sha256Hex(canonicalJson({ ...configuration, workerEntry: entry })),
+        ...(approvedStorage === undefined ? {} : { approvedStorage }),
+        configDigest: sha256Hex(
+          canonicalJson({
+            ...configuration,
+            workerEntry: entry,
+            ...(approvedStorage === undefined ? {} : { storageFingerprint: approvedStorage.fingerprint }),
+          }),
+        ),
       };
       const publish = options.publish ?? (() => Effect.void);
       return yield* acquireWorker({

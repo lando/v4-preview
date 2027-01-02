@@ -36,6 +36,7 @@ export const storageTestApp = Effect.acquireRelease(
     const file = join(root, ".lando.yml");
     await Bun.write(file, landofile);
     const env = {
+      PATH: process.env.PATH ?? "",
       LANDO_USER_DATA_ROOT: join(root, "data"),
       LANDO_USER_CACHE_ROOT: join(root, "cache"),
       LANDO_USER_CONF_ROOT: join(root, "config"),

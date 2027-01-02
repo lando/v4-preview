@@ -30,7 +30,7 @@ Refresh plans from the capabilities your app's provider declares offline, so it 
 
 ## Commands update themselves
 
-Lando caches the planned app so later commands can skip a full plan. On the host CLI, any app tooling command or script, `lando --help`, `lando help`, `lando help <task>`, and `lando <task> --help` check that cache first and rebuild it when it is missing, invalid, or out of date. The cache is out of date after you:
+Lando caches your app's command names, help and input definitions. On the host CLI, any app tooling command or script, `lando --help`, `lando help`, `lando help <task>`, and `lando <task> --help` check that cache first and rebuild it when it is missing, invalid, or out of date. The cache is out of date after you:
 
 - Edit `.lando.yml` or another merged Landofile layer
 - Change an `includes:` fragment or its lockfile
@@ -39,7 +39,11 @@ Lando caches the planned app so later commands can skip a full plan. On the host
 - Add or remove a `.bun.sh` script, or edit a script's front matter
 - Upgrade Lando itself
 
-The next command just works. A fast rebuild prints nothing. In a terminal, one that takes longer than about half a second prints one line that names the cause, such as `Updating this app's commands (Landofile changed)...`. The rebuild is the same work this command does: it plans the Landofile and may fetch and pin includes, but it never starts services or the provider. It skips the checks that only matter when Lando creates containers, such as a supervised service's [`stop_signal`](../services/stop-cleanly.mdx#set-the-signal-and-grace-period), so your tasks keep running on a started app. `lando app:cache:refresh`, `lando start`, `lando restart`, and `lando rebuild` still report those.
+The next command just works. A fast rebuild prints nothing. In a terminal, one that takes longer than about half a second prints one line that names the cause, such as `Updating this app's commands (Landofile changed)...`.
+
+For a project with only host tasks or scripts, Lando can update the command list without building a full app plan. If a service contributes commands or Lando needs the plan to check your configuration, it plans the app automatically. Either path may fetch and pin includes. Neither starts services or the provider.
+
+An automatic rebuild skips the checks that only matter when Lando creates containers, such as a supervised service's [`stop_signal`](../services/stop-cleanly.mdx#set-the-signal-and-grace-period), so your tasks keep running on a started app. `lando app:cache:refresh`, `lando start`, `lando restart`, and `lando rebuild` still report those.
 
 If `lando npm` disappears after you add a second Node service, run `lando help npm` to see which services offer it. Refreshing the cache leaves the choice to you. See [Apps with more than one Node service](../services/node.mdx#apps-with-more-than-one-node-service).
 

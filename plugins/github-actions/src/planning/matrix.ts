@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import type { LanguageSource } from "../language/errors.ts";
 import { expressionDataFromUnknownSync } from "../language/expressions.ts";
+import { jobLimits } from "./compatibility.ts";
 import { planningError } from "./errors.ts";
 
 export type MatrixValue =
@@ -21,15 +22,16 @@ export const expandMatrixWithBudget = (input: unknown, limits: MatrixLimits = {}
   Effect.try({
     try: (): { readonly legs: readonly MatrixLeg[]; readonly budgetUsed: number } => {
       const fail = (code: Parameters<typeof planningError>[0]) => planningError(code, limits.source);
-      const maxJobs = limits.maxJobs ?? 256;
-      const maxWork = limits.maxWork ?? 65536;
+      const budget = jobLimits.expansion;
+      const maxJobs = limits.maxJobs ?? budget.legs;
+      const maxWork = limits.maxWork ?? budget.work;
       if (
         !Number.isInteger(maxJobs) ||
         maxJobs < 1 ||
-        maxJobs > 256 ||
+        maxJobs > budget.legs ||
         !Number.isInteger(maxWork) ||
         maxWork < 1 ||
-        maxWork > 65536
+        maxWork > budget.work
       )
         throw fail("matrix-limit");
       let work = 0;
@@ -68,22 +70,22 @@ export const expandMatrixWithBudget = (input: unknown, limits: MatrixLimits = {}
 
       try {
         expressionDataFromUnknownSync(input, {
-          limits: { valueNodes: 10000, valueBytes: 262144, valueDepth: 20 },
+          limits: budget.matrixInput,
         });
       } catch {
         throw fail("matrix-input-limit");
       }
       const visit = (value: unknown): void => {
-        if (typeof value === "string" && value.length > 16384) throw fail("matrix-input-limit");
+        if (typeof value === "string" && value.length > budget.stringLength) throw fail("matrix-input-limit");
         if (value !== null && typeof value === "object") {
           if (Array.isArray(value)) {
-            if (value.length > 256) throw fail("matrix-input-limit");
+            if (value.length > budget.matrixEntries) throw fail("matrix-input-limit");
             for (const child of value) visit(child);
           } else {
             const entries = Object.entries(value);
-            if (entries.length > 256) throw fail("matrix-input-limit");
+            if (entries.length > budget.matrixEntries) throw fail("matrix-input-limit");
             for (const [key, child] of entries) {
-              if (key.length > 256) throw fail("matrix-input-limit");
+              if (key.length > budget.keyLength) throw fail("matrix-input-limit");
               visit(child);
             }
           }

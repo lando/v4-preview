@@ -37,7 +37,13 @@ const contextFacts = Effect.fnUntraced(function* (request: AdmittedRequest, trig
       ? coerceInputs(trigger, request.inputs)
       : ({ status: "coerced", inputs: {} } as const);
   if (coerced.status === "invalid")
-    return yield* planError("input-invalid", { input: safeText(coerced.input) });
+    return yield* planError(
+      "input-invalid",
+      { input: safeText(coerced.input) },
+      coerced.problem === "unknown"
+        ? trigger.source
+        : (trigger.inputs?.[coerced.input]?.source ?? trigger.source),
+    );
   const ref = event.ref;
   const tag = ref?.startsWith("refs/tags/") === true;
   const facts: ContextFacts = {
@@ -49,14 +55,18 @@ const contextFacts = Effect.fnUntraced(function* (request: AdmittedRequest, trig
       ...(ref === undefined
         ? {}
         : { ref, ref_name: ref.replace(/^refs\/(?:heads|tags)\//u, ""), ref_type: tag ? "tag" : "branch" }),
+      ...(request.headRef === undefined ? {} : { head_ref: request.headRef }),
       ...(event.baseRef === undefined ? {} : { base_ref: event.baseRef }),
-      // GitHub sets these only for pull requests; elsewhere they read as empty. A called
-      // workflow sees its caller's event, which this plan does not know.
+      // A called workflow inherits its caller's ref fields, which the plan cannot infer.
       ...(event.name === "pull_request" || event.name === "workflow_call"
         ? {}
         : { head_ref: "", base_ref: "" }),
+      // A called workflow inherits its caller's event. Its own typed
+      // inputs are independent and do not replace the caller's payload.
       ...(event.name === "workflow_call"
-        ? {}
+        ? request.payload === undefined
+          ? {}
+          : { event: request.payload }
         : {
             event: {
               ...request.payload,
@@ -97,6 +107,7 @@ const planWorkflow = Effect.fnUntraced(function* (
   const on = isMapping(parsed.token) ? parsed.token.find("on") : undefined;
   const triggers = workflowEventTriggers(parsed);
   const decision = selectEvent(triggers, request.event, tokenSource(on ?? parsed.token, file));
+  if (decision.status === "invalid") return yield* planError(decision.reason, {}, decision.source);
   const declared = triggers.find((candidate) => candidate.name === request.event.name);
   // An unmatched schedule lists its declared crons so the caller can name the one that fired.
   const crons =

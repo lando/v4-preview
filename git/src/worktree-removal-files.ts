@@ -1,11 +1,11 @@
 import { type BigIntStats, constants } from "node:fs";
-import { lstat, open, unlink, writeFile } from "node:fs/promises";
+import { lstat, open, readdir, readlink } from "node:fs/promises";
 import { join, sep } from "node:path";
-import { annotateFailureRole } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
-import { type AppWorktreeError, isErrnoCode } from "@lando/sdk/errors";
-import type { ProcessRunner } from "@lando/sdk/services";
-import { Effect, Exit } from "effect";
+import { Effect } from "effect";
+import { gitFileError, gitFs } from "./inert-git.ts";
+import { childPath } from "./staging.ts";
+import type { IgnoreReceipt } from "./worktree-paths.ts";
 import { worktreeProblem } from "./worktree-repository.ts";
 
 const localFile = ".lando.local.yml";
@@ -32,6 +32,68 @@ export const worktreeFilesDirty = (path: string) =>
     message: "The worktree contains modified, untracked, or ignored files that would be lost.",
     remediation: "Preserve or review the files before retrying, or pass --force to discard them.",
   });
+
+export const worktreeFilteredFiles = (path: string) =>
+  worktreeProblem(path, {
+    reason: "dirty",
+    message: "The worktree has files that use a checkout filter Lando does not run.",
+    remediation: "Check the files with `git status`, then pass `--force` to remove the checkout.",
+  });
+
+export const snapshotEntry = async (path: string | Buffer, label: string, ctime: boolean) => {
+  const info = await lstat(path, { bigint: true });
+  const kind = info.isSymbolicLink()
+    ? "symlink"
+    : info.isDirectory()
+      ? "directory"
+      : info.isFile()
+        ? "file"
+        : "other";
+  const link = info.isSymbolicLink() ? (await readlink(path, { encoding: "buffer" })).toString("base64") : "";
+  return {
+    text: JSON.stringify([
+      label,
+      kind,
+      String(info.mode),
+      String(info.size),
+      String(info.mtimeNs),
+      ctime ? String(info.ctimeNs) : "",
+      String(info.ino),
+      link,
+    ]),
+    directory: info.isDirectory(),
+  };
+};
+
+/**
+ * Changes when anything below the folder does, but not when the folder itself is moved. An error names the
+ * path below `home`, the folder's own place.
+ */
+export const snapshotTree = (root: string, home = root) =>
+  gitFs(async (signal) => {
+    let at: string | Buffer = root;
+    const tree = new Bun.CryptoHasher("sha256");
+    const walk = async (path: string | Buffer, label: string, top: boolean): Promise<void> => {
+      signal.throwIfAborted();
+      at = path;
+      const entry = await snapshotEntry(path, label, !top);
+      tree.update(entry.text);
+      if (!entry.directory) return;
+      const names = await readdir(path, { encoding: "buffer" });
+      names.sort(Buffer.compare);
+      for (const name of names) {
+        signal.throwIfAborted();
+        await walk(childPath(path, name), `${label}/${name.toString("latin1")}`, false);
+      }
+    };
+    try {
+      await walk(root, "", true);
+    } catch (cause) {
+      const path = `${home}${at.toString().slice(root.length)}`;
+      throw gitFileError(cause, `Could not inspect ${JSON.stringify(path)}.`);
+    }
+    return tree.digest("hex");
+  }, "Could not inspect the checkout's files.");
 
 const readLocalSnapshot = (path: string) =>
   Effect.tryPromise(async () => {
@@ -61,103 +123,19 @@ export const readWorktreeLocalForRemoval = (path: string) =>
     Effect.map((snapshot) => snapshot && { content: snapshot.content, proof: snapshot.proof }),
   );
 
-export const requireRemovableFiles = Effect.fnUntraced(function* (
+/** Treat only the exact reviewed generated override as an unchanged ignored file. */
+export const managedLocalReceipt = Effect.fnUntraced(function* (
   path: string,
-  status: string,
-  managedLocal: ManagedWorktreeLocalProof | undefined,
+  proof: ManagedWorktreeLocalProof,
 ) {
-  if (status === "") return undefined;
-  const dirty = worktreeFilesDirty(path);
-  // No tracked state, other names, or additional status records can use the exception.
-  if (managedLocal === undefined || (status !== `?? ${localFile}\0` && status !== `!! ${localFile}\0`))
-    return yield* dirty;
-  const { file, stat } = managedLocal;
-  const verify = Effect.gen(function* () {
-    const current = yield* readLocalSnapshot(path);
-    if (
-      current === undefined ||
-      current.proof.file !== file ||
-      !sameFile(stat, current.proof.stat) ||
-      current.proof.digest !== managedLocal.digest
-    )
-      return yield* dirty;
-    return current;
-  });
-  yield* verify;
-  return verify;
+  const current = yield* readLocalSnapshot(path);
+  if (
+    current === undefined ||
+    proof.file !== join(path, localFile) ||
+    current.proof.file !== proof.file ||
+    !sameFile(proof.stat, current.proof.stat) ||
+    current.proof.digest !== proof.digest
+  )
+    return yield* worktreeFilesDirty(path);
+  return { path: localFile, sha256: proof.digest } satisfies IgnoreReceipt;
 });
-
-type LocalRemoval = {
-  readonly path: string;
-  readonly gitDir: string;
-  readonly verify: NonNullable<Effect.Success<ReturnType<typeof requireRemovableFiles>>>;
-  readonly sameCheckout: Effect.Effect<boolean, AppWorktreeError, ProcessRunner>;
-};
-
-export const withTemporaryLocalRemoval = <A>(
-  { path, gitDir, verify, sameCheckout }: LocalRemoval,
-  remove: Effect.Effect<A, AppWorktreeError>,
-) => {
-  const pointer = join(path, ".git");
-  const checkoutFiles = async () => ({
-    directory: await lstat(path, { bigint: true }),
-    gitDir: await lstat(gitDir, { bigint: true }),
-    pointer: await lstat(pointer, { bigint: true }),
-  });
-  const sameDirectory = (before: BigIntStats, after: BigIntStats) =>
-    before.isDirectory() && after.isDirectory() && before.dev === after.dev && before.ino === after.ino;
-  const acquire = Effect.gen(function* () {
-    const dirty = worktreeFilesDirty(path);
-    const stat = yield* Effect.tryPromise({ try: checkoutFiles, catch: () => dirty });
-    if (!stat.directory.isDirectory() || !stat.gitDir.isDirectory() || !stat.pointer.isFile())
-      return yield* dirty;
-    const { bytes, proof } = yield* verify;
-    yield* Effect.tryPromise({ try: () => unlink(proof.file), catch: () => dirty });
-    return { stat, bytes, proof };
-  });
-
-  // Git refuses untracked files. Making this name ignored would also exempt a
-  // replacement at that path from Git's own check.
-  return Effect.acquireUseRelease(
-    acquire,
-    () => remove,
-    ({ stat, bytes, proof }, exit) => {
-      if (Exit.isSuccess(exit)) return Effect.void;
-      return Effect.gen(function* () {
-        const restoreFailed = worktreeProblem(path, {
-          reason: "local-restore-failed",
-          message: "Could not safely restore the managed local override after Git worktree removal failed.",
-          remediation: "Verify the checkout and inspect .lando.local.yml before recovering the override.",
-        });
-        const verified = yield* sameCheckout.pipe(Effect.catch(() => Effect.succeed(false)));
-        yield* Effect.tryPromise({
-          try: async () => {
-            const statIfPresent = (file: string) =>
-              lstat(file, { bigint: true }).catch((cause: unknown) => {
-                if (isErrnoCode(cause, "ENOENT")) return undefined;
-                throw cause;
-              });
-            const directory = await statIfPresent(path);
-            if (directory === undefined || !sameDirectory(stat.directory, directory)) return;
-            if ((await statIfPresent(proof.file)) !== undefined) return;
-            if (!verified) throw restoreFailed;
-
-            const current = await checkoutFiles();
-            if (
-              !sameDirectory(stat.directory, current.directory) ||
-              !sameDirectory(stat.gitDir, current.gitDir) ||
-              !sameFile(stat.pointer, current.pointer)
-            )
-              throw restoreFailed;
-            try {
-              await writeFile(proof.file, bytes, { flag: "wx", mode: Number(proof.stat.mode & 0o644n) });
-            } catch (cause) {
-              if (!isErrnoCode(cause, "EEXIST")) throw cause;
-            }
-          },
-          catch: () => restoreFailed,
-        });
-      }).pipe(Effect.catchCause((cause) => Effect.failCause(annotateFailureRole(cause, "cleanup"))));
-    },
-  );
-};

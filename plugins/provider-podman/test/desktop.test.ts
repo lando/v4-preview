@@ -26,7 +26,7 @@ import {
 import { RuntimeProvider } from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Schema, Stream } from "effect";
-import { makeProviderLayer } from "./provider-fixture.ts";
+import { makeProviderLayer, podmanMarkerResponseFor } from "./provider-fixture.ts";
 
 const providerId = ProviderId.make("podman");
 const appId = AppId.make("desktop-app");
@@ -81,6 +81,8 @@ const makeFakeApi = () => {
     ping: Effect.void,
     request: (request) =>
       Effect.sync((): EngineHttpResponse => {
+        const marker = podmanMarkerResponseFor(request);
+        if (marker !== undefined) return marker;
         calls.push(request);
 
         if (request.method === "GET" && request.path.startsWith("/containers/json?")) {

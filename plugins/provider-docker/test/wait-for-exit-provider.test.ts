@@ -44,7 +44,7 @@ const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
 const makeFakeApi = (responses: ReadonlyArray<DockerHttpResponse>) => {
   const calls: DockerHttpRequest[] = [];
   const api: DockerApiClient = {
-    info: Effect.succeed({}),
+    info: Effect.succeed({ ID: "fixture-docker" }),
     request: (input) => {
       calls.push(input);
       return Effect.succeed(
@@ -132,7 +132,7 @@ describe("provider-docker waitForExit", () => {
 
   test("fails with ProviderUnavailableError when the API request client is unavailable", async () => {
     // Given
-    const api: DockerApiClient = { info: Effect.succeed({}) };
+    const api: DockerApiClient = { info: Effect.succeed({ ID: "fixture-docker" }) };
 
     // When
     const failure = await waitFailure(api);

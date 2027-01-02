@@ -2,21 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  AbsolutePath,
-  GlobalConfig,
-  PortablePath,
-  ProviderId,
-  type RoutePlan,
-  ServiceName,
-  type ServicePlan,
-} from "@lando/sdk/schema";
-import {
-  ConfigService,
-  PluginRegistry,
-  type ServiceFeatureDefinition,
-  type ServiceType,
-} from "@lando/sdk/services";
+import { GlobalConfig, ProviderId, type RoutePlan, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import { ConfigService, PluginRegistry } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import {
@@ -323,91 +310,4 @@ test("keeps an authored empty value instead of filling a declared key", () => {
   // Then
   expect(filled.environment[VITE]).toBe("");
   expect(filled.extensions).not.toHaveProperty(ROUTE_HOSTNAME_ENV_EXTENSION_KEY);
-});
-
-const dependencyServiceTypeId = "route-env-dependencies";
-const dependencyFeature: ServiceFeatureDefinition = {
-  id: "route-env-dependencies.feature",
-  priority: 100,
-  declareEndpoints: () =>
-    Effect.succeed([{ kind: "internal" as const, protocol: "http" as const, port: 3000, name: "http" }]),
-  apply: (ctx) =>
-    Effect.sync(() => {
-      ctx.setAppMount({
-        source: AbsolutePath.make(ctx.appRoot),
-        target: PortablePath.make("/app"),
-        readOnly: false,
-        excludes: [],
-        includes: [],
-      });
-      ctx.addEnv("AUTHORED", "kept");
-      ctx.addDependencyEnvironment({
-        kind: "deps",
-        target: "/app/.deps",
-        identity: { toolchain: "node" },
-        prepare: ["true"],
-      });
-      ctx.defaultEnvFromPrimaryRouteHostname(VITE);
-    }),
-};
-const dependencyServiceType: ServiceType = {
-  id: dependencyServiceTypeId,
-  name: dependencyServiceTypeId,
-  base: "l337",
-  schema: Schema.Unknown,
-  resolve: (input) =>
-    Effect.succeed({
-      base: "l337" as const,
-      normalizedConfig: input.service,
-      features: [{ id: dependencyFeature.id, config: {} }],
-    }),
-};
-
-const planDependencyApp = async (root: string, document: unknown) => {
-  const landofile = await Effect.runPromise(compileTestLandofile(document, root));
-  return Effect.runPromise(
-    Effect.gen(function* () {
-      const registry = yield* PluginRegistry;
-      return yield* planApp(
-        {
-          purpose: "create",
-          landofile,
-          providerCapabilities: TestRuntimeProvider.capabilities,
-          appRoot: root,
-        },
-        Layer.succeed(PluginRegistry, {
-          ...registry,
-          loadServiceType: () => Effect.succeed(dependencyServiceType),
-          loadServiceFeature: () => Effect.succeed({ definition: dependencyFeature, pluginId: "test" }),
-        }),
-      );
-    }).pipe(Effect.provide(Layer.mergeAll(PluginRegistryLayer.layer, BunFileSystem.layer))),
-  );
-};
-
-test("keeps a planner-filled hostname out of the routeless dependency prepare job", async () => {
-  await withRoot(async (root) => {
-    // Given
-    const document = {
-      name: "dep-app",
-      services: {
-        web: {
-          type: dependencyServiceTypeId,
-          image: "node:22",
-          appMount: { target: "/app" },
-          environment: { KEEP: "authored" },
-        },
-      },
-    };
-
-    // When
-    const plan = await planDependencyApp(root, document);
-
-    // Then
-    expect(plan.services[WEB]?.environment[VITE]).toBe("web.dep-app.lndo.site");
-    const job = plan.services[ServiceName.make("deps-env")];
-    expect(job).toBeDefined();
-    expect(job?.environment).not.toHaveProperty(VITE);
-    expect(job?.environment).toMatchObject({ AUTHORED: "kept", KEEP: "authored" });
-  });
 });

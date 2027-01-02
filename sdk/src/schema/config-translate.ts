@@ -70,6 +70,9 @@ export const ConfigTranslateDocumentSetInput = Schema.Struct({
   documents: Schema.Array(ConfigTranslateDocument).annotate({
     description: "Source snapshots in canonical document order.",
   }),
+  restorePhpExtensions: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description: "Request supported legacy PHP extensions during Lando 3 conversion.",
+  }),
   mode: ConfigTranslateMode.annotate({ description: "Requested conversion scope." }),
   selectedSourceIds: Schema.Array(ConfigTranslateSourceId).annotate({
     description: "Selected sources; nonempty for single-layer conversion.",

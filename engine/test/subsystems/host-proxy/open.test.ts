@@ -3,10 +3,11 @@ import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { HostProxyOpenUrlSchemeError } from "@lando/sdk/errors";
+import { ExecutionPolicyError, HostProxyOpenUrlSchemeError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { EventService, ProcessRunner, type ProcessSpawnOptions } from "@lando/sdk/services";
 import { Effect, Layer, Stream } from "effect";
+import { ExecutionAdmission } from "../../../src/execution/admission.ts";
 import { openerArgvFor } from "../../../src/services/host-opener.ts";
 import { dispatchHostOpen } from "../../../src/subsystems/host-proxy/dispatch.ts";
 import {
@@ -304,4 +305,40 @@ test("serves openUrl/openPath over the authenticated transport without widening 
   } finally {
     await session.close();
   }
+});
+
+test("managed open refuses before path resolution, proxy events or an injected executor", async () => {
+  const recorded = lifecycle();
+  const runner = recorder();
+  const request = { _tag: "openPath" as const, path: AbsolutePath.make("/app/missing") };
+  let calls = 0;
+  const admission = { authorizeSecret: () => Effect.die("Unexpected secret") };
+  const direct = await Effect.runPromise(
+    openHostProxyTarget(request, mount).pipe(
+      Effect.provide(runner.layer),
+      Effect.provideService(ExecutionAdmission, admission),
+      Effect.flip,
+    ),
+  );
+  expect(direct).toBeInstanceOf(ExecutionPolicyError);
+  const failure = await Effect.runPromise(
+    dispatchHostOpen(request, {
+      app: { kind: "user", id: "demo", root: AbsolutePath.make("/srv/app") },
+      mountInfo: mount,
+      callerService: "web",
+      depth: 0,
+      executor: () => {
+        calls++;
+        return Effect.void;
+      },
+    }).pipe(
+      Effect.provide(recorded.layer),
+      Effect.provideService(ExecutionAdmission, admission),
+      Effect.flip,
+    ),
+  );
+  expect(failure).toBeInstanceOf(ExecutionPolicyError);
+  expect(calls).toBe(0);
+  expect(runner.calls).toEqual([]);
+  expect(recorded.events).toEqual([]);
 });

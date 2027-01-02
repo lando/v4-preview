@@ -5,7 +5,8 @@ import { dirname, join } from "node:path";
 import { databaseAdminSeedPath, makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { FailureRoleAnnotation, mergeFailure, taggedErrorJson } from "@lando/sdk/command-result";
-import { ProviderInternalError, StateStoreError } from "@lando/sdk/errors";
+import { mssqlBootRecoveredFragment } from "@lando/sdk/database-creds";
+import { ExecutionSessionClosedError, ProviderInternalError, StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, type AppPlan, ServiceName } from "@lando/sdk/schema";
 import {
   type CommandSpec,
@@ -835,6 +836,35 @@ const settleUnderTestClock = <A, E>(effect: Effect.Effect<A, E>) =>
     return { value: yield* Fiber.join(fiber), elapsedMs: yield* Clock.currentTimeMillis };
   }).pipe(Effect.provide(TestClock.layer()));
 
+const insufficientPrivilege: RuntimeProviderShape["execStream"] = () =>
+  Stream.make({ kind: "stdout", chunk: new TextEncoder().encode("0\n0\n") }, { exitCode: 0 });
+
+test.each(["negative", "denied"])(
+  "retries a %s sa proof during SQL Server recovery before creating the database",
+  async (proof) => {
+    const { run } = activation("mssql");
+    const state = { databaseExists: false, writes: [] as string[] };
+    const exec = mssqlExec(state);
+    let bootChecks = 0;
+    const changes = await run("created", (target, options) => {
+      if (options.command.includes(mssqlBootRecoveredFragment)) {
+        bootChecks++;
+        return Stream.make({ exitCode: bootChecks === 1 ? 1 : 0 });
+      }
+      if (bootChecks < 2 && options.env?.SQLCMDPASSWORD !== undefined && options.command.includes("sa")) {
+        return proof === "denied"
+          ? sqlcmdReply("The SELECT permission was denied on the object 'server_principals'.")
+          : insufficientPrivilege(target, options);
+      }
+      return exec(target, options);
+    });
+
+    expect(bootChecks).toBe(2);
+    expect(changes).toEqual([{ service: "web", family: "mssql", changedMembers: ["database"] }]);
+    expect(state.writes).toEqual(["CREATE DATABASE [appdb]"]);
+  },
+);
+
 test("retries a SQL Server login timeout in the checks apply repeats before its first write", async () => {
   const { run, warnings, calls } = activation("mssql");
   const state = { databaseExists: false };
@@ -1149,9 +1179,6 @@ test("refuses a SQL Server system database on every start, kept or not, with no 
   }
   expect(calls).toEqual({ inspect: 0, volume: 0, exec: 0 });
 });
-
-const insufficientPrivilege: RuntimeProviderShape["execStream"] = () =>
-  Stream.make({ kind: "stdout", chunk: new TextEncoder().encode("0\n0\n") }, { exitCode: 0 });
 
 const convergenceFailed = async (warnings: ReturnType<typeof makeCommandWarnings>) =>
   (await Effect.runPromise(warnings.list)).some(
@@ -1818,4 +1845,17 @@ test("keeps public default passwords out of substring redaction", async () => {
   await run("started");
   const secrets = await Effect.runPromise(redaction.forProfile("secrets"));
   expect(secrets.redactString("Run lando start for lando_admin.")).toBe("Run lando start for lando_admin.");
+});
+
+test("a closed session survives credential attempt classification unchanged", async () => {
+  const closed = new ExecutionSessionClosedError({ message: "Closed.", remediation: "Open a new session." });
+  const attempt = Effect.gen(function* () {
+    const clock = yield* makeCredentialClock({ budgetMs: 10000, startupBudgetMs: 10000 });
+    return yield* boundCredentialAttempt({ providerId: "fixture", clock, work: () => Effect.fail(closed) });
+  });
+  expect(
+    await Effect.runPromise(
+      Effect.flip(attempt).pipe(Effect.provideService(RedactionService, makeRedactionService())),
+    ),
+  ).toBe(closed);
 });

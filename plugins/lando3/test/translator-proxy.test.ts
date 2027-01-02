@@ -78,6 +78,50 @@ proxy: {appserver: ['my.demo:8888']}
     });
   });
 
+  test("keeps a converted middleware's other headers when a later file reuses its name", async () => {
+    const earlier = {
+      services: {
+        one: {
+          type: "node:22",
+          port: 80,
+          routes: [
+            route("DEMO", {
+              filters: [{ kind: "requestHeader", name: "branding", header: "X-One", value: "first" }],
+            }),
+          ],
+        },
+      },
+    };
+    const result = await Effect.runPromise(
+      makeLando3ConfigTranslator(defaultLando3Ports()).translate({
+        ...documentSet([
+          document(
+            ".lando.local.yml",
+            `proxy:
+  one:
+    - hostname: demo
+      middlewares:
+        - {name: branding, key: headers.customrequestheaders.X-Two, value: second}
+        - {name: branding, key: headers.customrequestheaders.X-One, value: changed}
+`,
+          ),
+        ]),
+        currentLowerV4Fragments: [{ layerId: "canonical", fragment: earlier }],
+      }),
+    );
+    const merged = mergeLandofiles([
+      earlier,
+      ...result.outputs.map(({ fragment }) => (isPlainRecord(fragment) ? fragment : {})),
+    ]);
+    const filters = [
+      { kind: "requestHeader", name: "branding", header: "X-One", value: "changed" },
+      { kind: "requestHeader", name: "branding-requestHeader-X-Two", header: "X-Two", value: "second" },
+    ];
+    expect(routesOf(merged)?.one).toEqual(
+      ["http", "https"].map((scheme) => route("demo", { scheme, filters })),
+    );
+  });
+
   test("gives every filter a name of its own, also when a middleware already has the longer name", async () => {
     const result = await translate(`{appserver: [{hostname: demo, middlewares: [
       {name: branding-responseHeader-X-Two, key: headers.customresponseheaders.X-One, value: first},

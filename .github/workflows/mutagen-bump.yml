@@ -1,0 +1,34 @@
+name: mutagen-bump
+
+on:
+  schedule:
+    - cron: '19 6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: mutagen-bump
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+  pull-requests: read
+
+jobs:
+  bump:
+    uses: ./.github/workflows/_maintenance.yml
+    secrets:
+      LANDO_AUTOMATION_APP_PRIVATE_KEY: ${{ secrets.LANDO_AUTOMATION_APP_PRIVATE_KEY }}
+    with:
+      name: mutagen-bump
+      branch: automation/mutagen-bump
+      owned-paths: plugins/file-sync-mutagen/mutagen-pin.json plugins/file-sync-mutagen/mutagen-versions.json
+      test-selection: mutagen-bump
+      prepare: |
+        git show origin/main:plugins/file-sync-mutagen/mutagen-pin.json > "$MAINT_STATE_DIR/baseline.json"
+        bun run update:mutagen "$MAINT_STATE_DIR/baseline.json" > "$MAINT_STATE_DIR/mutagen.md"
+      check-and-report: |
+        git diff --exit-code -- plugins/file-sync-mutagen/mutagen-versions.json
+        printf '%s\n' "bump the Mutagen CLI and bundled agents" > "$MAINT_TITLE_FILE"
+        cp "$MAINT_STATE_DIR/mutagen.md" "$MAINT_BODY_FILE"

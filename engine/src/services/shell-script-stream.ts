@@ -1,17 +1,20 @@
 import { quoteShellPath } from "@lando/paths/shell-quote";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
-import { ToolingExecError } from "@lando/sdk/errors";
+import { ExecutionPolicyError, ToolingExecError } from "@lando/sdk/errors";
 import {
   type ProcessResult,
   ProcessRunner,
+  type ProcessSpawnOptions,
   type ShellCommandOptions,
   type ShellScriptOptions,
   StreamFrameSink,
   type StreamFrameSinkShape,
   collectExecStream,
 } from "@lando/sdk/services";
-import { Effect, Option } from "effect";
+import { Effect, Option, Stream } from "effect";
+import { ExecutionAdmission, authorizeHost, isAdmissionError } from "../execution/admission.ts";
+import { recheckShellDirectory } from "../execution/shell-receiver.ts";
 import { processExitUnobserved } from "../operations/exec-stream-drain.ts";
 import {
   type CapturedHostExecutionContext,
@@ -20,6 +23,26 @@ import {
 import type { ProcessRedactionCarrier } from "./process-runner.ts";
 import * as BunProcessRunner from "./process-runner.ts";
 import { runnerEnvRedaction } from "./runner-redaction.ts";
+
+// Preparation and pre-process observers can outlive the owner. Recheck on
+// subscription and dispatch the exact request bound by withPreparedProcess.
+const checkedArgvStream = (
+  runner: ProcessRunner["Service"],
+  request: ProcessSpawnOptions,
+  requested: string,
+  canonical: string,
+) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const current = yield* authorizeHost("host-argv", requested);
+      if (current !== canonical || current !== request.cwd)
+        return yield* new ExecutionPolicyError({
+          message: "The authorized host directory changed before dispatch.",
+          remediation: "Retry with a stable, authorized working directory.",
+        });
+      return runner.streamWithExit(request);
+    }),
+  );
 
 export const streamArgvCommand = Effect.fnUntraced(function* (
   argv: readonly string[],
@@ -35,10 +58,14 @@ export const streamArgvCommand = Effect.fnUntraced(function* (
         remediation: "Set the first argv element to the host executable to run.",
       }),
     );
+  const requested = options.cwd ?? "";
+  const canonical =
+    (yield* ExecutionAdmission) === undefined ? undefined : yield* authorizeHost("host-argv", requested);
+  const cwd = canonical ?? options.cwd;
   const input = {
     cmd,
     args,
-    ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+    ...(cwd === undefined ? {} : { cwd }),
     ...(options.env === undefined ? {} : { env: { ...options.env } }),
     ...(options.stdinStream === undefined ? {} : { stdinStream: options.stdinStream }),
     ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -78,7 +105,11 @@ export const streamArgvCommand = Effect.fnUntraced(function* (
               ...event,
               _tag: "pre-process-exec",
             });
-            const result = yield* collectExecStream(runner.streamWithExit(request), sink, {
+            const stream =
+              canonical === undefined
+                ? runner.streamWithExit(request)
+                : checkedArgvStream(runner, request, requested, canonical);
+            const result = yield* collectExecStream(stream, sink, {
               signal: options.signal,
               failure: processExitUnobserved,
             });
@@ -97,14 +128,17 @@ export const streamArgvCommand = Effect.fnUntraced(function* (
         context,
       ).pipe(
         Effect.provideService(ProcessRunner, processRunner.value),
-        mapFailures(
-          (cause) =>
-            new ToolingExecError({
-              tool: execution.tool,
-              message: redactor.redactString(`Host tooling task ${execution.tool} failed: ${cause.message}`),
-              remediation: redactor.redactString(cause.remediation),
-              cause: redactor.redactValue(cause),
-            }),
+        mapFailures((cause) =>
+          isAdmissionError(cause)
+            ? cause
+            : new ToolingExecError({
+                tool: execution.tool,
+                message: redactor.redactString(
+                  `Host tooling task ${execution.tool} failed: ${cause.message}`,
+                ),
+                remediation: redactor.redactString(cause.remediation),
+                cause: redactor.redactValue(cause),
+              }),
         ),
       );
     }),
@@ -188,20 +222,15 @@ export const streamBunCommand = Effect.fnUntraced(function* (
     BunProcessRunner.withPreparedProcess(
       input,
       (runner, request) =>
-        options?.capture === true
-          ? runner.run(request)
-          : collectExecStream(runner.streamWithExit(request), execution.sink, {
-              signal: options?.signal,
-              failure: processExitUnobserved,
-            }).pipe(
-              Effect.map(
-                ({ exitCode, stdout, stderr }): ProcessResult => ({
-                  exitCode,
-                  stdout: stdout ?? "",
-                  stderr: stderr ?? "",
-                }),
-              ),
-            ),
+        Effect.gen(function* () {
+          yield* recheckShellDirectory(options?.cwd, request.cwd);
+          if (options?.capture === true) return yield* runner.run(request);
+          const result = yield* collectExecStream(runner.streamWithExit(request), execution.sink, {
+            signal: options?.signal,
+            failure: processExitUnobserved,
+          });
+          return { exitCode: result.exitCode, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+        }),
       { ...execution.context, env: { ...execution.context.env, BUN_BE_BUN: "1" } },
     ),
   );

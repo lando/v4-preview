@@ -75,7 +75,7 @@ test("buildArtifact sends Docker build requests for build specs", async () => {
     await writeFile(join(context, "Containerfile"), "FROM alpine\n");
     const requests: DockerHttpRequest[] = [];
     const dockerApi: DockerApiClient = {
-      info: Effect.succeed({ Architecture: "x86_64" }),
+      info: Effect.succeed({ ID: "fixture-docker", Architecture: "x86_64" }),
       request: (request) =>
         Effect.sync(() => {
           requests.push(request);
@@ -131,7 +131,7 @@ test("buildArtifact applies build steps after a context build", async () => {
     const requests: DockerHttpRequest[] = [];
     const bodies: string[] = [];
     const dockerApi: DockerApiClient = {
-      info: Effect.succeed({ Architecture: "x86_64" }),
+      info: Effect.succeed({ ID: "fixture-docker", Architecture: "x86_64" }),
       request: (request) =>
         Effect.promise(async () => {
           requests.push(request);
@@ -197,7 +197,7 @@ test("buildArtifact derives a Dockerfile for ref builds with build steps", async
   let requestBody = "";
   let tagged = "";
   const dockerApi: DockerApiClient = {
-    info: Effect.succeed({ Architecture: "x86_64" }),
+    info: Effect.succeed({ ID: "fixture-docker", Architecture: "x86_64" }),
     request: (request) =>
       Effect.promise(async () => {
         if (request.path.startsWith("/build?")) requestBody = await collect(request.stdin);

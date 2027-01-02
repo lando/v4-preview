@@ -56,12 +56,12 @@ export interface StagedCreateInput<E, R> {
   readonly privateFileAccess: PrivateFileAccess;
 }
 
-interface DirectoryIdentity {
+interface EntryIdentity {
   readonly dev: bigint;
   readonly ino: bigint;
 }
 
-const directoryIdentity = async (path: string): Promise<DirectoryIdentity | undefined> => {
+const directoryIdentity = async (path: string): Promise<EntryIdentity | undefined> => {
   try {
     const info = await lstat(path, { bigint: true });
     return info.isDirectory() ? { dev: info.dev, ino: info.ino } : undefined;
@@ -71,7 +71,7 @@ const directoryIdentity = async (path: string): Promise<DirectoryIdentity | unde
   }
 };
 
-const isSameDirectory = async (path: string, expected: DirectoryIdentity): Promise<boolean> => {
+const isSameDirectory = async (path: string, expected: EntryIdentity): Promise<boolean> => {
   const current = await directoryIdentity(path);
   return current?.dev === expected.dev && current.ino === expected.ino;
 };
@@ -157,11 +157,9 @@ const writeFiles = Effect.fnUntraced(function* (
   yield* settled(root, () => syncUniqueDirectories(planned.map(({ absolutePath }) => absolutePath)));
 });
 
-interface MovedEntry {
+interface MovedEntry extends EntryIdentity {
   readonly how: "renamed" | "linked";
   readonly name: string;
-  readonly dev: number;
-  readonly ino: number;
 }
 
 /** Windows refuses to rename a file an antivirus scanner or indexer has open, and any directory around it. */
@@ -194,7 +192,7 @@ const attempt = (action: () => void): { readonly cause: unknown } | undefined =>
 const moveEntry = (stage: string, root: string, name: string): MovedEntry => {
   const from = join(stage, name);
   const to = join(root, name);
-  const stats = lstatSync(from);
+  const stats = lstatSync(from, { bigint: true });
   const identity = { name, dev: stats.dev, ino: stats.ino };
   if (!stats.isDirectory() && !stats.isFile()) throw batchError("path", "commit", { path: to });
   // A link can never replace anything. On Windows a file held open could keep its old name too, and later
@@ -262,20 +260,23 @@ const undoMoves = Effect.fnUntraced(function* (stage: string, root: string, move
   const kept: string[] = [];
   for (const { how, name, dev, ino } of moved.toReversed()) {
     const path = join(root, name);
-    const isOurs = () => {
+    const ownership = () => {
       try {
-        const stats = lstatSync(path, { throwIfNoEntry: false });
-        return stats?.dev === dev && stats.ino === ino;
+        const stats = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+        return stats?.dev === dev && stats.ino === ino ? "ours" : "not-ours";
       } catch {
-        // An entry that cannot be read counts as still there.
-        return true;
+        return "unknown";
       }
     };
-    if (!isOurs()) continue;
-    const undo = () => (how === "renamed" ? renameNoReplace(path, join(stage, name)) : unlinkSync(path));
+    const undo = () => {
+      // A Windows retry may run after another process has replaced the entry.
+      if (ownership() !== "ours") return;
+      if (how === "renamed") renameNoReplace(path, join(stage, name));
+      else unlinkSync(path);
+    };
     const failed = attempt(undo);
     if (failed !== undefined) yield* Effect.ignore(retryWhileHeld(undo, path, failed.cause));
-    if (isOurs()) kept.push(name);
+    if (ownership() !== "not-ours") kept.push(name);
   }
   return kept;
 });
@@ -304,7 +305,7 @@ const moveIntoPlace = Effect.fnUntraced(function* (stage: string, root: string, 
           path: error.path,
           ...(detail === undefined ? {} : { detail }),
           applied: kept,
-          remediation: `Lando could not take back ${kept.join(", ")}. Empty the folder, then run the command again.`,
+          remediation: `Lando could not take back ${kept.join(", ")}. Move aside any files you need, then run the command again in an empty folder.`,
         });
       }),
     ),

@@ -47,6 +47,7 @@ import { presentConfigKeyDescription } from "../commands/config-key-render";
 import { configRedactionTokens, withMaskedSelection } from "../commands/config-redaction";
 import {
   type GlobalConfigOptions,
+  type GlobalConfigSubcommand,
   describeGlobalConfig,
   presentGlobalConfigResult,
 } from "../commands/meta/global-config";
@@ -97,6 +98,7 @@ import {
   logSignalFromInput,
   logTimestampsFromInput,
   redactLogLineStreams,
+  resolveConfigWriteOptions,
   validateConfigInput,
 } from "./shared";
 
@@ -122,13 +124,21 @@ export const globalConfigOptionsFromInput = (input: unknown): GlobalConfigOption
   return opts as GlobalConfigOptions;
 };
 
+const runGlobalConfigInput = (input: unknown, subcommand?: GlobalConfigSubcommand) => {
+  const options = globalConfigOptionsFromInput(input);
+  return resolveConfigWriteOptions(input, subcommand === undefined ? options : { ...options, subcommand }, {
+    command: subcommand === undefined ? "meta:global:config" : `meta:global:config:${subcommand}`,
+    label: "global:config",
+  }).pipe(Effect.flatMap(runGlobalConfig));
+};
+
 export const metaGlobalConfigSpec: LandoCommandSpec<GlobalConfigResult> =
   withMaskedSelection<GlobalConfigResult>({
     ...builtInMeta("meta:global:config"),
     resultSchema: GlobalConfigResultSchema,
     validateInput: (input) => validateConfigInput("meta:global:config", input),
     redactionTokens: configRedactionTokens,
-    run: (input) => runGlobalConfig(globalConfigOptionsFromInput(input)),
+    run: runGlobalConfigInput,
     render: (result) => presentGlobalConfigResult(result),
   });
 
@@ -150,7 +160,7 @@ const makeGlobalConfigVerbSpec = (
     ...builtInMeta(`meta:global:config:${subcommand}`),
     resultSchema: GlobalConfigResultSchema,
     redactionTokens: configRedactionTokens,
-    run: (input) => runGlobalConfig({ ...globalConfigOptionsFromInput(input), subcommand }),
+    run: (input) => runGlobalConfigInput(input, subcommand),
     render: (result) => presentGlobalConfigResult(result),
   });
 

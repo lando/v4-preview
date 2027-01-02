@@ -64,9 +64,42 @@ const paxSize = (value: string): number => {
   return size;
 };
 
+const strictFailure = () =>
+  extractFailure(
+    "Invalid reviewed npm tar archive.",
+    "Use a bounded USTAR archive with portable paths and regular files.",
+  );
+
+const strictOctal = (header: Buffer, start: number, end: number): number => {
+  const field = header.subarray(start, end).toString("latin1");
+  if (!/^ *[0-7]+[\0 ]*$/u.test(field)) throw strictFailure();
+  return Number.parseInt(field.trimStart(), 8);
+};
+
+const strictText = (header: Buffer, start: number, end: number): string => {
+  const bytes = header.subarray(start, end);
+  const zero = bytes.indexOf(0);
+  if (zero !== -1 && bytes.subarray(zero).some((byte) => byte !== 0)) throw strictFailure();
+  return bytes.subarray(0, zero === -1 ? bytes.length : zero).toString("latin1");
+};
+
+const checkStrictPath = (path: string): void => {
+  if (
+    path
+      .split("/")
+      .some(
+        (part) =>
+          !/^[A-Za-z0-9._-]+$/u.test(part) ||
+          part.endsWith(".") ||
+          /^(?:(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)|\.git$)/iu.test(part),
+      )
+  )
+    throw strictFailure();
+};
+
 export const archiveRecords = (
   archiveBytes: Uint8Array,
-  options?: { readonly maxDecompressedBytes?: number },
+  options?: { readonly maxDecompressedBytes?: number; readonly strict?: boolean },
 ): Iterable<ArchiveRecord> => {
   const buffer = Buffer.from(archiveBytes);
   const maxOutputLength = options?.maxDecompressedBytes ?? 2 * 1024 ** 3;
@@ -83,20 +116,42 @@ export const archiveRecords = (
       throw cause;
     }
   }
+  const strict = options?.strict === true;
+  if (strict && (tar.length > maxOutputLength || tar.length % 512 !== 0)) throw strictFailure();
   return (function* (): Generator<ArchiveRecord> {
     let pos = 0;
+    let count = 0;
     let global: Readonly<Record<string, string>> = {};
     let next: Readonly<Record<string, string>> = {};
     while (pos + 512 <= tar.length) {
       const header = tar.subarray(pos, pos + 512);
-      if (header[0] === 0) break;
+      if (strict && header.every((byte) => byte === 0)) {
+        if (tar.length - pos < 1024 || tar.subarray(pos).some((byte) => byte !== 0)) throw strictFailure();
+        return;
+      }
+      if (!strict && header[0] === 0) break;
+      if (strict) {
+        if (++count > 4096 || header.toString("latin1", 257, 265) !== "ustar\x0000") throw strictFailure();
+        const checksum = header.reduce(
+          (sum, byte, index) => sum + (index >= 148 && index < 156 ? 32 : byte),
+          0,
+        );
+        if (checksum !== strictOctal(header, 148, 156) || strictText(header, 157, 257)) throw strictFailure();
+      }
       const type = String.fromCharCode(header[156] || 0x30);
       const extendsNext = "LKxg".includes(type);
-      const size = !extendsNext && next.size ? paxSize(next.size) : headerOctal(header, 124, 136);
+      if (strict && type !== "0" && type !== "5") throw strictFailure();
+      const size = strict
+        ? strictOctal(header, 124, 136)
+        : !extendsNext && next.size
+          ? paxSize(next.size)
+          : headerOctal(header, 124, 136);
       const start = pos + 512;
       pos = start + Math.ceil(size / 512) * 512;
       if (start + size > tar.length)
         throw extractFailure("Truncated tar archive.", "Download a complete tar/tar.gz archive and retry.");
+      if (strict && (pos > tar.length || tar.subarray(start + size, pos).some((byte) => byte !== 0)))
+        throw strictFailure();
       const bytes = tar.subarray(start, start + size);
       if (extendsNext) {
         if (type === "g") global = { ...global, ...paxRecords(bytes) };
@@ -108,18 +163,28 @@ export const archiveRecords = (
           };
         continue;
       }
-      const name = headerText(header, 0, 100);
-      const prefix = headerText(header, 345, 500);
+      const name = strict ? strictText(header, 0, 100) : headerText(header, 0, 100);
+      const prefix = strict ? strictText(header, 345, 500) : headerText(header, 345, 500);
       // An empty PAX value cancels the global one and restores the header field.
       const fullName = (next.path ?? global.path) || (prefix === "" ? name : `${prefix}/${name}`);
       const target = (next.linkpath ?? global.linkpath) || headerText(header, 157, 257);
       next = {};
-      const path = safeEntryPath(fullName);
+      const directory = type === "5" || (!strict && type === "0" && fullName.endsWith("/"));
+      const mode = strict ? strictOctal(header, 100, 108) : headerOctal(header, 100, 108);
+      const path = strict
+        ? directory && fullName.endsWith("/")
+          ? fullName.slice(0, -1)
+          : fullName
+        : safeEntryPath(fullName);
+      if (strict) {
+        if (!name || (directory && size !== 0)) throw strictFailure();
+        checkStrictPath(path);
+      }
       if (path === "") continue;
-      if (type === "5" || (type === "0" && fullName.endsWith("/"))) {
+      if (directory) {
         yield { kind: "directory", path };
       } else if (type === "0") {
-        yield { kind: "file", path, executable: (headerOctal(header, 100, 108) & 0o100) !== 0, bytes };
+        yield { kind: "file", path, executable: (mode & 0o100) !== 0, bytes };
       } else if (type === "2") {
         yield { kind: "link", path, target };
       } else {
@@ -129,5 +194,6 @@ export const archiveRecords = (
         );
       }
     }
+    if (strict) throw strictFailure();
   })();
 };

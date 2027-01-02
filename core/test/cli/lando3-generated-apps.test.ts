@@ -8,7 +8,7 @@
  */
 import { afterAll, expect, test } from "bun:test";
 import { checkApp, disposeChecks } from "./lando3-app-checks.ts";
-import { RECIPES, appsOfEverything, generateApp } from "./lando3-app-generator.ts";
+import { RECIPES, appsOfEverything, generateApp, layeredApps } from "./lando3-app-generator.ts";
 
 const COUNT = Number(process.env.LANDO_GENERATED_APPS ?? 240);
 const FROM = Number(process.env.LANDO_GENERATED_APPS_FROM ?? 0);
@@ -56,4 +56,12 @@ test(
     expect(converted).toBeGreaterThan(COUNT * 0.85);
   },
   TIMEOUT,
+);
+
+test.each(layeredApps)(
+  "converting %s in layers matches or explains the difference",
+  async (_, app) => {
+    expect(await checkApp(app)).toEqual({ converts: true, problems: [] });
+  },
+  30_000,
 );

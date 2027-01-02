@@ -1,4 +1,6 @@
 import type { EventError } from "@lando/sdk/errors";
+import { ExecutionEvent } from "@lando/sdk/events";
+import { REDACTED } from "@lando/sdk/secrets";
 import type { EventServiceShape, LandoEvent } from "@lando/sdk/services";
 import { Context, Effect, Layer, MutableRef, PubSub, Queue, Ref, References, Result, Schema } from "effect";
 import { EventSubscriptionSeed, MAX_COMMAND_WARNINGS } from "./command-warnings.ts";
@@ -60,6 +62,40 @@ type CommitPublicationResult =
   | { readonly _tag: "suppressed" }
   | { readonly _tag: "invalid"; readonly error: EventError };
 
+// Only exact engine buses can deliver private execution observations. Consumers
+// pull from the existing bounded subscriptions. Public observers and manifest
+// dispatch require a separate release-safe contract before public activation.
+const executionBuses = new WeakMap<EventServiceShape, (event: ExecutionEvent) => number>();
+const validateExecution = Schema.decodeUnknownResult(Schema.toType(ExecutionEvent), {
+  onExcessProperty: "error",
+});
+
+/** Returns rejected live offers, or undefined when the event could not be committed. */
+export const commitExecutionEvent = (service: EventServiceShape | undefined, event: ExecutionEvent) => {
+  const commit = service && executionBuses.get(service);
+  if (!commit) return;
+  const decoded = validateExecution(event);
+  if (Result.isFailure(decoded)) return;
+  const safe = decoded.success;
+  if (safe._tag === "execution-session-opened") {
+    if (safe.label !== undefined && safe.label !== REDACTED) return;
+    Object.freeze(safe.policy.operations);
+    Object.freeze(safe.policy);
+  }
+  // This owner neither binds an environment nor captures process output.
+  if ("environmentId" in safe || "truncation" in safe) return;
+  if ("metadata" in safe) {
+    if (
+      safe.metadata.name !== REDACTED ||
+      (safe.metadata.source !== undefined && safe.metadata.source !== REDACTED)
+    )
+      return;
+    Object.freeze(safe.metadata);
+  }
+  Object.freeze(safe.timestamp);
+  return commit(Object.freeze(safe));
+};
+
 export const makeEventDelivery = (state: EventDeliveryState) => {
   const trackedSubscribe = Effect.gen(function* () {
     const pubsub = yield* PubSub.dropping<LandoEvent>(state.queueCapacity);
@@ -112,6 +148,35 @@ export const makeEventDelivery = (state: EventDeliveryState) => {
       (subscription) => subscription.stop.pipe(Effect.andThen(Queue.shutdown(subscription.queue))),
     );
 
+  const retain = (safe: LandoEvent) => {
+    if (state.historyCap > 0) {
+      const retained = Ref.getUnsafe(state.history);
+      MutableRef.set(
+        state.history.ref,
+        Object.freeze([...retained.slice(Math.max(0, retained.length - state.historyCap + 1)), safe]),
+      );
+    }
+  };
+  const offer = (safe: LandoEvent, reservedBy?: object) => {
+    let rejectedDeliveries = 0;
+    for (const pubsub of state.subscribers) {
+      if (!PubSub.publishUnsafe(pubsub, safe)) rejectedDeliveries += 1;
+    }
+    for (const [queue, reserve] of state.queueSubscribers) {
+      const reserved =
+        reserve !== undefined && reserve.owner !== reservedBy && Queue.sizeUnsafe(queue) >= reserve.threshold;
+      if (reserved || !Queue.offerUnsafe(queue, safe)) rejectedDeliveries += 1;
+    }
+    for (const [queue, dropped] of state.historySubscribers) {
+      if (!Queue.offerUnsafe(queue, safe)) {
+        MutableRef.set(dropped, dropped.current + 1);
+        rejectedDeliveries += 1;
+      }
+    }
+    MutableRef.set(state.droppedEvents.ref, Ref.getUnsafe(state.droppedEvents) + rejectedDeliveries);
+    return rejectedDeliveries;
+  };
+
   /**
    * Admits, retains, and delivers one publication in a single synchronous step: once the admission
    * accepts it, the history entry and every offer happen before any other fiber can run. Observers
@@ -141,39 +206,30 @@ export const makeEventDelivery = (state: EventDeliveryState) => {
         };
     }
     const { safe } = input;
-    if (state.historyCap > 0) {
-      const retained = Ref.getUnsafe(state.history);
-      MutableRef.set(
-        state.history.ref,
-        Object.freeze([...retained.slice(Math.max(0, retained.length - state.historyCap + 1)), safe]),
-      );
+    retain(safe);
+    if (hasDelivery) {
+      state.instrumentation.onPubSubPublish?.();
+      offer(safe, admitted?.reservedBy);
     }
-    if (!hasDelivery) {
-      input.observe?.(safe);
-      return { _tag: "committed", event: safe };
-    }
-    state.instrumentation.onPubSubPublish?.();
-    let rejectedDeliveries = 0;
-    for (const pubsub of state.subscribers) {
-      if (!PubSub.publishUnsafe(pubsub, safe)) rejectedDeliveries += 1;
-    }
-    for (const [queue, reserve] of state.queueSubscribers) {
-      const reserved =
-        reserve !== undefined &&
-        reserve.owner !== admitted?.reservedBy &&
-        Queue.sizeUnsafe(queue) >= reserve.threshold;
-      if (reserved || !Queue.offerUnsafe(queue, safe)) rejectedDeliveries += 1;
-    }
-    for (const [queue, dropped] of state.historySubscribers) {
-      if (!Queue.offerUnsafe(queue, safe)) {
-        MutableRef.set(dropped, dropped.current + 1);
-        rejectedDeliveries += 1;
-      }
-    }
-    MutableRef.set(state.droppedEvents.ref, Ref.getUnsafe(state.droppedEvents) + rejectedDeliveries);
     input.observe?.(safe);
     return { _tag: "committed", event: safe };
   };
 
-  return { trackedSubscribe, trackedSubscribeQueue, subscribeWithHistory, commitPublicationSync };
+  const bindExecution = (service: EventServiceShape) => {
+    executionBuses.set(service, (event) => {
+      retain(event);
+      return offer(event);
+    });
+    return Effect.sync(() => {
+      executionBuses.delete(service);
+    });
+  };
+
+  return {
+    trackedSubscribe,
+    trackedSubscribeQueue,
+    subscribeWithHistory,
+    commitPublicationSync,
+    bindExecution,
+  };
 };

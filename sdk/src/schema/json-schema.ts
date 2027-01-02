@@ -115,6 +115,18 @@ import {
 import { StorageResetApproval, StorageResetRequest, StorageResetScope } from "./storage-reset.ts";
 import { TemplateSource } from "./template-source.ts";
 import { ShareStopAppResult, TunnelSession } from "./tunnel.ts";
+import {
+  WorkspaceAction,
+  WorkspaceClaim,
+  WorkspaceExport,
+  WorkspaceFetch,
+  WorkspaceHeadroom,
+  WorkspaceInfo,
+  WorkspacePlacement,
+  WorkspaceReceipt,
+  WorkspaceRemoveResult,
+  WorkspaceStatus,
+} from "./workspace.ts";
 
 export {
   assertJsonSchemaDeprecationsValid,
@@ -253,6 +265,16 @@ const rawPublicSchemaRegistry = schemaRegistry({
   RemoteTestResult,
   RemoteEnvironment,
   ConfigLintResult,
+  WorkspaceAction,
+  WorkspaceClaim,
+  WorkspaceExport,
+  WorkspaceFetch,
+  WorkspaceHeadroom,
+  WorkspaceInfo,
+  WorkspacePlacement,
+  WorkspaceReceipt,
+  WorkspaceRemoveResult,
+  WorkspaceStatus,
 });
 
 const titleFromSchemaName = (schemaName: string): string =>

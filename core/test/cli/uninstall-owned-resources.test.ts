@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { UninstallResultSchema } from "@lando/engine/operations/uninstall";
 import { Schema } from "effect";
+import { podmanMarker, podmanMarkerPath } from "./destroy-snapshot-fixture.ts";
 
 test("native purge uses the bundled Podman hook with only its socket available", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "lando-purge-http-")));
@@ -24,6 +25,7 @@ test("native purge uses the bundled Podman hook with only its socket available",
       const url = new URL(request.url);
       const path = url.pathname.replace(/^\/v[\d.]+/u, "");
       if (path === "/_ping") return new Response("OK");
+      if (path === podmanMarkerPath && request.method === "GET") return Response.json(podmanMarker);
       if (path === "/containers/json") {
         const labels = url.searchParams.get("filters") ?? "";
         return Response.json(

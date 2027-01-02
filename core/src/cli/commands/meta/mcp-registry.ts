@@ -21,6 +21,7 @@ import { templateMcpSpecs } from "../../command-specs/templates";
 import type { PluginCommandDiagnostic } from "../../plugin-command-diagnostic";
 import { requireConfirmation } from "../../require-confirmation";
 import type { LandoCommandSpec } from "../../spec/command-spec";
+import { Args } from "../../spec/metadata";
 import { toolingCatalogFromCache } from "./mcp-tooling-catalog";
 
 /**
@@ -75,15 +76,29 @@ const CLI_ONLY_FLAGS: ReadonlyMap<string, readonly string[]> = new Map([
   ["app:info", ["web"]],
   // Drops cached entries, while the listing itself is offered to clients as a read.
   ["apps:list", ["prune"]],
+  ["meta:config", ["value-file"]],
+  ["meta:global:config", ["value-file"]],
+  ["meta:global:config:set", ["value-file"]],
   ["meta:templates:list", ["index-url"]],
 ]);
 
 const withoutCliOnlyFlags = (spec: McpCommandSpec): McpCommandSpec => {
   const hidden = CLI_ONLY_FLAGS.get(spec.id);
   if (hidden === undefined || spec.flags === undefined) return spec;
+  const flags = Object.fromEntries(Object.entries(spec.flags).filter(([name]) => !hidden.includes(name)));
+  if (!hidden.includes("value-file")) return { ...spec, flags };
+
+  const dedicatedSet = spec.id === "meta:global:config:set";
   return {
     ...spec,
-    flags: Object.fromEntries(Object.entries(spec.flags).filter(([name]) => !hidden.includes(name))),
+    flags,
+    args: {
+      ...spec.args,
+      value: Args.string({
+        description: dedicatedSet ? "Value to set." : "Value for set.",
+        required: dedicatedSet,
+      }),
+    },
   };
 };
 

@@ -1,7 +1,24 @@
 import { Effect } from "effect";
-import { type Git, type InertGitHost, gitBytes, gitOutput, nulFields, oid, utf8 } from "./inert-git.ts";
+import { isPartialClone } from "./incomplete-history.ts";
+import {
+  type Git,
+  type InertGitHost,
+  gitBytes,
+  gitLines,
+  gitOutput,
+  nulFields,
+  oid,
+  utf8,
+} from "./inert-git.ts";
+import { peeledObjects } from "./named-commits.ts";
 import { repositoryError } from "./repository-error.ts";
-import { type GitWorktreePin, pinnedGit, requireCommit, resolveCommit } from "./worktree-pin.ts";
+import {
+  type GitWorktreePin,
+  type PinnedGit,
+  pinnedGit,
+  requireCommit,
+  resolveCommit,
+} from "./worktree-pin.ts";
 
 export const resolveGitCommit = Effect.fnUntraced(function* (
   host: InertGitHost,
@@ -16,37 +33,29 @@ export const resolveGitCommit = Effect.fnUntraced(function* (
   );
 });
 
-/** Whether Git can read the commit and every tree and file in it. Fails only when that stays unknown. */
-export const completeCommit = Effect.fnUntraced(function* (git: Git, commit: string) {
-  if (!oid(commit)) return false;
+/** Whether Git can read the commits and every tree and file in them. Fails only when that stays unknown. */
+export const completeCommits = Effect.fnUntraced(function* (git: Git, commits: readonly string[]) {
+  if (!commits.every(oid)) return false;
   // Git words an absent object differently per version and clone type, so any refusal by Git counts as absent.
   const absent = "commit-missing";
   return yield* Effect.gen(function* () {
-    const resolve = (type: "commit" | "tree") =>
-      gitOutput(git, ["rev-parse", "--verify", `${commit}^{${type}}`], undefined, absent).pipe(
-        Effect.map((id) => id.trim()),
-      );
-    if ((yield* resolve("commit")) !== commit) return false;
-    const objects = new Map<string, string>([[yield* resolve("tree"), "tree"]]);
-    const paths = yield* gitBytes(git, ["ls-tree", "-rtz", commit], undefined, absent);
-    for (const entry of nulFields(paths)) {
-      const [, kind, id] = /^[0-7]{6} (tree|blob|commit) ([0-9a-f]+)\t/u.exec(entry) ?? [];
-      if (kind === undefined || id === undefined || !oid(id)) return false;
-      if (kind !== "commit") objects.set(id, kind);
-    }
-    const result = yield* gitBytes(
+    const objects = yield* gitBytes(
       git,
-      ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
-      { stdin: `${[...objects.keys()].join("\n")}\n` },
+      ["rev-list", "--objects", "--no-object-names", "--no-walk", "--stdin"],
+      revisions(commits, []),
       absent,
     );
-    const lines = result.toString("utf8").trimEnd().split("\n");
+    const kinds = yield* gitBytes(
+      git,
+      ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+      { stdin: objects },
+      absent,
+    );
+    const lines = kinds.toString("latin1").split("\n");
+    const readable = new Set(lines);
     return (
-      lines.length === objects.size &&
-      lines.every((line) => {
-        const [id, kind] = line.split(" ");
-        return id !== undefined && objects.get(id) === kind;
-      })
+      !lines.some((line) => line.endsWith(" missing")) &&
+      commits.every((commit) => readable.has(`${commit} commit`))
     );
   }).pipe(
     Effect.catchIf(
@@ -56,29 +65,113 @@ export const completeCommit = Effect.fnUntraced(function* (git: Git, commit: str
   );
 });
 
+export const completeCommit = (git: Git, commit: string) => completeCommits(git, [commit]);
+
 export const hasCompleteCommit = (host: InertGitHost, pin: GitWorktreePin, commit: string) =>
   Effect.scoped(Effect.flatMap(pinnedGit(host, pin), ({ refs }) => completeCommit(refs, commit)));
 
-/** Whether a branch, remote branch, tag or fetched workspace keeps the commit, so removing another copy loses nothing. */
-export const isCommitPreserved = (host: InertGitHost, pin: GitWorktreePin, commit: string) =>
+/**
+ * Prepare the proof that `git fetch` makes before it moves a ref: everything from the commits down to what the
+ * repository's refs reach now is there. It can run again after the refs moved.
+ */
+export const historyProof = Effect.fnUntraced(function* (repo: PinnedGit, commits: readonly string[]) {
+  const reached: string[] = [];
+  yield* gitLines(repo.refs, ["for-each-ref", "--format=%(objectname)"], {}, (id) => reached.push(id));
+  const promised = isPartialClone(repo) ? ["--exclude-promisor-objects"] : [];
+  const absent = "commit-missing";
+  return gitOutput(
+    repo.refs,
+    ["rev-list", "--objects", "--quiet", ...promised, "--stdin"],
+    revisions(commits, reached),
+    absent,
+  ).pipe(
+    Effect.as(true),
+    Effect.catchIf(
+      ({ reason }) => reason === absent,
+      () => Effect.succeed(false),
+    ),
+  );
+});
+
+export const revisions = (include: Iterable<string>, exclude: Iterable<string>) => ({
+  stdin: [...[...include].map((id) => `${id}\n`), ...[...exclude].map((id) => `^${id}\n`)].join(""),
+});
+
+export const presentCommits = Effect.fnUntraced(function* (git: Git, commits: Iterable<string>) {
+  const present = new Set<string>();
+  for (const [id, object] of yield* peeledObjects(git, commits))
+    if (object.kind === "found" && object.type === "commit" && object.id === id) present.add(id);
+  return present;
+});
+
+/**
+ * The commits that no other one of them contains, given commits whose history is of no interest. Where history
+ * is missing or unreadable, a commit that another one contains can stay in the answer.
+ */
+export const independentCommits = Effect.fnUntraced(function* (
+  git: Git,
+  commits: ReadonlySet<string>,
+  exclude: Iterable<string>,
+) {
+  const tips = new Set(commits);
+  if (tips.size > 1)
+    yield* gitLines(
+      git,
+      ["rev-list", "--parents", "--ignore-missing", "--missing=allow-any", "--stdin"],
+      revisions(commits, exclude),
+      (line) => {
+        for (const parent of line.split(" ").slice(1)) tips.delete(parent);
+      },
+    ).pipe(
+      Effect.catchIf(
+        ({ reason }) => reason === "git-failed",
+        () => Effect.void,
+      ),
+    );
+  return tips;
+});
+
+const preservingRefs = ["refs/heads", "refs/remotes", "refs/tags", "refs/lando/workspaces"] as const;
+const commitRef = /^refs\/lando\/workspaces\/.+\.(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
+
+/**
+ * The commits that no branch, remote branch, tag or workspace ref keeps, found with a fixed number of Git
+ * processes. A ref for another workspace's `HEAD` keeps nothing, because Lando moves it; `ref` is the one of
+ * this workspace. In a partial clone a kept commit can lack files, which its promisor remote still has.
+ */
+export const unpreservedCommits = (
+  host: InertGitHost,
+  pin: GitWorktreePin,
+  { commits, ref }: { readonly commits: Iterable<string>; readonly ref: string },
+) =>
   Effect.scoped(
     Effect.gen(function* () {
       const { refs } = yield* pinnedGit(host, pin);
-      if (!(yield* completeCommit(refs, commit))) return false;
-      const names = yield* gitBytes(refs, [
-        "for-each-ref",
-        "--format=%(refname)%00%(symref)",
-        `--contains=${commit}`,
-        "refs/heads",
-        "refs/remotes",
-        "refs/tags",
-        "refs/lando/workspaces",
-      ]);
+      const wanted = new Set(commits);
+      if (wanted.size === 0) return wanted;
+      const present = yield* presentCommits(refs, wanted);
+      const keepers: string[] = [];
       // A symbolic ref can name a worktree's own ref, which goes when that worktree does.
-      return names
-        .toString("utf8")
-        .split("\n")
-        .some((line) => line.endsWith("\0"));
+      yield* gitLines(
+        refs,
+        ["for-each-ref", "--format=%(objectname)%00%(refname)%00%(symref)", ...preservingRefs],
+        {},
+        (line) => {
+          const [id = "", name = "", symbolic] = line.split("\0");
+          const keeps = !name.startsWith("refs/lando/") || name === ref || commitRef.test(name);
+          if (symbolic === "" && keeps) keepers.push(id);
+        },
+      );
+      const kept = new Set(present);
+      if (kept.size > 0)
+        yield* gitLines(
+          refs,
+          // A commit left over from pruned history is present without its parents.
+          ["rev-list", "--ignore-missing", "--missing=allow-any", "--stdin"],
+          revisions(present, keepers),
+          (commit) => kept.delete(commit),
+        );
+      return new Set([...wanted].filter((commit) => !kept.has(commit)));
     }),
   );
 

@@ -9,6 +9,7 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { type AdmissionError, isAdmissionError } from "../execution/admission.ts";
 import { applyActivation } from "../lifecycle/activation-apply.ts";
 import { prepareRouteUrlBindings } from "../lifecycle/route-url-bindings.ts";
 import type { PreparedCertificates } from "../lifecycle/service-certificates.ts";
@@ -25,6 +26,8 @@ import {
   projectDebuggerOverlay,
 } from "../subsystems/start-overlay-registry.ts";
 
+export type ScratchPlanAdmission = (plan: AppPlan) => Effect.Effect<void, ScratchAppError | AdmissionError>;
+
 export const applyScratchStartup = Effect.fn("ScratchApp.applyStartup")(function* (
   request: {
     readonly id: string;
@@ -34,8 +37,7 @@ export const applyScratchStartup = Effect.fn("ScratchApp.applyStartup")(function
     readonly preparedOverlays?: PreparedDebuggerOverlay;
     /** The session a secret check opened, so the apply asks no store twice. */
     readonly environment?: EnvironmentValueResolverSession;
-    readonly admitRuntimePlan?: (plan: AppPlan) => Effect.Effect<void, ScratchAppError>;
-    readonly admitWorkspacePlan?: (plan: AppPlan) => Effect.Effect<void, ScratchAppError>;
+    readonly admitPlan?: ScratchPlanAdmission;
     /** The recorded scratch plan on a restart; a new scratch has none. */
     readonly volumeBaseline?: AppPlanBase;
   },
@@ -48,15 +50,17 @@ export const applyScratchStartup = Effect.fn("ScratchApp.applyStartup")(function
 ) {
   const { id, plan } = request;
   const startFailure = (fallback: string) => (cause: { readonly _tag: string }) =>
-    new ScratchAppError({
-      operation: "start",
-      message: `Unable to start scratch app ${id}.`,
-      cause,
-      remediation: causeRemediation(cause) ?? fallback,
-    });
+    isAdmissionError(cause)
+      ? cause
+      : new ScratchAppError({
+          operation: "start",
+          message: `Unable to start scratch app ${id}.`,
+          cause,
+          remediation: causeRemediation(cause) ?? fallback,
+        });
   const preparedOverlays = request.preparedOverlays ?? (yield* prepareDebuggerOverlay(plan));
   const runtimePlan = projectDebuggerOverlay(plan, preparedOverlays);
-  if (request.admitRuntimePlan !== undefined) yield* request.admitRuntimePlan(runtimePlan);
+  if (request.admitPlan !== undefined) yield* request.admitPlan(runtimePlan);
   const activate = Effect.gen(function* () {
     const routeUrls = yield* prepareRouteUrlBindings({
       plan: runtimePlan,
@@ -83,9 +87,7 @@ export const applyScratchStartup = Effect.fn("ScratchApp.applyStartup")(function
       ...(request.environment === undefined ? {} : { environment: request.environment }),
       ...(request.volumeBaseline === undefined ? {} : { volumeBaseline: request.volumeBaseline }),
       beforeApply: verifyGlobalConsumerAdmission,
-      ...(request.admitWorkspacePlan === undefined
-        ? {}
-        : { verifyWorkspaceMounts: request.admitWorkspacePlan }),
+      ...(request.admitPlan === undefined ? {} : { verifyWorkspaceMounts: request.admitPlan }),
     }).pipe(
       Effect.provideService(EnvironmentValueResolver, services.environmentResolver),
       Effect.provideService(StateStore, services.stateStore),
@@ -104,6 +106,7 @@ export const applyScratchStartup = Effect.fn("ScratchApp.applyStartup")(function
     }).pipe(
       mapFailures((cause) =>
         // Route publication failures arrive already named as such; only readiness failures remain.
+        isAdmissionError(cause) ||
         cause instanceof AppPlacementError ||
         cause instanceof RouteUrlBindingError ||
         cause instanceof ScratchAppError
@@ -123,6 +126,7 @@ export const applyScratchStartup = Effect.fn("ScratchApp.applyStartup")(function
   ).pipe(
     Effect.provideService(RouterService, services.router),
     mapFailures((cause) =>
+      isAdmissionError(cause) ||
       cause instanceof AppPlacementError ||
       cause instanceof ScratchAppError ||
       cause instanceof RouteUrlBindingError

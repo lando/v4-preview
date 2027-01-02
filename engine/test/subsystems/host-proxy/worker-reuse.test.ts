@@ -7,9 +7,15 @@ import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
+import { retainWorkerSession } from "../../../src/subsystems/detached-worker/retention.ts";
 import { HOST_PROXY_WORKER_PROTOCOL_VERSION } from "../../../src/subsystems/host-proxy/worker-records.ts";
 import { reuseHostProxyWorker } from "../../../src/subsystems/host-proxy/worker-reuse.ts";
-import { workerStatePath, writeWorkerRecord } from "../../../src/subsystems/host-proxy/worker-state-file.ts";
+import {
+  readWorkerRecord,
+  withWorkerRecordLock,
+  workerStatePath,
+  writeWorkerRecord,
+} from "../../../src/subsystems/host-proxy/worker-state-file.ts";
 
 const app = { kind: "user" as const, id: "demo", root: AbsolutePath.make("/srv/apps/demo") };
 const plan = makeAppPlanFixture({
@@ -22,9 +28,11 @@ const plan = makeAppPlanFixture({
 });
 
 for (const reusePolicy of ["exact", "adopt"] as const) {
-  for (const ownership of ["current", "foreign-socket", "foreign-directory"] as const) {
-    test.skipIf(ownership !== "current" && process.getuid?.() !== 0)(
-      `${reusePolicy} fails closed for invalid endpoints, identities and configure failures (${ownership})`,
+  for (const scenario of ["current", "foreign-socket", "foreign-directory", "retained"] as const) {
+    if (scenario === "retained" && reusePolicy === "adopt") continue;
+    const foreign = scenario === "foreign-socket" || scenario === "foreign-directory";
+    test.skipIf(foreign && process.getuid?.() !== 0)(
+      `${reusePolicy} host proxy reuse (${scenario})`,
       async () => {
         // Given authenticated control through a private host Unix socket.
         const root = await mkdtemp(join(tmpdir(), "lando-host-proxy-reuse-"));
@@ -38,17 +46,19 @@ for (const reusePolicy of ["exact", "adopt"] as const) {
         let identityProvider: string | undefined = plan.provider;
         let configureStatus = 200;
         let configurations = 0;
+        let stopped = false;
         const identity = {
           appId: app.id,
           sessionId: "session",
           configDigest: "digest",
-          pid: process.pid,
+          pid: 2_147_483_647,
           protocolVersion: HOST_PROXY_WORKER_PROTOCOL_VERSION,
           transport: "unix-socket",
           bridge: "none" as const,
         };
         const control = createServer((request, response) => {
           if (
+            stopped ||
             request.headers["x-lando-host-proxy-control"] !== "control" ||
             request.headers.authorization !== "Bearer bearer" ||
             request.headers["x-lando-host-proxy-session"] !== "session" ||
@@ -61,6 +71,11 @@ for (const reusePolicy of ["exact", "adopt"] as const) {
             configurations++;
             request.resume();
             response.writeHead(configureStatus).end();
+            return;
+          }
+          if (request.url === "/_lando/host-proxy/shutdown") {
+            stopped = true;
+            response.writeHead(202).end();
             return;
           }
           response
@@ -86,18 +101,32 @@ for (const reusePolicy of ["exact", "adopt"] as const) {
             startedAt: "2026-01-01T00:00:00Z",
           };
           await Effect.runPromise(writeWorkerRecord(app, paths, record, privateFileAccess));
-          const ensure = () =>
-            Effect.runPromise(
-              reuseHostProxyWorker(
-                { app, plan, paths, shimArtifactPath: shimPath, privateFileAccess, reusePolicy },
-                "digest",
-              ),
-            );
-          expect((await ensure())?.sessionId).toBe("session");
+          const options = { app, plan, paths, shimArtifactPath: shimPath, privateFileAccess, reusePolicy };
+          const reuse = () => reuseHostProxyWorker(options, "digest");
+          const ensure = () => Effect.runPromise(withWorkerRecordLock(app, paths, reuse, privateFileAccess));
+          const original = await ensure();
+          expect(original?.sessionId).toBe("session");
           expect(configurations).toBe(1);
 
-          if (ownership !== "current") {
-            const foreignPath = ownership === "foreign-socket" ? socketPath : dirname(socketPath);
+          if (scenario === "retained") {
+            await Effect.runPromise(
+              withWorkerRecordLock(
+                app,
+                paths,
+                (claim) => retainWorkerSession(claim, privateFileAccess, readWorkerRecord(app, paths)),
+                privateFileAccess,
+              ),
+            );
+            const retained = await ensure();
+            expect(retained?.sessionId).toBe("session");
+            await retained?.close();
+            expect((await ensure())?.sessionId).toBe("session");
+            await original?.close();
+            expect(stopped).toBe(true);
+            return;
+          }
+          if (foreign) {
+            const foreignPath = scenario === "foreign-socket" ? socketPath : dirname(socketPath);
             try {
               await chown(foreignPath, 65534, 65534);
               expect(await ensure()).toBeUndefined();

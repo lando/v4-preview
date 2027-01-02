@@ -49,7 +49,7 @@ const missingPlanTarget = { app: appId, service: serviceName };
 const makeFakeApi = (response: DockerHttpResponse) => {
   const calls: DockerHttpRequest[] = [];
   const api: DockerApiClient = {
-    info: Effect.succeed({}),
+    info: Effect.succeed({ ID: "fixture-docker" }),
     request: (input) => {
       calls.push(input);
       return Effect.succeed(response);

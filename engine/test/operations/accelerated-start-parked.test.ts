@@ -23,6 +23,7 @@ import {
 import { destroyApp } from "../../src/operations/destroy.ts";
 import { selectParkedStartPlan } from "../../src/operations/parked-start.ts";
 import { startApp, startAppForTarget } from "../../src/operations/start.ts";
+import { podmanStorage } from "../support/podman-storage.ts";
 import { acceleratedPlan, app, recoveryHarness } from "./accelerated-start-recovery-support.ts";
 import { makeHarness, web } from "./start-progress-topology-support.ts";
 
@@ -83,7 +84,7 @@ const rewriteJournal = (harness: Harness, change: (record: PendingStart) => unkn
     return path;
   });
 
-test("a version 2 journal migrates to version 3 and reads as not parked", () => {
+test("a version 2 journal reads as not parked", () => {
   const spec = pendingStartBucketSpec("key");
   const v2 = {
     attemptId: "a",
@@ -239,7 +240,7 @@ test.each([
   if (!("park" in options)) expect(parked.parked).toBeUndefined();
 });
 
-test("a version 2 journal on disk is rewritten as version 3 only by the next write", async () => {
+test.each([1, 2, 3])("legacy v%d drops storage claims and upgrades on write", async (version) => {
   const harness = await Effect.runPromise(recoveryHarness({ phase: "preparing" }));
   const versionOnDisk = Effect.gen(function* () {
     const bytes = yield* harness.stateStore.readRaw((yield* openJournal(app)).path);
@@ -251,7 +252,11 @@ test("a version 2 journal on disk is rewritten as version 3 only by the next wri
       const bytes = yield* harness.stateStore.readRaw(path);
       if (bytes === null) return yield* Effect.die("expected a pending journal");
       const { data } = JSON.parse(new TextDecoder().decode(bytes));
-      yield* harness.stateStore.writeRaw(path, JSON.stringify({ version: 2, data }));
+      const { identity } = podmanStorage("unix:///podman.sock");
+      yield* harness.stateStore.writeRaw(
+        path,
+        JSON.stringify({ version, data: { ...data, engineIdentity: identity } }),
+      );
       const read = (yield* readJournal(app)).pending;
       const afterRead = yield* versionOnDisk;
       const attempt = yield* beginOrResumeAcceleratedStart(acceleratedPlan, app);
@@ -260,6 +265,7 @@ test("a version 2 journal on disk is rewritten as version 3 only by the next wri
     }).pipe(Effect.provide(harness.layer)),
   );
   expect(versions.read?.parkedServices).toBeUndefined();
-  expect(versions.afterRead).toBe(2);
-  expect(versions.afterWrite).toBe(PENDING_START_VERSION);
+  expect(versions.read?.engineIdentity).toBeUndefined();
+  expect(versions.afterRead).toBe(version);
+  expect(versions.afterWrite).toBe(4);
 });

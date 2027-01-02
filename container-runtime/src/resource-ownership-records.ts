@@ -4,7 +4,7 @@ import { isPathWithin, makeLandoPaths } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { isErrnoCode } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import { AbsolutePath, type ResourceOwnership } from "@lando/sdk/schema";
+import { AbsolutePath, type EngineIdentity, type ResourceOwnership } from "@lando/sdk/schema";
 import { findRealpathAncestor } from "@lando/state-store/paths";
 import { isSafePluginStateId, makePluginStateStore } from "@lando/state-store/plugin";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
@@ -16,7 +16,7 @@ import {
   ownershipFailure,
   resourceOwnershipSummary,
 } from "./resource-ownership.ts";
-import { RESOURCE_OWNERSHIP_NAMESPACE, inventoryAdoptions } from "./resource-ownership-inventory.ts";
+import { RESOURCE_OWNERSHIP_NAMESPACE } from "./resource-ownership-inventory.ts";
 
 const inventoryDir = (pluginStateRoot: string) => join(pluginStateRoot, RESOURCE_OWNERSHIP_NAMESPACE);
 
@@ -166,8 +166,15 @@ export const openPurgeStates = Effect.fn("ResourceOwnership.openPurgeStates")(fu
 }, Effect.provide(PrivateFileAccessService.layer));
 
 export const readDataRootAdoptionReceipts = Effect.fn("ResourceOwnership.readDataRootAdoptionReceipts")(
-  function* (providerId: string, input: { readonly dataRoot: string; readonly pluginId: string }) {
-    const { dataRoot } = input;
+  function* (
+    providerId: string,
+    input: {
+      readonly dataRoot: string;
+      readonly pluginId: string;
+      readonly identity?: EngineIdentity | undefined;
+    },
+  ) {
+    const { dataRoot, identity } = input;
     const states = yield* openPurgeStates(providerId, input);
     const receipts: AdoptionReceipt[] = [];
     for (const { pluginRoot, state } of states) {
@@ -177,8 +184,11 @@ export const readDataRootAdoptionReceipts = Effect.fn("ResourceOwnership.readDat
       const store = makeResourceOwnershipStore(providerId, state);
       for (const record of records) {
         const inventory = yield* store.loadRecord(record);
-        for (const batch of inventoryAdoptions(inventory)) {
-          if (batch.dataRoot === dataRoot) receipts.push(...batch.receipts);
+        for (const group of inventory?.groups ?? []) {
+          if (identity === undefined || group.engine?.fingerprint !== identity.fingerprint) continue;
+          for (const batch of group.adoptions ?? []) {
+            if (batch.dataRoot === dataRoot) receipts.push(...batch.receipts);
+          }
         }
       }
     }

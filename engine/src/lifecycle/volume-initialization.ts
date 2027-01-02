@@ -9,7 +9,8 @@ import { volumeInitialization } from "@lando/state-store/volume-initialization";
 import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { type Context, Effect, Option } from "effect";
 import { rememberCreatedVolume } from "./created-volumes.ts";
-import { volumeLockTierFor } from "./volume-location.ts";
+import { coordinatedVolume } from "./volume-coordination.ts";
+import { sameVolumeIdentity, sameVolumeLocation, volumeLockTierFor } from "./volume-location.ts";
 
 // A created volume that cannot be re-verified fails the apply instead of starting services on a
 // generation that would stay ineligible for seeding with no visible cause.
@@ -37,10 +38,14 @@ export const recordCreatedVolume = Effect.fn("Lifecycle.recordCreatedVolume")(
         plannedStore.scope === "global" && plannedStore.kind === "cache" ? GLOBAL_CACHE_OWNER : appOwnerRoot;
       if (fact.ownerRoot !== expectedOwnerRoot) continue;
       const ref = { app: planDataId(plan), store: plannedStore.name, scope: plannedStore.scope };
+      const binding = yield* coordinatedVolume(plan, plannedStore.name);
       const observed = yield* provider.locateVolume(ref);
       const identity = observed.identity;
       if (
         identity?.origin !== "created" ||
+        !sameVolumeLocation(observed, identity) ||
+        (binding !== undefined && !sameVolumeLocation(binding, identity)) ||
+        (binding?.identity !== undefined && !sameVolumeIdentity(binding.identity, identity)) ||
         identity.nativeName !== fact.nativeName ||
         identity.generation !== fact.generation ||
         identity.ownerRoot !== fact.ownerRoot
@@ -63,15 +68,9 @@ export const recordCreatedVolume = Effect.fn("Lifecycle.recordCreatedVolume")(
           resource: `volume ${identity.nativeName}`,
         },
         Effect.gen(function* () {
-          const current = (yield* provider.locateVolume(ref)).identity;
-          if (
-            !current ||
-            current.coordinationKey !== identity.coordinationKey ||
-            current.nativeName !== fact.nativeName ||
-            current.generation !== identity.generation ||
-            current.ownerRoot !== identity.ownerRoot ||
-            current.origin !== "created"
-          )
+          const located = yield* provider.locateVolume(ref);
+          const current = located.identity;
+          if (!current || !sameVolumeLocation(located, current) || !sameVolumeIdentity(current, identity))
             return yield* Effect.fail(unverifiedCreation(provider.id));
           const initialization = yield* volumeInitialization(store.value, current);
           const recorded = yield* Effect.uninterruptible(initialization.recordCreation);

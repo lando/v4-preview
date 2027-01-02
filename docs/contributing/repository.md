@@ -80,6 +80,10 @@ Foreground scratch apps have scoped cleanup; detached scratch apps have their
 own lifecycle. Do not assume every scratch app disappears when a command exits.
 The implementation lives in [`engine/src/scratch-app/`](../../engine/src/scratch-app/).
 
+### Recover a Workspace request
+
+The Workspaces controller lives in [`engine/src/workspaces/`](../../engine/src/workspaces/), with recovery coverage in [`engine/test/workspaces/`](../../engine/test/workspaces/) and public shapes in [`sdk/src/schema/workspace.ts`](../../sdk/src/schema/workspace.ts). Read [Recover a Workspace request](./workspaces.md) before writing a CLI command, SSH peer, or agent tool that carries requests and receipts for it.
+
 ### Change how builds record and reuse work
 
 `BuildOrchestrator` and its helpers live in [`engine/src/services/`](../../engine/src/services/), in the `build-*` modules. Three boundaries there are easy to cross by accident:
@@ -195,6 +199,30 @@ never mentions. Put it in a hidden step or a test-only scenario so readers
 don't see it. Tests that call internal modules directly stay in the owning
 package's `test/` tree. See
 [put a feature's tests in its home guide](./guide-authoring.md#put-a-features-tests-in-its-home-guide).
+
+## Check a proposed npm template offline
+
+From the checkout root, pass a local candidate index, its qualified template name and the original package tarball. For example, if your entry is named `starter`, run:
+
+```bash
+bun run scripts/check-reviewed-npm.ts ./candidate.json index:starter ./starter.tgz
+```
+
+The check reads the supplied bytes without contacting a registry or installing anything. It verifies the tarball digest, package name and exact version, then checks the files-only template in the selected directory against the runnable digest. Compare the JSON result's locator, template ID and copy or render actions with the proposed change. Each file's `digest` is the SHA-256 of its original bytes inside the verified package. For a file such as `files/page.tmpl`, the report lists the output path `page` and hashes the template text before rendering. Changing only that text changes the file digest even when the runnable manifest stays the same.
+
+If the check reports `index-mismatch`, confirm that you have the original tarball for that release and check the directory and manifest in the candidate. Repacking the same files can change the tarball digest. The check accepts an index up to 1 MiB and a plain or gzip-compressed USTAR archive up to 16 MiB (32 MiB unpacked). Use at most 4,096 regular files and directories under `package/`. Links and extended tar headers fail the check.
+
+If you have a saved npm registry response (a packument), you can compare it with the same archive offline. Supply the expected registry base, the recorded metadata URL and the independently expected tarball URL in that order. Use credential-free HTTPS addresses without query strings or fragments. For a scoped package such as `@team/starter`, use the metadata path `@team%2fstarter`.
+
+```bash
+bun run scripts/check-reviewed-npm.ts ./candidate.json index:starter ./starter.tgz \
+  --packument ./metadata.json https://registry.example.test/team/ \
+  https://registry.example.test/team/@team%2fstarter https://archives.example.test/starter.tgz
+```
+
+The checker accepts up to 4 MiB of registry JSON. It checks the package name, the exact version row, the tarball address, a single SHA-256, SHA-384 or SHA-512 integrity value and any supplied SHA-1 shasum. `checkedPackument: true` means the supplied records agree. This comparison cannot establish who served the files or whether a redirect occurred.
+
+The check does not render the files, authorize publication or approve a create plan. The installed CLI still uses Git entries only. Keep the shared index metadata-free.
 
 ## Measure Lando 3 conversion on public apps
 

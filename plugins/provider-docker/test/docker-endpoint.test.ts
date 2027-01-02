@@ -677,6 +677,7 @@ describe("an unusable endpoint stops the provider before it talks to an engine",
     expect(preflight).toEqual({
       kind: "skipped",
       endpoint: 'Docker context "remote"',
+      proofFailure: { provider: "docker", probe: "connection", reason: "unavailable" },
       reason:
         'Docker context "remote" skips verifying the engine\'s TLS certificate, and the docker provider always verifies it.',
     });

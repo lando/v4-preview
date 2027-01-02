@@ -220,7 +220,7 @@ A manual run needs the app running with the schedule applied. After you add a jo
 
 When the app is stopped, or the sidecar has exited, the command fails with `ServiceExecError`. Its message says the sidecar isn't running, and its remediation is to run `lando start`. If the scheduler in a running sidecar refuses the run or doesn't answer, the job doesn't run: the command exits 125 and prints one line on stderr that says why.
 
-If the app is recorded on a different container engine, `lando schedule:run` reports `AppPlacementError` with both connections and does not run the job. See [Restore the connection or drop the record](../setup/provider-selection.mdx#know-which-commands-refuse-a-different-engine).
+If the app is recorded on a different container engine, or on one Lando can't verify as the app's, `lando schedule:run` reports `AppPlacementError` and does not run the job. The error names the connections it knows. See [Restore the connection or drop the record](../setup/provider-selection.mdx#know-which-commands-refuse-a-different-engine).
 
 If the output stream ends without a status, Lando reports `ServiceExecError` instead of success and does not run the job again. Check what the job changed before rerunning it.
 

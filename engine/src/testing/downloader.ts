@@ -8,12 +8,17 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+interface TestDownloaderStatusOptions {
+  readonly retryAfter?: string;
+  readonly count?: number;
+}
+
 export interface TestDownloaderHandle {
   readonly service: DownloaderShape;
   /** Register the bytes a `https://`/`file://` source URL resolves to. */
   readonly serve: (url: string, bytes: Uint8Array) => void;
   readonly failResets: (url: string, count: number) => void;
-  readonly serveStatus: (url: string, status: number) => void;
+  readonly serveStatus: (url: string, status: number, options?: TestDownloaderStatusOptions) => void;
   readonly nextRetry: Effect.Effect<void>;
   /** Snapshot the lifecycle events the downloader published. */
   readonly events: () => ReadonlyArray<LandoEvent>;
@@ -26,7 +31,10 @@ export interface TestDownloaderHandle {
 export const makeTestDownloader = Effect.fnUntraced(function* (): Effect.fn.Return<TestDownloaderHandle> {
   const retries = yield* Queue.unbounded<void>();
   const resets = new Map<string, number>();
-  const statuses = new Map<string, number>();
+  const statuses = new Map<
+    string,
+    { readonly status: number; readonly retryAfter?: string; remaining?: number }
+  >();
   const sources = new Map<string, Uint8Array>();
   const captured: Array<LandoEvent> = [];
   let streamCalls = 0;
@@ -47,9 +55,22 @@ export const makeTestDownloader = Effect.fnUntraced(function* (): Effect.fn.Retu
           }),
         );
       }
-      const status = statuses.get(request.url);
-      if (status !== undefined)
-        return HttpClientResponse.fromWeb(request, new Response("failure", { status }));
+      const scriptedStatus = statuses.get(request.url);
+      if (scriptedStatus !== undefined) {
+        if (scriptedStatus.remaining !== undefined) {
+          scriptedStatus.remaining -= 1;
+          if (scriptedStatus.remaining <= 0) statuses.delete(request.url);
+        }
+        return HttpClientResponse.fromWeb(
+          request,
+          new Response("failure", {
+            status: scriptedStatus.status,
+            ...(scriptedStatus.retryAfter === undefined
+              ? {}
+              : { headers: { "retry-after": scriptedStatus.retryAfter } }),
+          }),
+        );
+      }
       const body = sources.get(url.href) ?? sources.get(request.url);
       if (body === undefined) {
         return yield* Effect.fail(
@@ -81,7 +102,12 @@ export const makeTestDownloader = Effect.fnUntraced(function* (): Effect.fn.Retu
     service: makeDownloaderService(http, events),
     serve: (url, body) => void sources.set(url, body),
     failResets: (url, count) => void resets.set(url, count),
-    serveStatus: (url, status) => void statuses.set(url, status),
+    serveStatus: (url, status, options) =>
+      void statuses.set(url, {
+        status,
+        ...(options?.retryAfter === undefined ? {} : { retryAfter: options.retryAfter }),
+        ...(options?.count === undefined ? {} : { remaining: options.count }),
+      }),
     nextRetry: Queue.take(retries),
     events: () => [...captured],
     streamCallCount: () => streamCalls,

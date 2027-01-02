@@ -11,9 +11,10 @@ import type { EventServiceShape, RuntimeProviderShape } from "@lando/sdk/service
 import { DateTime, Effect } from "effect";
 import { StartAfterStop } from "../lifecycle/interrupted-restores.ts";
 import { withHeldVolumesRemoved } from "../lifecycle/volume-removal.ts";
-import type { AdmittedStorageReset } from "./app-activation.ts";
 import { bringDownSelectedServices } from "./bring-down-services.ts";
 import { preflightStorageReset } from "./storage-reset.ts";
+import type { AdmittedStorageReset } from "./storage-reset-admission.ts";
+import { requireResetEngine } from "./storage-reset-approval.ts";
 import {
   recordStorageCreated,
   recordStorageDeleteAbsent,
@@ -37,7 +38,14 @@ type StorageResetExecution<A, E, R> = {
   readonly signal: AbortSignal | undefined;
   readonly provider: Pick<
     RuntimeProviderShape,
-    "id" | "locateVolume" | "list" | "volumeHolders" | "removeVolume" | "bringDownObserved"
+    | "id"
+    | "engineIdentity"
+    | "readEngineIdentity"
+    | "locateVolume"
+    | "list"
+    | "volumeHolders"
+    | "removeVolume"
+    | "bringDownObserved"
   >;
   readonly events: Pick<EventServiceShape, "publish">;
   readonly prepareUpgrade: PrepareUpgrade;
@@ -51,8 +59,17 @@ type StorageResetExecution<A, E, R> = {
 export const withStorageResetExecution = Effect.fnUntraced(function* <A, E, R>(
   input: StorageResetExecution<A, E, R>,
 ) {
-  const { plan, appliedPlan, provider, events, storageReset, services } = input;
+  const { plan, appliedPlan, provider: selected, events, storageReset, services } = input;
   const { selection } = storageReset;
+  const requireEngine = requireResetEngine(selected, storageReset.engine);
+  yield* requireEngine;
+  const provider = {
+    ...selected,
+    bringDownObserved: (row, disposition) =>
+      requireEngine.pipe(Effect.andThen(() => selected.bringDownObserved(row, disposition))),
+    removeVolume: (ref, generation) =>
+      requireEngine.pipe(Effect.andThen(() => selected.removeVolume(ref, generation))),
+  } satisfies StorageResetExecution<A, E, R>["provider"];
   const resetStores = new Set(selection.reset.map(({ store }) => store.name));
   const resetOwnerRoot = planAppIdentity(plan).appRoot;
   // An intentionally discarded store must not produce a recreated-volume warning.

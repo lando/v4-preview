@@ -146,6 +146,8 @@ The flag approves only what that command asks for, and saves it like a yes to th
 
 You can't combine `--trust-project` with `lando start --dry-run`. For a [scratch app](../scratch/scratch-from-recipe.mdx#approve-what-a-recipe-uses-on-your-computer), the flag approves only the one it starts and saves nothing. A [fork](../scratch/fork-existing-app.mdx) also uses what you approved for its app.
 
+When you [fork an existing app](../scratch/fork-existing-app.mdx), Lando checks the source project's approvals for host steps as well as access to files and settings. Review any additional requests for the fork. Approving them leaves the source project's permissions unchanged.
+
 ## List and revoke approvals
 
 ```sh

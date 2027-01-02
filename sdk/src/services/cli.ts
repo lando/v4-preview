@@ -1,6 +1,11 @@
 import { Context, type Effect, type Stream } from "effect";
-
-import type { EventError, ToolingCompileError, ToolingExecError } from "../errors/index.ts";
+import type {
+  EventError,
+  ExecutionPolicyError,
+  ExecutionSessionClosedError,
+  ToolingCompileError,
+  ToolingExecError,
+} from "../errors/index.ts";
 import type { AppPlanBase, Environment, HostTerminal, RendererCapabilities } from "../schema/index.ts";
 import type { UiDocument } from "../ui/index.ts";
 import type { ProviderError, RuntimeProviderShape } from "./provider.ts";
@@ -153,7 +158,14 @@ export class ToolingEngine extends Context.Service<
       invocation: ToolingInvocation,
       plan: AppPlanBase,
       provider: RuntimeProviderShape,
-    ) => Effect.Effect<ToolingEngineResult, ProviderError | ToolingCompileError | ToolingExecError>;
+    ) => Effect.Effect<
+      ToolingEngineResult,
+      | ExecutionPolicyError
+      | ExecutionSessionClosedError
+      | ProviderError
+      | ToolingCompileError
+      | ToolingExecError
+    >;
   }
 >()("@lando/core/ToolingEngine") {}
 

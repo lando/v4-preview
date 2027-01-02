@@ -1,4 +1,4 @@
-import { isLegacyTagged } from "@lando/sdk/landofile";
+import { isLegacyTagged, override } from "@lando/sdk/landofile";
 import { ContainerUser } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { serviceCursor } from "./claims.ts";
@@ -8,7 +8,6 @@ import {
   type V4Wire,
   hasPlainObjectPrototype,
 } from "./lowering-contract.ts";
-import { mapping } from "./recipe-layer-choices.ts";
 import { unsupportedServiceKey } from "./service-diagnostics.ts";
 
 /** The words Lando 3 read as off. */
@@ -20,15 +19,7 @@ export const lowerHealthcheck = (service: V4Wire, ctx: ServiceLoweringContext): 
   const diagnostics: LoweringPatch["diagnostics"][number][] = [];
   let blocked = false;
   const health = cursor.take(["healthcheck"]);
-  // Lando 3 ran the check as root, whatever user the service has.
-  const user =
-    mapping(service.overrides).user ??
-    service.meUser ??
-    service.user ??
-    mapping(service.services).user ??
-    ctx.inherited?.user ??
-    "root";
-  const defaultUser = /^(?:root|0)(?::|$)/u.test(String(user)) ? undefined : "root";
+  const earlier = ctx.inheritedFromRecipe ? undefined : ctx.inherited?.readiness;
   if (isLegacyTagged(health)) {
     blocked = true;
     diagnostics.push(
@@ -58,7 +49,10 @@ export const lowerHealthcheck = (service: V4Wire, ctx: ServiceLoweringContext): 
     patch.readiness = false;
   else if (typeof health === "string" || Array.isArray(health)) {
     cursor.mapTo(["healthcheck"]);
-    patch.readiness = defaultUser === undefined ? health : { command: health, user: defaultUser };
+    // A later layer can change the service user. Pin Lando 3's default on the check itself.
+    // A string or argv replaces the whole earlier check, including any timing settings.
+    const check = { command: health, user: "root" };
+    patch.readiness = hasPlainObjectPrototype(earlier) ? override(check) : check;
   } else if (hasPlainObjectPrototype(health)) {
     for (const key of ["command", "cmd", "user", "retry", "delay"]) cursor.mapTo(["healthcheck", key]);
     if (health.user !== undefined && !Schema.is(ContainerUser)(health.user)) {
@@ -73,13 +67,17 @@ export const lowerHealthcheck = (service: V4Wire, ctx: ServiceLoweringContext): 
       );
     }
     const command = health.command ?? health.cmd;
-    const checkUser = health.user ?? defaultUser;
-    patch.readiness = {
+    // Timing-only overlays inherit the whole probe identity, including a host target.
+    const inherited = hasPlainObjectPrototype(earlier) ? earlier : undefined;
+    const keepUser = health.user === undefined && (command === undefined || inherited?.user !== undefined);
+    const check = {
       ...(command === undefined ? {} : { command }),
-      ...(checkUser === undefined ? {} : { user: checkUser }),
+      ...(keepUser ? {} : { user: health.user ?? "root" }),
       ...(health.retry === undefined ? {} : { retries: health.retry }),
       ...(typeof health.delay === "number" ? { intervalSeconds: health.delay / 1000 } : {}),
     };
+    // A legacy command runs inside the service, even above an existing host check.
+    patch.readiness = command !== undefined && inherited?.target === "host" ? override(check) : check;
   }
   return { patch, diagnostics, claims: cursor.claims, ...(blocked ? { blocked: true as const } : {}) };
 };

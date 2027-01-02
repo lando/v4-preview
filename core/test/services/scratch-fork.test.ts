@@ -90,6 +90,7 @@ import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { approvedScratchFixtureLayer } from "../_support/project-approval.ts";
+import { withScratchAppliedState } from "../_support/scratch-applied-state.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 
 const providerId = ProviderId.make("lando");
@@ -275,7 +276,7 @@ const makeScratchForkLayer = (
   } = {},
 ) => {
   let appliedGlobalPlan: AppPlan | undefined;
-  const provider: RuntimeProviderShape = RuntimeProvider.of({
+  const baseProvider: RuntimeProviderShape = RuntimeProvider.of({
     ...TestRuntimeProvider,
     id: String(providerId),
     displayName: "Scratch Fork Test Provider",
@@ -354,6 +355,7 @@ const makeScratchForkLayer = (
             }));
       }),
   });
+  const { provider, registry } = withScratchAppliedState(baseProvider);
 
   const basePlanner = AppPlannerLayer.layer.pipe(
     Layer.provide(Layer.mergeAll(pluginRegistryLive, AppCacheService.layer, LandoConfigService.layer)),
@@ -378,6 +380,7 @@ const makeScratchForkLayer = (
   const registryLive = Layer.succeed(
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
+      ...registry,
       resolveAppliedPlan: (root) =>
         Effect.sync(() => (appliedGlobalPlan?.root === root ? appliedGlobalPlan : undefined)),
       appliedPlansFor: (root) =>

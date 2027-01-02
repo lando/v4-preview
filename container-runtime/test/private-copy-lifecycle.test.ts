@@ -25,6 +25,7 @@ import { serviceContainerName } from "../src/container-name.ts";
 import { dockerLifecycleDialect } from "../src/dialect.ts";
 import type { EngineHttpRequest, EngineHttpResponse, PodmanApiClient } from "../src/engine-api.ts";
 import { prepareEphemeralServiceRun } from "../src/podman/bring-up.ts";
+import { retainProviderPrivateCopies } from "../src/private-copy-retirement.ts";
 import { fixtureHelperOptions } from "./support/exec-supervision.ts";
 import { bringUp } from "./support/service-creation.ts";
 
@@ -259,6 +260,32 @@ describe("private copy bringUp and ephemeral lifecycle", () => {
     await Effect.runPromiseExit(apply);
     expect(cancel.signal.aborted).toBe(true);
     expect(await readdir(serviceDir)).toContain(firstKey);
+  });
+
+  test("later activations preserve retained copies but still prune their own superseded copies", async () => {
+    await using f = await fixture();
+    const plan = planFor("demo", f.appRoot, [serviceWith("web", [fileModeBind(f.configFile)])]);
+    const { ownerKey } = planAppIdentity(plan);
+    const directory = privateMountsContainerDir(
+      f.userDataRoot,
+      ownerKey,
+      "podman",
+      serviceContainerName(plan, "web"),
+    );
+    const apply = () =>
+      Effect.runPromise(bringUp(plan, { api: makeFakeApi(), ctx, userDataRoot: f.userDataRoot }));
+
+    await apply();
+    await retainProviderPrivateCopies({ userDataRoot: f.userDataRoot, ownerKey }, "podman");
+    await writeFile(f.configFile, "v2\n");
+    await apply();
+    await writeFile(f.configFile, "v3\n");
+    await apply();
+
+    const copies = (await readdir(directory, { withFileTypes: true }))
+      .filter((entry) => entry.isFile())
+      .map((entry) => Bun.file(join(directory, entry.name)).text());
+    expect((await Promise.all(copies)).sort()).toEqual(["v1\n", "v3\n"]);
   });
 
   test("an unselected sibling's older copy survives a selected-service apply", async () => {

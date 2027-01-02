@@ -55,7 +55,7 @@ describe.skipIf(Bun.which("git") === null)("inert Git bundles", () => {
           Effect.scoped(
             Effect.gen(function* () {
               const bundle = yield* createGitBundle(f.host, from, {
-                commit,
+                commits: [commit],
                 have: [base],
                 maxBytes: 1024 * 1024,
               });
@@ -65,14 +65,14 @@ describe.skipIf(Bun.which("git") === null)("inert Git bundles", () => {
                 host: f.host,
                 pin: to,
                 bundle: chunks(bytes),
-                commit,
+                commits: [commit],
                 sha256: bundle.sha256,
                 maxBytes: bundle.bytes,
                 maxExpandedBytes: 1024 * 1024,
               });
               const before = yield* hasCompleteCommit(f.host, to, commit);
-              const contains = yield* verified.containsPath(".lando/plugins");
-              yield* verified.import(ref);
+              const contains = yield* verified.containsPath(commit, ".lando/plugins");
+              yield* verified.import([{ ref, commit, expected: undefined }]);
               return { before, contains, after: yield* hasCompleteCommit(f.host, to, commit) };
             }),
           ),
@@ -82,7 +82,7 @@ describe.skipIf(Bun.which("git") === null)("inert Git bundles", () => {
         expect(await readFile(join(target, "foreign"), "utf8")).toBe("keep me\n");
         expect(
           await run(
-            Effect.scoped(createGitBundle(f.host, from, { commit: base, have: [commit], maxBytes: 1 })),
+            Effect.scoped(createGitBundle(f.host, from, { commits: [base], have: [commit], maxBytes: 1 })),
           ),
         ).toEqual({ transfer: "none" });
         await assertSourceInert();
@@ -109,7 +109,11 @@ describe.skipIf(Bun.which("git") === null)("inert Git bundles", () => {
         run(
           Effect.scoped(
             Effect.gen(function* () {
-              const bundle = yield* createGitBundle(f.host, from, { commit, have, maxBytes: 1024 * 1024 });
+              const bundle = yield* createGitBundle(f.host, from, {
+                commits: [commit],
+                have,
+                maxBytes: 1024 * 1024,
+              });
               if (bundle.transfer !== "bundle") throw new Error("Expected a bundle");
               return yield* Effect.promise(() => readFile(bundle.path));
             }),
@@ -159,7 +163,7 @@ describe.skipIf(Bun.which("git") === null)("inert Git bundles", () => {
                 host: f.host,
                 pin: to,
                 bundle: chunks(entry.bytes),
-                commit: "expectedCommit" in entry ? entry.expectedCommit : commit,
+                commits: ["expectedCommit" in entry ? entry.expectedCommit : commit],
                 sha256: "digest" in entry ? entry.digest : sha256(entry.bytes),
                 maxBytes: "maxBytes" in entry ? entry.maxBytes : 1024 * 1024,
                 maxExpandedBytes: "maxExpandedBytes" in entry ? entry.maxExpandedBytes : 1024 * 1024,

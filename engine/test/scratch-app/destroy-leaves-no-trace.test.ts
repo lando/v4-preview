@@ -100,3 +100,22 @@ test("poweroff names the command that clears a scratch app whose container it le
       remediation: expect.stringContaining(`lando scratch:destroy ${f.id}`),
     });
   }));
+
+test("explicit scratch destroy retains the workspace and bound receipt when its marker cannot be read", () =>
+  withDestroyFixture({ appliedPlan: "unreadable-marker" }, async (f) => {
+    const before = f.receipt();
+    expect(before?.engineIdentity).toBeDefined();
+    const failure = await Effect.runPromise(
+      ScratchAppService.pipe(
+        Effect.flatMap((scratch) => scratch.destroy(f.id, { keepVolumes: true })),
+        Effect.flip,
+        Effect.provide(f.layer),
+      ),
+    );
+    expect(failure).toMatchObject({
+      _tag: "ScratchAppError",
+      cause: { _tag: "ProviderUnavailableError", operation: "storage-identity" },
+    });
+    expect(f.receipt()).toEqual(before);
+    expect(f.entries.has(f.id)).toBe(true);
+  }));
