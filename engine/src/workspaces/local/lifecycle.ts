@@ -33,7 +33,7 @@ import { unavailable } from "../receipts.ts";
 import { type WorkspaceStep, openWorkspaceTarget } from "../state.ts";
 import { makeWorkspaceTarget } from "../target.ts";
 import { soonestExpiryMs } from "../target-quote.ts";
-import { type WorktreeStart, authorizeStart, performActivate } from "./activate.ts";
+import { type WorktreeStart, activateEvidence, authorizeStart, performActivate } from "./activate.ts";
 import { checkoutEvidence, performCheckout } from "./checkout.ts";
 import { probeSource, quarantine, repository } from "./git.ts";
 import { sampleHeadroom } from "./headroom.ts";
@@ -145,6 +145,7 @@ export const makeLocalWorkspaceCapabilities = Effect.fnUntraced(function* (input
     command: StepCommand<WorkspaceStep>,
   ): Effect.Effect<StepEvidence, WorkspaceCapabilityError, Scope.Scope> => {
     if (isStep(command, "checkout")) return provide(checkoutEvidence(host, command));
+    if (isStep(command, "activate")) return provide(activateEvidence(command));
     if (isStep(command, "stop")) return provide(stopEvidence(host, command));
     if (removal !== undefined && isStep(command, "destroy"))
       return provide(destroyEvidence(removal, command));

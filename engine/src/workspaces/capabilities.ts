@@ -100,7 +100,7 @@ export type StopEvidence =
  */
 export type StepEvidence =
   | StopEvidence
-  | { readonly outcome: "incomplete"; readonly step: "stop" | "destroy" | "prune" };
+  | { readonly outcome: "incomplete"; readonly step: "activate" | "stop" | "destroy" | "prune" };
 
 export type StepCommand<S extends WorkspaceStep> = {
   readonly entry: JournalEntry & { readonly step: S };
@@ -177,6 +177,9 @@ export interface WorkspaceLifecycleCapability {
    *   folder at the path is this workspace and nothing hidden is left.
    * - A `stop` may return "incomplete" once the app root mutation lock fences the previous attempt.
    *   This permits repeating the stop, including its events, but does not prove the app stopped.
+   * - An `activate` may return "incomplete" once that lock fences the previous attempt and the
+   *   workspace checkout still matches its pin. This permits repeating start and its events, but
+   *   does not prove readiness, even if the app is running.
    */
   readonly evidence: (command: StepCommand<WorkspaceStep>) => Result<StepEvidence>;
   /**

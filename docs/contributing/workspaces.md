@@ -44,6 +44,8 @@ A `resume` action resends the frozen request under its stored scope; it does not
 
 Before continuing unfinished work, the target rechecks authority, permissions, approval, guards, and locks. Completed steps stay frozen, so a resume never reorders or repeats them. Forward the dispatch callback's `resume` value separately from the frozen intent: after an out-of-band restart during an interrupted removal, only an explicit resume may stop the app again before checking the guards. A delayed copy of the original request or a new removal cannot initiate that stop.
 
+If a local `workspace:create` or `workspace:start` was interrupted while starting the app, use the resume action from `workspace:status`. Lando can run the app start again once it holds the app's mutation lock and verifies the original checkout. Start events can run again, even if the containers are already running. Status alone does not start the app. A fresh `workspace:start <name>` is also an option for a partial workspace with its checkout, but it sends a new request rather than reusing the original flags.
+
 Journal, tokens, evidence, maintenance stops, removal guards, and locks are controller internals. Read [`engine/src/workspaces/`](../../engine/src/workspaces/) and the [recovery tests](../../engine/test/workspaces/); do not duplicate or bypass them.
 
 ## Do not read `settled` as success
