@@ -22,7 +22,9 @@ export const planningLintFindings = (
     Match.tag("HostApprovalRequiredError", () =>
       finding({ ...details, rule: "landofile.host-access", path: [] }),
     ),
-    Match.tag("AppDataIdentityError", () => finding({ ...details, rule: "landofile.validation", path: [] })),
+    Match.tag("AppDataIdentityError", "StateStoreError", () =>
+      finding({ ...details, rule: "landofile.validation", path: [] }),
+    ),
     Match.tag("LandofileValidationError", (failure) =>
       failure.issues.length === 0
         ? [locatedFinding({ ...details, rule: "landofile.validation", path: [] })]

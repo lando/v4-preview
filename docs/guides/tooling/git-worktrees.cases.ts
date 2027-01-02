@@ -765,6 +765,52 @@ export const cases: readonly GuideCase[] = [
       }),
   },
   {
+    id: "workspace-restricts-apps-below-it",
+    reason:
+      "An app added in a subfolder of a workspace starts with the workspace's limits and without lando in its container",
+    tags: ["workspace", "git"],
+    layer: "e2e",
+    timeout: 600_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const name = `workspace-${crypto.randomUUID().slice(0, 8)}`;
+        const app = (id: string) =>
+          `name: ${id}\nservices:\n  web:\n    type: lando\n    image: alpine:3.22\n    home: false\n    command: sleep infinity\n`;
+        const shop = yield* repository(context, name, { landofile: app(name), ignoreLocal: false });
+        const { workspace } = yield* workspaceReceipt(context, shop, [
+          "workspace:create",
+          "parent",
+          "--cpus",
+          "1",
+          "--memory",
+          "512MiB",
+        ]);
+        const folder = workspace?.directory;
+        if (folder === undefined) return yield* Effect.die("Missing workspace directory.");
+        yield* registerWorkspaceCleanup(context, folder);
+
+        const below = join(folder, "below");
+        yield* Effect.promise(() => mkdir(below));
+        yield* write(join(below, ".lando.yml"), app(`${name}-below`));
+        yield* Effect.addFinalizer(() =>
+          succeed(context, below, ["destroy", "--purge", "--yes"]).pipe(Effect.orDie),
+        );
+        yield* succeed(context, below, ["start"]);
+        const check = (cwd: string, script: string) =>
+          succeed(context, cwd, ["exec", "web", "--", "sh", "-c", script]);
+        yield* check(below, 'test "$(cat /sys/fs/cgroup/memory.max)" = 536870912');
+        yield* check(below, 'test "$(cat /sys/fs/cgroup/cpu.max)" = "100000 100000"');
+        yield* check(below, "! command -v lando");
+
+        // The same app outside the workspace has the command, so its absence above means something.
+        yield* Effect.addFinalizer(() =>
+          succeed(context, shop, ["destroy", "--purge", "--yes"]).pipe(Effect.orDie),
+        );
+        yield* succeed(context, shop, ["start"]);
+        yield* check(shop, "command -v lando");
+      }),
+  },
+  {
     id: "workspace-create-approval-required",
     reason:
       "Approval refusal keeps the checkout stopped; replay shows its folder and the same safe next action.",

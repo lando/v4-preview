@@ -121,7 +121,8 @@ type LegacyAppPlannerChannel =
   | NotImplementedError
   | PublicationUnsupportedError
   | DataTreeOwnershipCapabilityError
-  | ConfigExpressionError;
+  | ConfigExpressionError
+  | import("@lando/sdk/errors").StateStoreError;
 
 type LegacyBuildChannel =
   | HostApprovalRequiredError
@@ -516,7 +517,13 @@ describe("SDK plan-carrying error channels", () => {
 
   test("ExecAppError retains its pre-refactor members", () => {
     assertType<
-      Equal<ExecAppError, AdmissionError | LegacyExecAppError | import("@lando/sdk/errors").AppPlacementError>
+      Equal<
+        ExecAppError,
+        | AdmissionError
+        | LegacyExecAppError
+        | import("@lando/sdk/errors").StateStoreError
+        | import("@lando/sdk/errors").AppPlacementError
+      >
     >(true);
     expect(true).toBe(true);
   });

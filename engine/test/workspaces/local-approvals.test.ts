@@ -322,13 +322,20 @@ test("a workspace on an offer records nothing of the project's access", () =>
 test("a ledger that is damaged or missing, or a record without the project's access, only means a question", () =>
   withSharedMount(async (fixture, folder) => {
     const mount = ["bind-mount services web mounts 0"];
+    const { plan: planned } = await Effect.runPromise(plainStart(fixture, folder));
     const saved = await readFile(fixture.targetPath, "utf8");
     const older = JSON.parse(saved, (key, value) => (key === "projectAccess" ? undefined : value));
     await writeFile(fixture.targetPath, JSON.stringify(older));
     expect(asked(await refusal(start(fixture)))).toEqual(mount);
 
     await writeFile(fixture.targetPath, "{");
-    expect(asked(await refusal(plainStart(fixture, folder)))).toEqual(mount);
+    const lookup = fixture.provide(recheckProjectExposure(planned).pipe(Effect.provide(approvals)));
+    expect(asked(await refusal(lookup))).toEqual(mount);
+    // A start must know the workspace's limits, so it doesn't get as far as asking.
+    expect(await Effect.runPromise(Effect.flip(plainStart(fixture, folder)))).toMatchObject({
+      _tag: "StateStoreError",
+      reason: "decode",
+    });
     await rm(fixture.targetPath);
     expect(asked(await refusal(plainStart(fixture, folder)))).toEqual(mount);
   }));

@@ -28,6 +28,7 @@ import {
   ProjectApprovalRootPin,
   pinProjectApprovalRoot,
 } from "../project-approval/authorize.ts";
+import { CurrentScratchApproval } from "../project-approval/scratch-approval.ts";
 import { isUnsafeScratchId, scratchPathsFor } from "../scratch-app/identity.ts";
 import { workspaceRestrictionsAt } from "../workspaces/root-record.ts";
 
@@ -94,13 +95,18 @@ export const layer = Layer.effect(
               });
         const record =
           kind === "user" ? yield* readAppDataIdentity(identity).pipe(Effect.provide(context)) : null;
+        // A full scratch fork runs from a copy, so the folder it was made from decides.
+        const contentRoot =
+          kind === "scratch"
+            ? ((yield* CurrentScratchApproval)?.source?.root ?? projectCoordinate)
+            : identity.appRoot;
         const workspace =
-          kind === "user"
-            ? yield* workspaceRestrictionsAt(identity.appRoot).pipe(
+          kind === "global"
+            ? undefined
+            : yield* workspaceRestrictionsAt(contentRoot).pipe(
                 Effect.provideServiceEffect(StateStore, planningStateStore()),
                 Effect.provide(context),
-              )
-            : undefined;
+              );
         const dataName = options.dataName ?? record?.name ?? landofile.document.name;
         const dataRoot = yield* canonicalMissingAppRoot(paths.roots.userDataRoot).pipe(
           mapFailures(

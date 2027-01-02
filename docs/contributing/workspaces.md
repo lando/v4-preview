@@ -63,7 +63,7 @@ A dry run has the same claim in `requested`, always `pending`, because it reads 
 
 Never show a reserved value as a limit. Claims stored by an earlier version can lack `limits` and `provider`, so don't guess a limit from `cpus` or `memoryBytes`.
 
-An adapter doesn't apply or pass on limits. The planner reads them from the workspace's row in `target.json` for every plan of the folder, so `lando start` and `lando rebuild` there keep them. The same row keeps `lando` on the host out of reach of the workspace's containers, even after one of them rewrites `.lando.local.yml` or breaks `.git`. The lookup is in [`root-record.ts`](../../engine/src/workspaces/root-record.ts), and the limits are applied in [`workspace-limits.ts`](../../engine/src/planner/workspace-limits.ts).
+An adapter doesn't apply or pass on limits. The planner reads them from the workspace's row in `target.json` for every plan of an app in the folder or below it, and for a scratch fork of one, so `lando start` and `lando rebuild` there keep them. The same row keeps `lando` on the host out of reach of the workspace's containers, even after one of them rewrites `.lando.local.yml`, breaks `.git`, or adds an app in a subfolder. While `target.json` can't be read, planning such an app fails with `StateStoreError`, as the workspace commands do. `lando stop` and `lando destroy` still work. The lookup is in [`root-record.ts`](../../engine/src/workspaces/root-record.ts), and the limits are applied in [`workspace-limits.ts`](../../engine/src/planner/workspace-limits.ts).
 
 ## Resume explicitly
 

@@ -2,14 +2,26 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { cp, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createConfigFingerprint } from "@lando/container-runtime/create-fingerprint";
+import * as DataMoverLive from "@lando/data-mover/service";
+import { withDiscoveryCwd } from "@lando/landofile/operation-discovery";
+import type { StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, type AppPlan, type ServicePlan, type WorkspaceClaim } from "@lando/sdk/schema";
 import { makeTestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Layer, Result } from "effect";
 import * as CacheService from "../../src/cache/service.ts";
 import { resolveDesiredAppTargetReadOnlyAtRoot } from "../../src/landofile/app-resolution.ts";
+import { createAppWorktree } from "../../src/operations/app-worktree.ts";
+import { destroyApp } from "../../src/operations/destroy.ts";
+import { layer as serviceReadinessLayer } from "../../src/operations/service-readiness.ts";
+import { stopApp } from "../../src/operations/stop.ts";
 import { WORKSPACE_LIMITS_PLAN_KEY, limitServices } from "../../src/planner/workspace-limits.ts";
 import { projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import { projectTypeScriptApprovalLayer } from "../../src/project-approval/typescript.ts";
+import { ScratchRegistry } from "../../src/scratch-app/registry.ts";
+import { ScratchResourceScanner } from "../../src/scratch-app/scanner.ts";
+import * as Scratch from "../../src/scratch-app/service.ts";
+import { acquireScratchAppWithPlan } from "../../src/scratch-app/service.ts";
+import { layer as userAppResolverLayer } from "../../src/services/user-app-resolver.ts";
 import { hostProxyEligibleServices } from "../../src/subsystems/host-proxy/worker-service-plan.ts";
 import { whereAmI } from "../../src/workspaces/local/project.ts";
 import { WaitSleep } from "../../src/workspaces/local/wait.ts";
@@ -38,6 +50,19 @@ const approvals = Layer.mergeAll(
       detectedMemoryBytes: 32 * 1024 * MiB,
       availableMemoryBytes: 16 * 1024 * MiB,
     }),
+  ),
+);
+const scratchLayer = Scratch.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      DataMoverLive.layerWithPrivateFileAccess,
+      ScratchRegistry.layer,
+      ScratchResourceScanner.layer,
+      Layer.succeed(
+        Scratch.ScratchInitAppPort,
+        Scratch.ScratchInitAppPort.of({ initApp: () => Promise.reject(new Error("No recipe is used.")) }),
+      ),
+    ),
   ),
 );
 /** Without the workspace's record, this provider lets containers run Lando on the host. */
@@ -247,6 +272,56 @@ test("a damaged workspace ledger changes nothing for an ordinary project", () =>
     expect(withoutTimes(await plan(fixture, fixture.projectRoot))).toEqual(withoutTimes(before));
   }));
 
+test.each([
+  ["damaged", "decode", () => "{"],
+  [
+    "from a newer Lando",
+    "newer-version",
+    (text: string) => text.replace(/"version":\s*1\b/u, '"version":99'),
+  ],
+] as const)("an app in a workspace is refused while the ledger is %s", (_, reason, damage) =>
+  withWorkspace({}, async (fixture, { folder }) => {
+    const sub = join(folder, "sub");
+    await mkdir(sub);
+    await writeFile(join(sub, ".lando.yml"), `name: below\nservices:\n${web}`);
+    await writeFile(fixture.targetPath, damage(await readFile(fixture.targetPath, "utf8")));
+    const before = fixture.appliedPlans.length;
+    const command = await Effect.runPromise(
+      fixture.provide(
+        openLocalWorkspaceReads(fixture.projectRoot).pipe(
+          Effect.flatMap((reads) => reads.list),
+          Effect.provide(approvals),
+          Effect.flip,
+        ),
+      ),
+    );
+    expect(command).toMatchObject({ _tag: "StateStoreError", reason, path: fixture.targetPath });
+    for (const root of [folder, sub]) {
+      const refused = await plan(fixture, root).catch((error: unknown) => error);
+      expect(refused).toMatchObject({
+        _tag: "StateStoreError",
+        reason,
+        path: fixture.targetPath,
+        remediation: (command as StateStoreError).remediation,
+      });
+    }
+    await expect(fork(fixture, folder, { isolate: "full" })).rejects.toMatchObject({
+      _tag: "ScratchAppError",
+      cause: { _tag: "StateStoreError", reason },
+    });
+    expect(fixture.appliedPlans).toHaveLength(before);
+  }),
+);
+
+test("a missing ledger, or one without the folder, leaves an ordinary project", () =>
+  withWorkspace({}, async (fixture, { folder }) => {
+    const ordinary = `${folder.slice(0, -8)}0123abcd`;
+    await cp(folder, ordinary, { recursive: true });
+    expect(allResources(await plan(fixture, ordinary))).toEqual({ web: undefined });
+    await rm(fixture.targetPath);
+    expect(allResources(await plan(fixture, folder))).toEqual({ web: undefined });
+  }));
+
 test("a cached plan is never read for other limits", () =>
   withWorkspace({}, async (fixture, { folder }) => {
     const cached = () =>
@@ -396,4 +471,117 @@ test("a create that waited has the limits it asked for, and a new ttl keeps them
     expect(renewed.receipt.workspace?.expiresAt).toBeDefined();
     const plans = fixture.appliedPlans.filter(({ root }) => root === renewed.receipt.workspace?.directory);
     expect(plans.map(allResources)).toEqual([{ web: limited }]);
+  }));
+
+const fork = (
+  fixture: LocalFixture,
+  cwd: string,
+  input: { readonly isolate: "full" | "baked" | "cwd"; readonly source?: string },
+) =>
+  Effect.runPromise(
+    fixture.provide(
+      withDiscoveryCwd(
+        cwd,
+        Effect.scoped(
+          acquireScratchAppWithPlan({
+            source: { kind: "fork", ...(input.source === undefined ? {} : { path: input.source }) },
+            detached: true,
+            isolate: input.isolate,
+          }),
+        ),
+      ).pipe(Effect.provide(scratchLayer), Effect.provide(approvals)),
+    ),
+  );
+
+const hostProxyAndLimits = {
+  capabilities: { hostProxy, composeKnobs: { supported: ["deploy.resources"] } },
+} as const;
+
+test("an app that a container adds below the workspace's folder has the restrictions too", () =>
+  withWorkspace(hostProxyAndLimits, async (fixture, { folder }) => {
+    // The second name ends like a workspace's, which must not hide the workspace above it.
+    for (const sub of ["sub", "sub-0123abcd/deeper"]) {
+      const inFolder = join(folder, sub);
+      await mkdir(inFolder, { recursive: true });
+      await writeFile(join(inFolder, ".lando.yml"), `name: below\nservices:\n${web}`);
+      const below = await plan(fixture, inFolder);
+      expect(below.root).toBe(AbsolutePath.make(inFolder));
+      expect(allResources(below)).toEqual({ web: limited });
+      expect(hostProxyEligibleServices(below)).toEqual([]);
+    }
+    const beside = join(folder, "..", "beside-0123abcd");
+    await mkdir(beside);
+    await writeFile(join(beside, ".lando.yml"), `name: beside\nservices:\n${web}`);
+    const ordinary = await plan(fixture, beside);
+    expect(allResources(ordinary)).toEqual({ web: undefined });
+    expect(hostProxyEligibleServices(ordinary)).toHaveLength(1);
+  }));
+
+test.each([
+  ["full", "in the workspace"],
+  ["baked", "in the workspace"],
+  ["cwd", "in the workspace"],
+  ["full", "with --source"],
+  ["baked", "with --source"],
+] as const)("a %s scratch fork made %s keeps the restrictions", (isolate, from) =>
+  withWorkspace(hostProxyAndLimits, async (fixture, { folder }) => {
+    const before = fixture.appliedPlans.length;
+    const { plan: saved, handle } = await (from === "with --source"
+      ? fork(fixture, fixture.projectRoot, { isolate, source: folder })
+      : fork(fixture, folder, { isolate }));
+    const applied = fixture.appliedPlans.slice(before).find(({ id }) => id === handle.id);
+    if (applied === undefined) throw new Error("Expected a started fork.");
+    // Later commands for the scratch app run from the saved plan or the applied one.
+    for (const forked of [saved, applied]) {
+      expect(allResources(forked)).toEqual({ web: limited });
+      expect(hostProxyEligibleServices(forked)).toEqual([]);
+    }
+    const ordinary = await fork(fixture, fixture.projectRoot, { isolate });
+    expect(allResources(ordinary.plan)).toEqual({ web: undefined });
+    expect(hostProxyEligibleServices(ordinary.plan)).toHaveLength(1);
+  }),
+);
+
+const inCwd = <A, E, R>(fixture: LocalFixture, cwd: string, effect: Effect.Effect<A, E, R>) =>
+  fixture.provide(
+    withDiscoveryCwd(cwd, Effect.scoped(Effect.result(effect))).pipe(
+      Effect.provide(Layer.mergeAll(approvals, userAppResolverLayer, serviceReadinessLayer)),
+    ),
+  );
+
+test("the ordinary stop and destroy still work in a workspace while the ledger is damaged", () =>
+  withWorkspace({}, async (fixture, { folder }) => {
+    await writeFile(fixture.targetPath, "{");
+    const stopped = await Effect.runPromise(inCwd(fixture, folder, stopApp()));
+    expect(Result.getOrThrow(stopped)).toBeDefined();
+    const destroyed = await Effect.runPromise(inCwd(fixture, folder, destroyApp({ yes: true })));
+    expect(Result.getOrThrow(destroyed)).toBeDefined();
+    expect(fixture.appliedPlans.filter(({ root }) => root === folder)).toEqual([]);
+  }));
+
+test("a worktree is refused in a workspace before Git changes, and names the command that works", () =>
+  withWorkspace({}, async (fixture, { folder }) => {
+    const sub = join(folder, "sub");
+    await mkdir(sub);
+    const git = () =>
+      Promise.all([folder, fixture.projectRoot].map((root) => fixture.git(root, "worktree", "list")));
+    const before = await git();
+    for (const cwd of [folder, sub]) {
+      const refused = await Effect.runPromise(
+        inCwd(fixture, cwd, createAppWorktree({ name: "Next Try", branch: "next" })),
+      );
+      expect(Result.getFailure(refused)).toMatchObject({
+        value: {
+          _tag: "AppWorktreeError",
+          reason: "in-workspace",
+          path: folder,
+          remediation: `In ${fixture.projectRoot}, run \`lando workspace:create next-try\`.`,
+        },
+      });
+    }
+    expect(await git()).toEqual(before);
+    const created = await Effect.runPromise(
+      inCwd(fixture, fixture.projectRoot, createAppWorktree({ name: "next" })),
+    );
+    expect(Result.getOrThrow(created)).toMatchObject({ path: join(fixture.parent, "shop-next") });
   }));
