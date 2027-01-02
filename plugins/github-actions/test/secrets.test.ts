@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
-import { makeRedactionService } from "@lando/redaction/service";
 import { Effect } from "effect";
 import { makeWorkflowCommands } from "../src/protocol/workflow-commands.ts";
+import { fixtureRedaction } from "./protocol-fixture.ts";
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 test.each(["stdout", "stderr"] as const)(
   "registers fragmented masks after 64 KiB on %s before display on either stream",
   (stream) => {
     const seen: string[] = [];
-    const service = makeRedactionService();
+    const service = fixtureRedaction();
     const parser = makeWorkflowCommands({
       ...service,
       observe: ({ text }) =>
@@ -47,7 +47,7 @@ test("unsafe masks and malformed control lines fail permanently without exposing
     "##[add-mask]synthetic",
   ]) {
     const parser = makeWorkflowCommands({
-      ...makeRedactionService(),
+      ...fixtureRedaction(),
       observe: () => Effect.die("unexpected display"),
     });
     const error = Effect.runSync(Effect.flip(parser.write("stderr", bytes(`${line}\n`))));

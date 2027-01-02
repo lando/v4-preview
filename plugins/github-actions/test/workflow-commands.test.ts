@@ -1,20 +1,15 @@
 import { expect, test } from "bun:test";
-import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Exit } from "effect";
 import { makeWorkflowCommands } from "../src/protocol/workflow-commands.ts";
+import { fixtureRedaction } from "./protocol-fixture.ts";
 
 type Stream = "stdout" | "stderr";
 const encode = (text: string) => new TextEncoder().encode(text);
 
 const fixture = () => {
   const events: Array<{ stream: Stream; kind: string; text: string }> = [];
-  const values: string[] = [];
   const commands = makeWorkflowCommands({
-    registerValues: (added) =>
-      Effect.sync(() => {
-        values.push(...added);
-      }),
-    forProfile: (profile) => Effect.sync(() => createRedactor(profile, { values })),
+    ...fixtureRedaction(),
     observe: (event) =>
       Effect.sync(() => {
         events.push(event);
