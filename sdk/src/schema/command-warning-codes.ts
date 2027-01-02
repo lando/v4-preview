@@ -179,6 +179,13 @@ export const COMMAND_WARNING_CODES = {
     context: configLocation,
     owner: "@lando/engine",
   },
+  LANDO_CONFIG_UPGRADE_STATE_UNAVAILABLE: {
+    summary: "Lando could not read or save which config upgrades were shown or dismissed.",
+    remediation:
+      "Restore access to config-upgrades.json in your Lando data directory. Until then, upgrade notices may repeat.",
+    context: { operation: "`read` or `write`." },
+    owner: "@lando/engine",
+  },
   LANDO_CONFIG_VARIANT_OVERRIDE: {
     summary: "A Landofile variant overrides the edited key when its condition matches.",
     remediation: "Edit the variant selector to change the value in that case.",

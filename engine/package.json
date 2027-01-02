@@ -107,6 +107,7 @@
     "./operations/app-checkpoint": "./src/operations/app-checkpoint.ts",
     "./operations/app-config-lint": "./src/operations/app-config-lint.ts",
     "./operations/app-config-result": "./src/operations/app-config-result.ts",
+    "./operations/app-config-upgrade": "./src/operations/app-config-upgrade.ts",
     "./operations/app-config-view": "./src/operations/app-config-view.ts",
     "./operations/app-config-write": "./src/operations/app-config-write.ts",
     "./operations/app-mutation-lock": "./src/operations/app-mutation-lock.ts",

@@ -1,0 +1,4 @@
+name: config-upgrade-demo
+services:
+  web:
+    type: php:8.3

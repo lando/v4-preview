@@ -22,6 +22,7 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { readJsonFrame } from "@lando/state-store/read-json";
 import { DateTime, Effect, Option, Predicate } from "effect";
 import { appToolingCompilationCachePath } from "../cache/paths.ts";
+import { configUpgradeStateRemediation, forgetConfigUpgradeStates } from "../config-upgrade/state.ts";
 import { PLUGIN_COMMAND_INPUTS_NAMESPACE } from "../plugins/plugin-package-root.ts";
 import { BuildOwner } from "../services/build-owner.ts";
 import { makeBuildTranscriptAppDir } from "../services/build-transcript.ts";
@@ -182,6 +183,18 @@ const retireManagedFiles = Effect.fnUntraced(function* (paths: LandoPaths, root:
   );
 });
 
+/** Every app shares this file, so a failure never advises removing it. */
+const retireConfigUpgradeStates = (paths: LandoPaths, root: string) =>
+  forgetConfigUpgradeStates(root).pipe(
+    Effect.map((removed) => (removed ? [true] : [])),
+    Effect.catchTag("StateStoreError", (error) =>
+      warnNotRemoved(
+        join(paths.roots.userDataRoot, "config-upgrades.json"),
+        configUpgradeStateRemediation(error),
+      ).pipe(Effect.as([false])),
+    ),
+  );
+
 const RUN_DIRECTORY_KINDS = [
   { suffix: "", label: "host-proxy-worker" },
   { suffix: "-ssh-agent", label: "agent-relay-worker" },
@@ -269,6 +282,7 @@ const retireFolderRecords = Effect.fnUntraced(function* (
     )),
     ...(yield* retirePluginCommandInputs(paths, root)),
     ...(yield* retireManagedFiles(paths, root)),
+    ...(yield* retireConfigUpgradeStates(paths, root)),
   ];
   for (const kind of RUN_DIRECTORY_KINDS)
     results.push(...(yield* retireRunDirectories(paths, root, kind, reportedRunDirectories)));

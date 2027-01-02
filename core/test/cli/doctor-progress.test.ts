@@ -119,6 +119,11 @@ const progressTable = (
     when: (options) => options.app === true,
     run: Effect.succeed({ checks: [] }),
   }),
+  independentSection({
+    id: "config-upgrades",
+    when: (options) => options.app === true,
+    run: Effect.succeed({ checks: [] }),
+  }),
 ];
 
 describe("doctor progress outcomes", () => {
@@ -140,6 +145,7 @@ describe("doctor progress outcomes", () => {
         ...when(app, "app-version-constraints"),
         ...when(deprecations, "deprecations"),
         ...when(app, "app-config"),
+        ...when(app, "config-upgrades"),
       ];
       await Effect.runPromise(
         collectDoctorReport({

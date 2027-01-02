@@ -506,15 +506,12 @@ describe("meta config symlinked config.yml", () => {
         }),
       ),
     );
-    for (const [outcome, verb] of [
-      [set, "set"],
-      [edit, "edit"],
-    ] as const)
+    for (const outcome of [set, edit])
       expect(outcome).toMatchObject({
         _tag: "Failure",
         failure: {
           _tag: "NotImplementedError",
-          message: `\`lando config ${verb}\` does not write through the symbolic link at ${configPath()}.`,
+          message: `Lando does not write through the symbolic link at ${configPath()}.`,
         },
       });
     expect((await lstat(configPath())).isSymbolicLink()).toBe(true);

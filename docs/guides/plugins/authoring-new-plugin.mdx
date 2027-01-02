@@ -1339,6 +1339,67 @@ for (const format of ["json", "yaml"] as const) {
   </Scenario>
 </Guide>
 
+## Recommend a Landofile upgrade
+
+When apps that use your plugin should change their Landofile, declare the change under `contributes.configUpgrades` in the manifest. Lando then shows it in a one-time `lando start` notice, in `lando doctor --app`, and in `lando app:config:upgrade`, which applies it. [Apply a recommended Landofile upgrade](../landofile/config-upgrade.mdx) shows what your users see.
+
+An upgrade is data. Lando reads it from the manifest alone, so your plugin's module doesn't export anything for it.
+
+```json
+{
+  "landoPlugin": {
+    "contributes": {
+      "configUpgrades": [
+        {
+          "id": "acme-php.composer-memory-limit",
+          "reason": "Composer runs out of memory on large installs under PHP's default limit.",
+          "docsUrl": "https://getcomposer.org/doc/articles/troubleshooting.md#memory-limit-errors",
+          "appliesTo": { "serviceTypes": ["php"] },
+          "changes": [{ "op": "set", "path": "environment.COMPOSER_MEMORY_LIMIT", "value": "-1" }]
+        },
+        {
+          "id": "acme-php.retire-legacy-autoloader",
+          "reason": "The legacy Acme autoloader is gone, so this setting no longer does anything.",
+          "appliesTo": { "serviceTypes": ["php"] },
+          "changes": [{ "op": "unset", "path": "environment.ACME_AUTOLOADER", "value": "legacy" }]
+        }
+      ]
+    }
+  }
+}
+```
+
+| Field | What to put there |
+| --- | --- |
+| `id` | Your plugin's namespace, a dot, and a name, in lowercase: `acme-php.composer-memory-limit`. Users type it to apply the upgrade. |
+| `reason` | One or two sentences on why to apply it. Users read this in the notice, the listing, and doctor. |
+| `docsUrl` | Optional link to more detail. |
+| `appliesTo` | Optional filters on each service. Leave it out to match every service. |
+| `changes` | 1 to 32 edits to make in each matched service. |
+
+`appliesTo` narrows the services an upgrade touches. A service must pass every filter you give:
+
+| Filter | Matches a service when |
+| --- | --- |
+| `recipes` | The app uses one of these recipe ids. |
+| `serviceTypes` | Its type, without the version, is in the list: `php` matches `php:8.3`. |
+| `versions` | Its type version is in the list, such as `8.3`. |
+| `fields` | Each listed path is missing (`{ "absent": true }`) or holds exactly this value (`{ "equals": "apache" }`). |
+| `image` | `stock` when it runs the type's own image, `custom` when the Landofile supplies one. |
+
+Every change needs `op`, `path`, and `value`:
+
+- `set` writes `value` at `path` only where the path has no value.
+- `unset` removes `path` only while it still equals `value`.
+
+Because of those two rules, an upgrade never replaces or removes a different value the user chose. They also decide when an upgrade is pending: it's listed while at least one change still has something to do in a matched service, so you don't repeat that condition in `appliesTo`.
+
+A `path` is relative to the service and uses map keys only, such as `environment.COMPOSER_MEMORY_LIMIT`. It can't address a list entry. Within one upgrade, two changes can't share a path or sit inside each other's path.
+
+`lando meta:plugin:link` and `lando plugin:add` validate the entries. A misspelled key or a bad value fails with its path, such as `contributes.configUpgrades[0].appliesto`. Ids are unique within your manifest. If another installed plugin declares the same id, `lando app:config:upgrade` fails and names both plugins, so keep your plugin's name in the prefix.
+
+If two of your upgrades set different values at one path, the listing marks them as conflicting and the user applies one of them.
+
 ## Next
 
 - [Test and build a plugin](./test-and-build-plugin.mdx)

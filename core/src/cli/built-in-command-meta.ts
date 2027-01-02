@@ -529,6 +529,33 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
   },
   {
+    id: "app:config:upgrade",
+    namespace: "app",
+    summary: "List, apply, or dismiss the Landofile changes plugins recommend for this app.",
+    bootstrap: "plugins",
+    topLevelAlias: false,
+    args: {
+      id: Args.string({
+        description: "Upgrade id to apply or dismiss. Omit to list recommended upgrades.",
+        required: false,
+      }),
+    },
+    flags: {
+      "dry-run": Flags.boolean({
+        description: "Preview the Landofile edit without writing.",
+        default: false,
+      }),
+      local: Flags.boolean({
+        description: "Write .lando.local.yml instead of .lando.yml.",
+        default: false,
+      }),
+      dismiss: Flags.boolean({
+        description: "Mark this upgrade dismissed without applying it.",
+        default: false,
+      }),
+    },
+  },
+  {
     id: "app:config:unset",
     namespace: "app",
     summary: "Remove a key from the app's Landofile.",
@@ -1710,6 +1737,7 @@ const RAW_BUILT_IN_COMMAND_META = [
           "app-version-constraints",
           "deprecations",
           "app-config",
+          "config-upgrades",
         ],
         multiple: true,
       }),

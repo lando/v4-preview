@@ -10,7 +10,7 @@ import { runSetVerb } from "../../src/config-write/verbs.ts";
 
 const prepare = (
   source: string,
-  entries: readonly { key: string; value: unknown }[],
+  entries: Parameters<typeof prepareBatchEdit>[0]["entries"],
   file = "/app/.lando.yml",
 ) =>
   Effect.runPromise(
@@ -172,6 +172,18 @@ test("a service selector redirected to its sole variant collides with an explici
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("an unset removes its key beside sets in the same file, and an absent key changes nothing", async () => {
+  const result = await prepare(source, [
+    { key: "jobs[0].enabled", operation: "unset" },
+    { key: "other", value: 3 },
+    { key: "missing", operation: "unset" },
+  ]);
+  expect(Result.isSuccess(result) && result.success).toMatchObject({
+    text: source.replace("    enabled: false\n", "").replace("other: 2", "other: 3"),
+    changedIndexes: [0, 1],
+  });
 });
 
 test("an alias no-op still reserves a destination changed by an anchor", async () => {

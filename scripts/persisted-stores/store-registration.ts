@@ -109,14 +109,17 @@ export const enumFields = (document: unknown): ReadonlyMap<string, ReadonlySet<s
   };
 
   const fields = new Map<string, Set<string>>();
+  const collect = (path: string, node: unknown): void => {
+    const found = values(node);
+    if (found.length > 0) fields.set(path, new Set([...(fields.get(path) ?? []), ...found]));
+  };
   const walk = (raw: unknown, path: string, refs: ReadonlySet<string>): void => {
     const { node, ref } = resolveRef(raw);
     if (!isJsonObject(node) || (ref !== undefined && refs.has(ref))) return;
     const inside = ref === undefined ? refs : new Set([...refs, ref]);
     for (const [name, child] of Object.entries(isJsonObject(node.properties) ? node.properties : {})) {
       const childPath = path === "" ? name : `${path}.${name}`;
-      const found = values(child);
-      if (found.length > 0) fields.set(childPath, new Set([...(fields.get(childPath) ?? []), ...found]));
+      collect(childPath, child);
       walk(child, childPath, inside);
     }
     for (const member of members(node)) walk(member, path, inside);
@@ -125,7 +128,11 @@ export const enumFields = (document: unknown): ReadonlyMap<string, ReadonlySet<s
       node.additionalProperties,
       ...Object.values(isJsonObject(node.patternProperties) ? node.patternProperties : {}),
     ];
-    for (const element of collections) if (isJsonObject(element)) walk(element, `${path}[]`, inside);
+    for (const element of collections) {
+      if (!isJsonObject(element)) continue;
+      collect(`${path}[]`, element);
+      walk(element, `${path}[]`, inside);
+    }
   };
   walk(document, "", new Set());
   return fields;

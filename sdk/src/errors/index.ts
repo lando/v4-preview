@@ -6,6 +6,7 @@ export * from "./bun-self.ts";
 export * from "./cause-message.ts";
 export * from "./command.ts";
 export * from "./config.ts";
+export * from "./config-upgrade.ts";
 export * from "./container-helper.ts";
 export * from "./data-transfer.ts";
 export * from "./debugger-host.ts";

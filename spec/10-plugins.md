@@ -85,6 +85,7 @@ The manifest is an Effect Schema validated before module import. The SDK publish
 | `contributes.snapshotParticipants` | Database checkpoint descriptors (`id`, optional `deprecated`). Nonblank, unique ids MUST match the plugin entry's `snapshotParticipants` map of lazy loaders exactly. |
 | `contributes.templateEngines` | Whole-file template engines (§7.3.2). |
 | `contributes.doctorChecks` | Isolated diagnostic checks. |
+| `contributes.configUpgrades` | Recommended Landofile changes, as data (§8.2.1). Ids MUST be unique within the manifest. |
 | `contributes.messages` | Lifecycle message factories. |
 | `subscribers` | Bounded lifecycle-event subscribers (§11.3.1). |
 | `requires` | Core version, service, and capability requirements. |
@@ -123,6 +124,7 @@ Command ids MUST be canonical and namespaced. Command descriptors carry no `name
 | `snapshotParticipants` | App checkpoint inventory | Load only the sole selected participant (§4.3). The same instance inventories stores, coordinates writer locks, performs capture or restore for one operation, and validates and executes cross-owner checkpoint seeding (`validateSeedSource`, `seed`, `seed` admission) (§10.11.3). |
 | `templateEngines` | Template rendering | Renders whole files under §7.3 purity rules. |
 | `doctorChecks` | `DoctorService` | Produces isolated diagnostics and remediation. |
+| `configUpgrades` | `app:config:upgrade`, doctor, and the start notice | Recommends Landofile changes. Read from the manifest only; the entry module exports nothing for it (§8.2.1). |
 | `messages`, `subscribers` | Lifecycle service | Produces messages or handles bounded events. |
 
 There are no legacy autoload directories; every contribution enters through the manifest.

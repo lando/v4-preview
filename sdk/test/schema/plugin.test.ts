@@ -305,6 +305,54 @@ test("snapshot participants require nonblank ids unique within their plugin", ()
   }
 });
 
+describe("PluginContribution.configUpgrades", () => {
+  const change = { op: "set", path: "environment.A", value: "1" };
+  const entry = { id: "example.a", reason: "Example.", changes: [change] };
+  const decode = (...configUpgrades: readonly unknown[]) =>
+    Schema.decodeUnknownResult(PluginManifest)(
+      { name: "@example/upgrades", version: "1.0.0", api: 4, contributes: { configUpgrades } },
+      { onExcessProperty: "error" },
+    );
+
+  test("accepts an entry and another entry with its own id", () => {
+    expect(Result.isSuccess(decode(entry, { ...entry, id: "example.b" }))).toBe(true);
+  });
+
+  test.each([
+    ["the entry", { ...entry, appliesto: {} }, '["appliesto"]'],
+    ["a filter", { ...entry, appliesTo: { serviceType: ["php"] } }, '["appliesTo"]["serviceType"]'],
+    [
+      "a field constraint",
+      { ...entry, appliesTo: { fields: { "environment.A": { absent: true, equal: "1" } } } },
+      '["equal"]',
+    ],
+    ["a change", { ...entry, changes: [{ ...change, values: "1" }] }, '["changes"][0]["values"]'],
+  ])("reports a misspelled key in %s by path", (_name, upgrade, path) => {
+    const decoded = decode(upgrade);
+    expect(Result.isFailure(decoded)).toBe(true);
+    if (Result.isSuccess(decoded)) return;
+    expect(String(decoded.failure)).toContain('["contributes"]["configUpgrades"][0]');
+    expect(String(decoded.failure)).toContain(path);
+  });
+
+  test.each([
+    ["an id without a namespace", { ...entry, id: "example" }],
+    ["a change without a value", { ...entry, changes: [{ op: "unset", path: "environment.A" }] }],
+    ["a list index", { ...entry, changes: [{ ...change, path: "ports[0]" }] }],
+    ["an append", { ...entry, changes: [{ ...change, path: "ports[+]" }] }],
+    ["a list match", { ...entry, appliesTo: { fields: { "jobs[name=a].b": { absent: true } } } }],
+    ["a malformed selector", { ...entry, changes: [{ ...change, path: "environment..A" }] }],
+    ["a repeated path", { ...entry, changes: [change, { ...change, value: "2" }] }],
+    ["a path inside another", { ...entry, changes: [change, { ...change, path: "environment" }] }],
+  ])("rejects %s", (_name, upgrade) => {
+    expect(Result.isFailure(decode(upgrade))).toBe(true);
+  });
+
+  test("rejects an id repeated in one manifest", () => {
+    expect(Result.isFailure(decode(entry, entry))).toBe(true);
+  });
+});
+
 describe("PluginContribution.configTranslators", () => {
   test("decodes translator contributions with required id, module, and inputKinds", () => {
     // Given: a manifest contributing one config translator with advisory metadata.

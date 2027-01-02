@@ -1,0 +1,9 @@
+name: config-upgrade-shared-anchor
+services:
+  web:
+    type: php:8.3
+    environment: &php-env
+      ACME_AUTOLOADER: legacy
+  worker:
+    type: php:8.3
+    environment: *php-env

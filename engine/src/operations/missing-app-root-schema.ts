@@ -45,7 +45,7 @@ export const MissingAppRoot = Schema.Struct({
   }),
   appCaches: Schema.Boolean.annotate({
     description:
-      "App caches, shell history, worker logs, or an unfinished config update may remain for this root; a provider-scoped run keeps and does not report them.",
+      "App caches, shell history, worker logs, config upgrade choices, or an unfinished config update may remain for this root; a provider-scoped run keeps and does not report them.",
   }),
   dataIdentity: Schema.Boolean.annotate({
     description:
@@ -83,7 +83,7 @@ export type MissingRootScan = typeof MissingRootScan.Type;
 /** A durable app record a missing-root sweep could not read, so it proved nothing about its root. */
 export const UnreadableRootRecord = Schema.Struct({
   path: Schema.String,
-  kind: Schema.Literals(["worker-state", "data-identity", "recovery"]),
+  kind: Schema.Literals(["worker-state", "data-identity", "recovery", "config-upgrades"]),
   message: Schema.String,
   remediation: Schema.String,
 });

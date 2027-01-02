@@ -337,12 +337,13 @@ test.each(["live", "dangling"] as const)(
         ),
       ]),
     );
-    for (const [index, verb] of ["set", "unset", "edit"].entries())
-      expect(outcomes[index]).toMatchObject({
+    expect(outcomes).toHaveLength(3);
+    for (const outcome of outcomes)
+      expect(outcome).toMatchObject({
         _tag: "Failure",
         failure: {
           _tag: "NotImplementedError",
-          message: `\`lando app:config ${verb}\` does not write through the symbolic link at ${file}.`,
+          message: `Lando does not write through the symbolic link at ${file}.`,
         },
       });
     expect((await lstat(file)).isSymbolicLink()).toBe(true);
@@ -687,7 +688,8 @@ test("app config set gives up when the file keeps changing during validation", a
     _tag: "Failure",
     failure: {
       _tag: "ConfigWriteConflictError",
-      message: "The app Landofile kept changing during `lando app:config set`.",
+      message: "The app Landofile kept changing while Lando was editing it.",
+      remediation: `Retry once nothing else is writing ${file}.`,
     },
   });
   expect(await Bun.file(file).text()).toBe(`${original}x-external: ${checks}\n`);

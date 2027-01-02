@@ -6,6 +6,7 @@ export const APP_CONFIG_MCP_UNSAFE_IDS: ReadonlySet<string> = new Set([
   "app:config:edit",
   "app:config:set",
   "app:config:unset",
+  "app:config:upgrade",
   "app:config:validate",
 ]);
 

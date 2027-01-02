@@ -47,6 +47,7 @@ import { renderAppConfigExplainResult } from "../../src/cli/commands/app-config-
 import { renderConfigLintResult } from "../../src/cli/commands/app-config-lint.ts";
 import { renderAppConfigMigrateResult } from "../../src/cli/commands/app-config-migrate-output.ts";
 import { renderConfigTranslateResult } from "../../src/cli/commands/app-config-translate-output.ts";
+import { renderConfigUpgradeResult } from "../../src/cli/commands/app-config-upgrade.ts";
 import { renderIncludesUpdateResult } from "../../src/cli/commands/app-includes-update.ts";
 import { renderIncludesVerifyResult } from "../../src/cli/commands/app-includes-verify.ts";
 import { renderAppsGcReport } from "../../src/cli/commands/apps-gc.ts";
@@ -828,6 +829,24 @@ const surfaces: ReadonlyArray<{
         },
         ctx,
       ),
+  },
+  {
+    name: "app:config:upgrade",
+    render: (ctx) =>
+      renderedText(
+        renderConfigUpgradeResult({
+          upgrades: [
+            {
+              id: "fixture.example-env",
+              reason: "The example app reads this setting.",
+              status: "pending",
+              changes: [{ op: "set", path: "services.web.environment.EXAMPLE", value: "1" }],
+              command: "lando app:config:upgrade fixture.example-env",
+            },
+          ],
+        }),
+        ctx,
+      ) ?? "",
   },
   {
     name: "app:config:translate --list",

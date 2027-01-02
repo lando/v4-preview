@@ -1,4 +1,5 @@
 import * as BunFileSystem from "@lando/engine/services/file-system";
+import * as LandofileServiceLayer from "@lando/engine/services/landofile-live";
 import type {
   ConfigService,
   PathsService,
@@ -12,6 +13,7 @@ import { type DoctorOptions, doctor } from "./doctor";
 import { acceleratedStartsDoctor } from "./doctor-accelerated-starts";
 import { appConfigForReport, appConfigSection } from "./doctor-app-config";
 import { certsDoctorStatus, certsSubsystemCheck } from "./doctor-certs-status";
+import { configUpgradeFindings } from "./doctor-config-upgrades";
 import type { DoctorSectionId, DoctorSectionResult } from "./doctor-contract";
 import { databaseAdminSeedRootDoctor } from "./doctor-database-admin-seed";
 import { databaseCredentialsDoctorChecks } from "./doctor-database-credentials";
@@ -216,6 +218,11 @@ export const doctorSections = (input: {
       id: "app-config",
       when: (candidate) => candidate.app === true,
       run: appConfigForReport().pipe(Effect.map(appConfigSection)),
+    }),
+    runtimeSection({
+      id: "config-upgrades",
+      when: (candidate) => candidate.app === true,
+      run: configUpgradeFindings(redact).pipe(Effect.provide(LandofileServiceLayer.layerDefault)),
     }),
   ];
 };

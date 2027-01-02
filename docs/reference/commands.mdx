@@ -319,6 +319,25 @@ Flags:
 | `--dry-run` | Report the change without writing. |
 | `--local` | Target .lando.local.yml instead of the main Landofile (set and unset only). |
 
+## `lando app:config:upgrade`
+
+List, apply, or dismiss the Landofile changes plugins recommend for this app.
+
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `id` | Upgrade id to apply or dismiss. Omit to list recommended upgrades. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--dismiss` | Mark this upgrade dismissed without applying it. |
+| `--dry-run` | Preview the Landofile edit without writing. |
+| `--local` | Write .lando.local.yml instead of .lando.yml. |
+
 ## `lando app:config:validate`
 
 Validate the app's Landofile against the schema.
@@ -1405,7 +1424,7 @@ Flags:
 | `--fix` | Re-run the setup step of each degraded subsystem whose recovery is safe to automate. |
 | `--limit` | Return at most this many checks (1 to 1000). |
 | `--provider` | Report what would be selected if `--provider=…` were used (e.g. lando, docker, podman). |
-| `--section` | Run only the selected diagnostic sections (repeatable); always report global config. (one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `unused-volumes`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `template-consents`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, `app-config`) |
+| `--section` | Run only the selected diagnostic sections (repeatable); always report global config. (one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `unused-volumes`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `template-consents`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, `app-config`, `config-upgrades`) |
 | `--status` | Include checks with this status (repeatable). (one of `pass`, `warn`, `fail`) |
 
 ## `lando meta:events:follow`

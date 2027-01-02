@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { CertificateAuthorityContribution } from "./certificate-authority-contribution.ts";
 import { CommandContribution } from "./command-contribution.ts";
+import { ConfigUpgrade } from "./config-upgrade.ts";
 import { withDefaultKey } from "./default-key.ts";
 
 export { CommandContribution, DestructivePolicy } from "./command-contribution.ts";
@@ -329,6 +330,13 @@ export const PluginContribution = Schema.Struct({
       ),
     ),
   ).annotate({ description: "Lazy SQL server and SQLite participants for app checkpoints." }),
+  configUpgrades: Schema.optionalKey(
+    Schema.Array(ConfigUpgrade).check(
+      Schema.makeFilter((upgrades) => new Set(upgrades.map(({ id }) => id)).size === upgrades.length, {
+        message: "Config upgrade ids must be unique within a plugin manifest.",
+      }),
+    ),
+  ).annotate({ description: "Landofile changes this plugin recommends to apps." }),
   globalServices: Schema.optionalKey(Schema.Array(GlobalServiceContribution)),
   downloaders: Schema.optionalKey(Schema.Array(DownloaderContribution)),
   httpClients: Schema.optionalKey(Schema.Array(HttpClientContribution)),

@@ -17,21 +17,19 @@ import { Effect, Result } from "effect";
 
 type GlobalConfigVerb = "set" | "unset" | "edit";
 
-export const globalConfigStore = (file: string, verb: GlobalConfigVerb) =>
+export const globalConfigStore = (file: string) =>
   configStore({
     file,
     command: "lando global:config",
     commandId: "global:config",
     label: "global Landofile",
-    ready: requireMutableGlobalLandofile(file, verb).pipe(
-      Effect.andThen(assertConfigReadable(dirname(file))),
-    ),
+    ready: requireMutableGlobalLandofile(file).pipe(Effect.andThen(assertConfigReadable(dirname(file)))),
     readFailure: (cause) =>
       new ConfigError({
         message: `Failed to read ${file}`,
         path: file,
         cause,
-        remediation: `Fix permissions on ${file} or recreate it with \`lando config set\`.`,
+        remediation: `Make ${file} readable, then retry.`,
       }),
     writeFailure: (cause) =>
       new ConfigError({
@@ -89,10 +87,7 @@ export const compileGlobalConfigDocument = Effect.fnUntraced(function* (filePath
   return compiled;
 });
 
-export const requireMutableGlobalLandofile = Effect.fnUntraced(function* (
-  filePath: string,
-  subcommand: string,
-) {
+export const requireMutableGlobalLandofile = Effect.fnUntraced(function* (filePath: string) {
   const typescript = join(dirname(filePath), ".lando.ts");
   const exists = yield* Effect.tryPromise({
     try: () => Bun.file(typescript).exists(),
@@ -106,7 +101,7 @@ export const requireMutableGlobalLandofile = Effect.fnUntraced(function* (
   if (exists)
     return yield* Effect.fail(
       new NotImplementedError({
-        message: `\`lando global:config ${subcommand}\` does not support the TypeScript Landofile at ${typescript}.`,
+        message: `Lando cannot edit the TypeScript Landofile at ${typescript}.`,
         commandId: "global:config",
         remediation: "Edit the TypeScript source directly, or inspect it with `lando global:config`.",
       }),
@@ -117,26 +112,31 @@ export const globalConfigDocument = <ERead, EWrite, RRead>(
   file: string,
   verb: GlobalConfigVerb,
   attempt: ConfigWriteAttempt<ERead, EWrite, RRead>,
-) => ({
-  file,
-  readText:
-    verb !== "edit" && detectTemplateDirective(attempt.text) !== undefined
-      ? Effect.fail(
-          new NotImplementedError({
-            message: `\`lando global:config ${verb}\` does not support the templated Landofile at ${file}.`,
-            commandId: "global:config",
-            remediation:
-              "Use `lando global:config edit` to preserve the template directive and authored source.",
-          }),
-        )
-      : Effect.succeed(attempt.text),
-  syntax: landofileSyntax(file),
-  configCommand: "lando global:config",
-  schema: "LandofileShape" as const,
-  validateText: (content: string) =>
-    compileGlobalConfigDocument(file, content).pipe(
-      Effect.map(Result.succeed),
-      Effect.catchTag("LandofileWriteValidationError", (error) => Effect.succeed(Result.fail(error.issues))),
-    ),
-  writeText: attempt.writeText,
-});
+) => {
+  const directive = verb === "edit" ? undefined : detectTemplateDirective(attempt.text);
+  return {
+    file,
+    readText:
+      directive !== undefined
+        ? Effect.fail(
+            new NotImplementedError({
+              message: `Lando cannot change single settings in the templated Landofile at ${file} (\`template: ${directive.engineId}\`).`,
+              commandId: "global:config",
+              remediation:
+                "Use `lando global:config edit` to preserve the template directive and authored source.",
+            }),
+          )
+        : Effect.succeed(attempt.text),
+    syntax: landofileSyntax(file),
+    configCommand: "lando global:config",
+    schema: "LandofileShape" as const,
+    validateText: (content: string) =>
+      compileGlobalConfigDocument(file, content).pipe(
+        Effect.map(Result.succeed),
+        Effect.catchTag("LandofileWriteValidationError", (error) =>
+          Effect.succeed(Result.fail(error.issues)),
+        ),
+      ),
+    writeText: attempt.writeText,
+  };
+};

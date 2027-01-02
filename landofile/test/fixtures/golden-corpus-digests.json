@@ -621,6 +621,14 @@
       "digest": "7cf1e15f955aabd7887d1e9f164983681b100b9a319f1bc4fc31f61ec82874e6"
     },
     {
+      "fixture": "docs/guides/config-upgrade/fixtures/demo",
+      "digest": "c10e9228d60c7eb7bf0dde9649b9ffc75577a18b7ea4040275cc43dcf4c9ae85"
+    },
+    {
+      "fixture": "docs/guides/config-upgrade/fixtures/shared-anchor",
+      "digest": "3330a0acd98a4ca336988faf59b3eed6e2b6598cb6182ac8623e83ad8a82e0dd"
+    },
+    {
       "fixture": "docs/guides/config-views/fixtures/invalid",
       "invalid": {
         "status": "invalid",

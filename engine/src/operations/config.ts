@@ -326,7 +326,7 @@ const metaConfigSet = Effect.fnUntraced(function* (
     );
   }
   const dryRun = options.dryRun === true;
-  const outcome = yield* mutateConfig(installationStore(path), { verb: "set", dryRun }, (attempt) =>
+  const outcome = yield* mutateConfig(installationStore(path), { dryRun }, (attempt) =>
     runSetVerb({
       ...installationDocument(path, attempt),
       key,
@@ -392,7 +392,7 @@ const metaConfigUnset = Effect.fnUntraced(function* (
   }
   const path = resolveConfigWritePath(options);
   const dryRun = options.dryRun === true;
-  const outcome = yield* mutateConfig(installationStore(path), { verb: "unset", dryRun }, (attempt) =>
+  const outcome = yield* mutateConfig(installationStore(path), { dryRun }, (attempt) =>
     runUnsetVerb({
       ...installationDocument(path, attempt),
       key,

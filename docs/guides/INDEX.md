@@ -94,6 +94,7 @@ home guide needs a scenario that exercises its sources.
 | PRD-08 | US-195 | `app:config:lint` command, including numeric route HTTP binding | `docs/guides/landofile/config-lint.mdx` | Shipped |
 | - | - | Raw, merged, and resolved config inspection | `docs/guides/landofile/config-views.mdx` | Shipped |
 | - | - | `app:config:explain` recipe provenance report | `docs/guides/landofile/config-explain.mdx` | Shipped |
+| - | - | `app:config:upgrade` recommended Landofile upgrades | `docs/guides/landofile/config-upgrade.mdx` | Shipped |
 | PRD-10 | US-159 | tooling bootstrap level + cache-only app-plan read | `docs/guides/tooling/composer-php.mdx` | Shipped |
 | PRD-10 | US-163 | service-mode `lando shell` | `docs/guides/tooling/lando-shell.mdx` | Shipped |
 | PRD-10 | US-164 | tooling byte-exact streaming, unified sinks, and PTY handoff | `docs/guides/tooling/output-streaming.mdx` | Shipped |

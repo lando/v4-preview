@@ -27,6 +27,7 @@ import {
   renderPlainAppCacheRefreshResult,
 } from "../commands/app-cache-refresh";
 import { buildCheckSummary, renderPlainCheckAppResult } from "../commands/check";
+import { noticePendingConfigUpgrades } from "../commands/config-upgrade-notice";
 import { renderInfoAppResult } from "../commands/info-render";
 import {
   type OpenAppResult,
@@ -107,7 +108,7 @@ const runStartCommand = (input: unknown) => {
       ...(options.services === undefined ? {} : { services: options.services }),
       ...(options.park === true ? { park: true } : {}),
     },
-  );
+  ).pipe(Effect.tap(noticePendingConfigUpgrades(input)));
 };
 
 export const startSpec = {

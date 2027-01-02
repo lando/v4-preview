@@ -52,10 +52,10 @@ const otherOwner = (documents: readonly SourceDocument[], name: string, file: st
 export const writeRemote = Effect.fnUntraced(function* (edit: RemoteEdit) {
   const root = yield* mutationRoot(edit.cwd);
   const target = appConfigTarget(root);
-  const store = appConfigStore(target, edit.verb);
+  const store = appConfigStore(target);
   const { file } = store;
   const { name, verb } = edit;
-  return yield* mutateConfig(store, { verb, dryRun: false }, (attempt) =>
+  return yield* mutateConfig(store, { dryRun: false }, (attempt) =>
     Effect.gen(function* () {
       const document = appConfigDocument(target, attempt, { verb });
       // Attribute ownership to the same bytes the editor will replace, including on a retry.
