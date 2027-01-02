@@ -1,8 +1,5 @@
 /**
- * One run's sudo access. A session checks for a ticket or passwordless access before running
- * commands. It refreshes a ticket on a timer and forgets only a ticket it obtained itself.
- * With either kind of access, the ordinary sudo transport runs `sudo -n -- argv` with piped
- * input; it lends the terminal to sudo only when access requires a prompt.
+ * Scoped sudo access and ticket ownership.
  *
  * Every sudo child runs through `ProcessRunner` without private capture: a private capture is
  * spawned detached in a new session, where sudo's tty-scoped credential ticket is invisible.
@@ -106,8 +103,7 @@ const runSudo = (context: SudoSessionContext, purpose: string, spawn: ProcessSpa
 
 type SudoAccess = "ticket" | "passwordless" | "none";
 
-// Mixed PASSWD/NOPASSWD rules can require a password for -v but not for commands. If true
-// is exempt but the real command is not, sudo refuses that command without prompting.
+// Mixed PASSWD/NOPASSWD rules can require a password for -v but not for commands.
 const probeSudoAccess = Effect.fnUntraced(function* (
   runner: Context.Service.Shape<typeof ProcessRunner>,
   sudo: string,
@@ -316,7 +312,6 @@ export const openAskpassSession = Effect.fnUntraced(function* (
     transport: "askpass",
     elevate: Effect.fnUntraced(function* (command, options) {
       const commandFor = commandPurpose(command);
-      // If neither check passes, this command may use askpass and leave a ticket that is Lando's.
       if (!forgetsTicket && (yield* checkSudoAccess(context, transport.sudo, commandFor)) === "none")
         yield* ownTicket;
       return yield* runSudo(context, commandFor, {
