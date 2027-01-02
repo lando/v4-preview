@@ -100,6 +100,8 @@ You don't need any of that for an app with no routes. A database-only, worker, o
 
 Once the app is up, `lando start` checks every HTTP and HTTPS URL each service publishes before returning. Rows say what your app or web server returned. Your app's own answer isn't a Lando warning; only Lando-side problems enter command warnings. A failed check doesn't fail `lando start`. Cancelling during the check still interrupts start and closes its in-flight requests.
 
+On Linux, `lando start` also uses this time to trust Lando's local CA in a browser you installed after `lando setup`, if the app has a local HTTPS URL. See [Trust the CA in Linux browsers](../subsystems/certificates-mkcert.mdx#trust-the-ca-in-linux-browsers).
+
 The app check has its own progress tree, with one row per URL. Each row spins while
 its probe runs and shows the attempt number and reason while retrying. Settled
 rows show the HTTP status or failure reason. A `•` row is your app's own answer,
