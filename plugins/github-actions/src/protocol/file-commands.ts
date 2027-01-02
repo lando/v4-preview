@@ -22,7 +22,8 @@ type ParsedFile =
 
 const safePath = (path: string): boolean =>
   path.startsWith("/") &&
-  path.length <= 4096 &&
+  path.length < 4096 &&
+  new TextEncoder().encode(path).length < 4096 &&
   !path.includes("//") &&
   !/[:\\\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(path) &&
   !path.split("/").some((part) => part === "." || part === "..");

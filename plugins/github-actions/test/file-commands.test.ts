@@ -76,3 +76,10 @@ test("rejects invalid UTF-8 and excess bytes or records", () => {
     );
   }
 });
+
+test("measures the PATH entry limit in UTF-8 bytes", () => {
+  const longPath = `/${"é".repeat(100)}`.repeat(21);
+  expect(Effect.runSync(Effect.flip(parseFileCommand({ kind: "path", bytes: bytes(longPath) }))).reason).toBe(
+    "invalid-file",
+  );
+});
