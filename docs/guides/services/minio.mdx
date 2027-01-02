@@ -11,11 +11,14 @@ Use `type: minio` with a compatible container image you control. Lando configure
 the S3 API, console, persistent data, and `mc` client, but does not supply a
 default MinIO image.
 
-Before continuing, verify that your image supports your host architecture and
-contains a shell, filesystem utilities, the `minio` server, and `mc`. Its
-container user must be able to write `/data`. You own the image's provenance,
-security updates, and compatibility. Lando does not inspect or download it while
-linting configuration.
+Choose an image for your host architecture. Lando's default launcher replaces
+the image entrypoint with `/bin/sh -c`, so `mkdir` and `minio` must be on
+`PATH` without help from that entrypoint. The container user needs write access
+to `/data`. The health check runs `mc ready local`, so the image must also
+provide `mc` on `PATH`.
+
+You own the image's provenance, security updates, and compatibility. Lando
+doesn't inspect or download the image during configuration linting.
 
 In your app's `.lando.yml`, replace `registry.example.com/team/minio:approved`
 below with your verified image reference, preferably pinned by digest. The
@@ -69,6 +72,11 @@ both App Network connections and the console route.
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"minio\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"bucket\":\\s*\"uploads\"" } }} />
     </Step>
+    <Hidden reason="Check that planning preserves the image reference supplied by the app">
+      <Step name="plan-image">
+        <Verify command={`lando app:cache:refresh --jq '.result.services[] | select(.service == "object-store") | [.artifact.kind, .artifact.ref] | join(" ")'`} expect={{ stdout: "ref registry.example.com/team/minio:approved\n" }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
     </Step>
@@ -205,11 +213,19 @@ and `scanner.okCodes` settings override these endpoint defaults. See
     </Step>
     <Step name="cleanup"><Cleanup /></Step>
   </Scenario>
+  <Scenario id="plan-authored-build" render={false} reason="Check an authored Compose build with a custom Dockerfile">
+    <Step name="plan-build">
+      <UseFixture name="authored-build" />
+      <Verify command="lando app:config get services.object-store.build.dockerfile --jq .result.value" expect={{ stdout: "Containerfile.minio\n" }} />
+      <Verify command={`lando app:cache:refresh --jq '.result.services[] | select(.service == "object-store") | .artifact.kind'`} expect={{ stdout: "build\n" }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
   <Scenario id="require-authored-artifact" render={false} reason="Reject MinIO without an authored image or Compose build before provider action">
     <Step name="reject-missing-artifact">
       <UseFixture name="missing-artifact" />
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
-      <Verify errorTag="LandofileValidationError" />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "MinIO has no default image" }} />
       <Verify command="lando app:cache:refresh --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"object-store\",\\s*\"image\"\\s*\\]" } }} />
     </Step>
     <Step name="cleanup"><Cleanup /></Step>
@@ -228,7 +244,7 @@ To add server flags without replacing Lando's launcher, use
 services:
   object-store:
     type: minio
-    image: minio/minio:RELEASE.2024-01-01T00-00-00Z
+    image: registry.example.com/team/minio:approved
     extraArgs:
       - --quiet
 ```

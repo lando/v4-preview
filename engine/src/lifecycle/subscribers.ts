@@ -17,10 +17,11 @@ import {
 } from "@lando/sdk/services";
 import { preparePluginStateRoot } from "@lando/state-store/plugin";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { type Context, Effect, Layer, Schema } from "effect";
+import { type Context, Effect, Layer, Result, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { builtInCommandIds, bundledPluginModules } from "../composition.ts";
 import { makeLandoPluginContext } from "../plugins/context.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { EventDispatchControl } from "../services/event-service.ts";
 import { makePublishRender } from "./publish-render.ts";
 import { resolveNotifyConfig } from "./subscriber-config.ts";
@@ -113,13 +114,15 @@ const subscriberEventError = (
     remediation: "Fix the failing event handler or emitter, then re-run the operation that publishes it.",
   });
 
+const blocksOnFailure = (event: LandoEvent, subscriber: IndexedSubscriber) =>
+  event._tag.startsWith("pre-") || (event._tag.startsWith("post-") && subscriber.entry.abortOnError);
+
 const dispatchEntry = (input: DispatchEntry): Effect.Effect<void, EventError> => {
   const run = input.getHandler.pipe(
     mapFailures((cause) => subscriberEventError(input, cause)),
     Effect.flatMap((handler) => handler(input.event)),
   );
-  if (input.event._tag.startsWith("pre-")) return run;
-  if (input.event._tag.startsWith("post-") && input.subscriber.entry.abortOnError) return run;
+  if (blocksOnFailure(input.event, input.subscriber)) return run;
   if (input.event._tag.startsWith("cli-")) {
     return run.pipe(
       Effect.catch((cause) =>
@@ -162,24 +165,58 @@ export const layer = (
       const notify = hasNotifySubscriber ? yield* resolveNotifyConfig(yield* configService.load) : undefined;
       const closure = makeSubscriberRegistrationClosure(manifests);
       const index = yield* closure.close({ builtIns });
-      const handlers = new Map<IndexedSubscriber, Effect.Effect<RuntimeSubscriberHandler, PluginLoadError>>();
-      for (const subscriber of index.subscribers) {
-        const pluginStateRoot = yield* preparePluginStateRoot(paths, subscriber.pluginName);
+      const handlers = new Map<IndexedSubscriber, RuntimeSubscriberHandler>();
+      for (const [pluginName, subscribers] of Map.groupBy(index.subscribers, (entry) => entry.pluginName)) {
+        const root = yield* Effect.result(preparePluginStateRoot(paths, pluginName));
+        if (Result.isFailure(root)) {
+          const { failure } = root;
+          const { message, remediation } = failure;
+          const path = failure.path ?? paths.pluginStateDir(pluginName);
+          // An unavailable observer must not disable a lifecycle guard on a matching event.
+          for (const subscriber of subscribers) {
+            handlers.set(subscriber, (event) =>
+              blocksOnFailure(event, subscriber)
+                ? Effect.fail(
+                    new EventError({
+                      event: event._tag,
+                      message: `Subscriber ${pluginName}/${subscriber.entry.id} cannot use ${path}. ${message}`,
+                      cause: failure,
+                      remediation,
+                    }),
+                  )
+                : Effect.void,
+            );
+          }
+          yield* publishCommandWarnings(
+            [
+              {
+                code: "LANDO_PLUGIN_SUBSCRIBERS_UNAVAILABLE",
+                message: `Cannot load event subscribers from ${pluginName} at ${path}. ${message}`,
+                remediation,
+                context: { plugin: pluginName, path },
+              },
+            ],
+            { events },
+          );
+          continue;
+        }
         const context = makeLandoPluginContext({
-          id: subscriber.pluginName,
+          id: pluginName,
           managedFileService: managedFiles,
           stateStore,
-          pluginStateRoot,
+          pluginStateRoot: root.success,
           privateFileAccess,
           httpClient,
           publishRender: makePublishRender(events, redaction),
         });
-        const getHandler = yield* makeCachedSubscriberHandler(
-          loadSubscriberFactory(subscriber, modules),
-          context,
-          projectedConfig(subscriber, notify),
-        );
-        handlers.set(subscriber, getHandler);
+        for (const subscriber of subscribers) {
+          const getHandler = yield* makeCachedSubscriberHandler(
+            loadSubscriberFactory(subscriber, modules),
+            context,
+            projectedConfig(subscriber, notify),
+          );
+          handlers.set(subscriber, (event) => dispatchEntry({ event, subscriber, getHandler, logger }));
+        }
       }
       yield* dispatchControl.install({
         hasSubscribers: (eventName) => index.forEvent(eventName).length > 0,
@@ -198,12 +235,12 @@ export const layer = (
           return Effect.forEach(
             entries,
             (subscriber) => {
-              const getHandler = handlers.get(subscriber);
-              return getHandler === undefined
+              const handler = handlers.get(subscriber);
+              return handler === undefined
                 ? Effect.fail(
-                    subscriberEventError({ event, subscriber }, "Subscriber cache invariant failed."),
+                    subscriberEventError({ event, subscriber }, "Subscriber dispatch handler missing."),
                   )
-                : dispatchEntry({ event, subscriber, getHandler, logger });
+                : handler(event);
             },
             { discard: true },
           );

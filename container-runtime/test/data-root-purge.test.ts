@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -16,12 +17,12 @@ import {
 import { assertDestroyCommandsPairProviders } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeStateStore } from "@lando/state-store/service";
-import { Effect, Fiber } from "effect";
+import { Deferred, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { makeAppliedPlanStore } from "../src/applied-state.ts";
 import { type DataRootPurgeOptions, preflightDataRootPurge } from "../src/data-root-purge.ts";
-import type { EngineHttpApi, EngineHttpResponse } from "../src/engine-api.ts";
-import { dockerEngineIdentity } from "../src/engine-identity.ts";
+import type { EngineApiClient, EngineHttpApi, EngineHttpResponse } from "../src/engine-api.ts";
+import { dockerEngineIdentity, engineIdentityId } from "../src/engine-identity.ts";
 import { volumeSelectorValue } from "../src/podman/volume-prune.ts";
 import { preflightRecordedPurge } from "../src/purge-placement.ts";
 import { makeResourceOwnershipStore } from "../src/resource-ownership.ts";
@@ -43,7 +44,10 @@ const appLabels = {
   "dev.lando.owner": appIdentityKey("owner", appRoot),
 };
 const bridge = landoSharedCrossAppNetworkName(dataRoot);
-const tags = ["localhost/lando-build-abcd1234-web:latest", "lando-build-abcd1234-db:latest"];
+const tags: readonly [string, string] = [
+  "localhost/lando-build-abcd1234-web:latest",
+  "lando-build-abcd1234-db:latest",
+];
 
 const fixture = ({
   attached = false,
@@ -52,6 +56,9 @@ const fixture = ({
   used = false,
   reachable = true,
   legacy = false,
+  reserved = false,
+  reservedProvider = "podman",
+  installationRoot = dataRoot,
   bridgeName = bridge,
 } = {}) => {
   const containers = new Map<string, Readonly<Record<string, string>>>([
@@ -83,6 +90,19 @@ const fixture = ({
       },
     ],
   ]);
+  if (reserved)
+    volumes.set("lando-storage-identity-v1", {
+      ...volumes.get("db"),
+      [LANDO_DATA_ROOT_LABEL]: installationRoot,
+      "dev.lando.provider": reservedProvider,
+      "dev.lando.store": "lando-storage-identity-v1",
+      "dev.lando.volume-selector": volumeSelectorValue({
+        providerId: reservedProvider,
+        appId: "web",
+        ownerKey: appIdentityKey("owner", appRoot),
+        volumeClass: "data",
+      }),
+    });
   if (legacy) {
     const { [LANDO_DATA_ROOT_LABEL]: _root, ...labels } = appLabels;
     const legacyLabels = { ...labels, "dev.lando.provider": "docker" };
@@ -195,7 +215,7 @@ const sweep = async (api: EngineHttpApi, opts: DataRootPurgeOptions = options) =
 };
 
 test("deletes only this root's objects in dependency order, with owned images removed by tag", async () => {
-  const { api, actions, containers } = fixture();
+  const { api, actions, containers } = fixture({ reserved: true });
   const result = await sweep(api);
   expect(result).toMatchObject({ outsideScope: 1, retained: [], failed: [] });
   expect(actions).toEqual([
@@ -323,6 +343,60 @@ const withInventory = async (run: (opts: typeof options, pluginRoot: string) => 
   }
 };
 
+test.each(["Docker", "Podman compatibility", "native Podman"] as const)(
+  "purge counts and removes the owned marker-named volume only on true Docker: %s",
+  (engine) =>
+    withInventory(async (opts, pluginRoot) => {
+      const liveDocker = engine === "Docker";
+      const { api, actions } = fixture({
+        reserved: true,
+        installationRoot: opts.dataRoot,
+        reservedProvider: liveDocker ? "docker" : "podman",
+      });
+      const store = makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
+      const waived =
+        engine === "Podman compatibility"
+          ? dockerEngineIdentity({ ID: "previous-engine" }, opts.endpoint)
+          : undefined;
+      if (waived !== undefined) {
+        const access = { enforce: async () => undefined, verify: async () => undefined };
+        const state = makePluginStateStore(
+          makeStateStore({ privateFileAccess: access }),
+          AbsolutePath.make(pluginRoot),
+          access,
+        );
+        const recorded = { ...plan, engineIdentity: waived };
+        await Effect.runPromise(store.persistAppliedPlan(state, recorded));
+      }
+      const prepared = await Effect.runPromise(
+        preflightRecordedPurge(
+          ctx,
+          { ...opts, ...(waived === undefined ? {} : { forgetEngines: [engineIdentityId(waived)] }) },
+          { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
+          {
+            api: {
+              ...api,
+              info: Effect.succeed(
+                engine === "Docker" ? { ID: "verified-docker" } : { BuildahVersion: "1.40.0" },
+              ),
+            },
+            endpoint: opts.endpoint,
+            dialect: engine === "native Podman" ? "podman" : "docker",
+          },
+        ),
+      );
+      if (prepared.kind !== "reachable") throw new Error("Expected reachable engine");
+      const result = await Effect.runPromise(prepared.sweep());
+      expect(prepared.counts.volume).toBe(liveDocker ? 1 : 0);
+      expect(result).toMatchObject({
+        removed: liveDocker ? ["volume lando-storage-identity-v1", ...tags.map((tag) => `image ${tag}`)] : [],
+        failed: [],
+      });
+      expect(actions.includes("volumes:lando-storage-identity-v1")).toBe(liveDocker);
+      if (waived !== undefined) expect(result.forgotten).toHaveLength(1);
+    }),
+);
+
 const expectInventoryRefusal = async (dataRoot: string) => {
   const api: EngineHttpApi = {
     request: () => Effect.die("Purge must verify ownership before probing the engine"),
@@ -394,7 +468,7 @@ test("purge needs the recorded daemon, including when a different socket aliases
       {
         api: { ...api, info: Effect.sync(() => ({ ID: daemon })) },
         endpoint: "tcp://proxy:2375",
-        identify: dockerEngineIdentity,
+        dialect: "docker",
       },
     );
     // Another daemon answering at the same address leaves the recorded engine unverifiable.
@@ -414,6 +488,11 @@ test("purge needs the recorded daemon, including when a different socket aliases
       ),
     );
     expect(skipped.unverifiedClaims?.map((claim) => claim.endpoint)).toEqual(["unix:///recorded.sock"]);
+    expect(skipped.unverifiedClaims?.[0]?.proofFailure).toEqual({
+      provider: "docker",
+      probe: "connection",
+      reason: "unavailable",
+    });
     daemon = "A";
     const found = await Effect.runPromise(prepare);
     if (found.kind !== "reachable") throw new Error("Expected alias to reach the recorded daemon");
@@ -439,7 +518,7 @@ test("purge needs the recorded daemon, including when a different socket aliases
         {
           api: { ...api, info: Effect.succeed({ ID: "replacement" }) },
           endpoint: recorded.endpoint,
-          identify: dockerEngineIdentity,
+          dialect: "docker",
         },
       ),
     );
@@ -457,6 +536,171 @@ test("purge needs the recorded daemon, including when a different socket aliases
     );
   }));
 
+const withRecordedDockerClaim = (
+  run: (fixture: {
+    prepare: (api: EngineApiClient) => ReturnType<typeof preflightRecordedPurge>;
+    expectPlanRetained: () => Promise<void>;
+    endpoint: string;
+  }) => Promise<void>,
+) =>
+  withInventory(async (opts, pluginRoot) => {
+    const access = { enforce: async () => undefined, verify: async () => undefined };
+    const state = makePluginStateStore(
+      makeStateStore({ privateFileAccess: access }),
+      AbsolutePath.make(pluginRoot),
+      access,
+    );
+    const store = makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
+    const endpoint = "unix:///recorded.sock";
+    const recorded = dockerEngineIdentity({ ID: "recorded" }, endpoint);
+    if (!recorded) throw new Error("Expected a Docker identity");
+    const applied = { ...plan, engineIdentity: recorded };
+    await Effect.runPromise(store.persistAppliedPlan(state, applied));
+    await run({
+      endpoint,
+      prepare: (api) =>
+        preflightRecordedPurge(
+          ctx,
+          opts,
+          { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
+          { api, endpoint, dialect: "docker" },
+        ),
+      expectPlanRetained: async () => {
+        expect(
+          (await Effect.runPromise(store.loadAppliedPlanStrict(state, plan.id)))?.engineIdentity,
+        ).toEqual(recorded);
+      },
+    });
+  });
+
+const secretInfoError = "synthetic-private-auth-token";
+const unavailableInfo = Effect.fail(
+  new ProviderUnavailableError({
+    providerId: "docker",
+    operation: "info",
+    message: secretInfoError,
+    remediation: secretInfoError,
+  }),
+);
+
+test.each([
+  [
+    "ping HTTP failure despite a matching identity",
+    false,
+    Effect.succeed({ ID: "recorded" }),
+    "/_ping",
+    "http-error",
+  ],
+  ["info request failure", true, unavailableInfo, "identity", "request-failed"],
+  ["info without an identity", true, Effect.succeed({}), "identity", "unreadable"],
+  [
+    "different engine at the same endpoint",
+    true,
+    Effect.succeed({ ID: "replacement" }),
+    "identity",
+    "mismatch",
+  ],
+] as const)("purge refuses %s and reports the proof failure", (_name, reachable, info, probe, reason) =>
+  withRecordedDockerClaim(async ({ prepare, expectPlanRetained, endpoint }) => {
+    const { api, actions } = fixture({ reachable });
+    const prepared = await Effect.runPromise(prepare({ ...api, info }));
+    if (prepared?.sweep === undefined) throw new Error("Expected a guarded purge sweep");
+    const proofFailure = { provider: "docker", probe, reason };
+    expect(prepared.kind).toBe(reachable ? "reachable" : "skipped");
+    expect(prepared.unverifiedClaims).toHaveLength(1);
+    expect(prepared.unverifiedClaims?.[0]).toMatchObject({ endpoint, proofFailure });
+    const result = await Effect.runPromise(prepared.sweep());
+    expect(result).toMatchObject({ removed: [], failed: [], proofFailure });
+    expect(result.retained).toHaveLength(1);
+    expect(JSON.stringify({ claims: prepared.unverifiedClaims, result })).not.toContain(secretInfoError);
+    expect(actions).toEqual([]);
+    await expectPlanRetained();
+  }),
+);
+
+test.each(["/_ping", "identity"] as const)(
+  "reports the actual timed out %s probe without retrying",
+  (probe) =>
+    withRecordedDockerClaim(async ({ prepare, expectPlanRetained }) => {
+      const { api, actions } = fixture();
+      let attempts = 0;
+      const prepared = await Effect.runPromise(
+        Effect.gen(function* () {
+          const started = yield* Deferred.make<void>();
+          const wait = Effect.gen(function* () {
+            attempts++;
+            yield* Deferred.succeed(started, undefined);
+            return yield* Effect.never;
+          });
+          const worker = yield* Effect.forkChild(
+            prepare({
+              ...api,
+              ...(probe === "/_ping" && { request: () => wait }),
+              info: probe === "identity" ? wait : Effect.succeed({ ID: "recorded" }),
+            }),
+          );
+          yield* Deferred.await(started);
+          yield* TestClock.adjust("2 seconds");
+          return yield* Fiber.join(worker);
+        }).pipe(Effect.provide(TestClock.layer())),
+      );
+      expect(attempts).toBe(1);
+      expect(prepared.unverifiedClaims?.[0]?.proofFailure).toEqual({
+        provider: "docker",
+        probe,
+        reason: "timeout",
+      });
+      expect(actions).toEqual([]);
+      await expectPlanRetained();
+    }),
+);
+
+test("purge requires fresh proof at sweep and can proceed in a fresh run after the proof is restored", () =>
+  withRecordedDockerClaim(async ({ prepare, expectPlanRetained }) => {
+    const { api, actions } = fixture();
+    const requests: string[] = [];
+    let infoReads = 0;
+    let info: EngineApiClient["info"] = Effect.succeed({ ID: "recorded" });
+    const client: EngineApiClient = {
+      request: (request) => {
+        requests.push(`${request.method} ${request.path}`);
+        const send = api.request;
+        if (send === undefined) return Effect.die("Fixture has no request handler");
+        return send(request);
+      },
+      info: Effect.suspend(() => {
+        infoReads++;
+        return info;
+      }),
+    };
+
+    const prepared = await Effect.runPromise(prepare(client));
+    if (prepared?.kind !== "reachable") throw new Error("Expected successful purge preflight");
+    expect(prepared.unverifiedClaims).toBeUndefined();
+    const preflightInfoReads = infoReads;
+    requests.length = 0;
+    info = unavailableInfo;
+    const blocked = await Effect.runPromise(prepared.sweep());
+    expect(blocked).toMatchObject({
+      removed: [],
+      proofFailure: { provider: "docker", probe: "identity", reason: "request-failed" },
+    });
+    expect(blocked.retained).toHaveLength(1);
+    expect(blocked.retained[0]).toContain("could not read its engine identity");
+    expect(infoReads).toBe(preflightInfoReads + 1);
+    expect(requests.every((request) => request === "GET /_ping")).toBe(true);
+    expect(actions).toEqual([]);
+    await expectPlanRetained();
+
+    info = Effect.succeed({ ID: "recorded" });
+    const fresh = await Effect.runPromise(prepare(client));
+    if (fresh?.kind !== "reachable") throw new Error("Expected a fresh successful preflight");
+    expect(fresh.unverifiedClaims).toBeUndefined();
+    const result = await Effect.runPromise(fresh.sweep());
+    expect(result).toMatchObject({ retained: [], failed: [] });
+    expect(result.removed).toEqual(tags.map((tag) => `image ${tag}`));
+  }));
+
 test("purges exactly receipted legacy objects and leaves replacements and peer-labeled objects alone", () =>
   withInventory(async (opts, pluginRoot) => {
     const access = { enforce: async () => undefined, verify: async () => undefined };
@@ -466,6 +710,9 @@ test("purges exactly receipted legacy objects and leaves replacements and peer-l
       access,
     );
     const { api, containers, actions } = fixture({ legacy: true });
+    const observed = { ID: "adopter" };
+    const identity = dockerEngineIdentity(observed, opts.endpoint);
+    if (identity === undefined) throw new Error("Expected adopter identity");
     const owner = {
       appId: AppId.make("web"),
       appRoot: AbsolutePath.make(appRoot),
@@ -473,7 +720,7 @@ test("purges exactly receipted legacy objects and leaves replacements and peer-l
       dataRoot: AbsolutePath.make(opts.dataRoot),
     };
     await Effect.runPromise(
-      makeResourceOwnershipStore(ctx.providerId, state).recordAdoption(
+      makeResourceOwnershipStore(ctx.providerId, state, identity).recordAdoption(
         owner.appRoot,
         {
           dataRoot: owner.dataRoot,
@@ -491,8 +738,15 @@ test("purges exactly receipted legacy objects and leaves replacements and peer-l
       ),
     );
 
-    const first = await Effect.runPromise(preflightDataRootPurge(api, ctx, opts));
-    const second = await Effect.runPromise(preflightDataRootPurge(api, ctx, opts));
+    const store = makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
+    const prepare = preflightRecordedPurge(
+      ctx,
+      opts,
+      { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
+      { api: { ...api, info: Effect.succeed(observed) }, endpoint: opts.endpoint, dialect: "docker" },
+    );
+    const first = await Effect.runPromise(prepare);
+    const second = await Effect.runPromise(prepare);
     if (first.kind !== "reachable" || second.kind !== "reachable")
       throw new Error("Expected both preflights to succeed");
     expect(first.counts).toEqual({ container: 1, volume: 1, network: 1, image: 1 });
@@ -543,9 +797,357 @@ test.each([
 test("reports an unreachable endpoint without listing or removing anything", async () => {
   const { api, actions } = fixture({ reachable: false });
   const result = await Effect.runPromise(preflightDataRootPurge(api, ctx, options));
-  expect(result).toEqual({ kind: "skipped", endpoint: options.endpoint, reason: "HTTP 503" });
+  expect(result).toEqual({
+    kind: "skipped",
+    endpoint: options.endpoint,
+    reason: "HTTP 503",
+    proofFailure: { provider: ctx.providerId, probe: "/_ping", reason: "http-error" },
+  });
   expect(actions).toEqual([]);
 });
+
+test.each([503, 200])(
+  "a waiver does not hide connected-store drift or forget records when the marker read returns %d at sweep",
+  (status) =>
+    withInventory(async (opts, pluginRoot) => {
+      const access = { enforce: async () => undefined, verify: async () => undefined };
+      const state = makePluginStateStore(
+        makeStateStore({ privateFileAccess: access }),
+        AbsolutePath.make(pluginRoot),
+        access,
+      );
+      const store = makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
+      const old = dockerEngineIdentity({ ID: "old-storage" }, opts.endpoint);
+      if (old === undefined) throw new Error("Expected an old engine identity");
+      const recorded = { ...plan, engineIdentity: old };
+      await Effect.runPromise(store.persistAppliedPlan(state, recorded));
+      const { api, actions } = fixture();
+      const request = api.request;
+      if (request === undefined) throw new Error("Expected a fixture transport");
+      let sweeping = false;
+      const input = { ...opts, forgetEngines: [old.fingerprint.slice(0, 12)] };
+      const prepared = await Effect.runPromise(
+        preflightRecordedPurge(
+          ctx,
+          input,
+          { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
+          {
+            api: {
+              info: Effect.die("Native Podman proof does not use /info"),
+              request: (input) =>
+                input.path === "/volumes/lando-storage-identity-v1"
+                  ? Effect.sync(() => ({
+                      status: sweeping ? status : 200,
+                      body:
+                        sweeping && status === 503
+                          ? secretInfoError
+                          : JSON.stringify({
+                              Name: "lando-storage-identity-v1",
+                              Driver: "local",
+                              Options: null,
+                              Labels: {
+                                "dev.lando.storage-identity-version": "1",
+                                "dev.lando.storage-identity": sweeping
+                                  ? "abcdef12-1234-4234-8234-123456789abc"
+                                  : "12345678-1234-4234-8234-123456789abc",
+                              },
+                            }),
+                    }))
+                  : request(input),
+            },
+            endpoint: opts.endpoint,
+            dialect: "podman",
+          },
+        ),
+      );
+      if (prepared.kind !== "reachable") throw new Error("Expected reachable engine");
+      expect(prepared.counts.image).toBe(1);
+      expect(prepared.unverifiedClaims?.[0]?.proofFailure).toEqual({
+        provider: "docker",
+        probe: "identity",
+        reason: "mismatch",
+      });
+      sweeping = true;
+      const result = await Effect.runPromise(prepared.sweep());
+      expect(result).toMatchObject({
+        retained: [expect.stringContaining(opts.endpoint)],
+        removed: [],
+        proofFailure: {
+          provider: "docker",
+          probe: "identity",
+          reason: status === 503 ? "http-error" : "mismatch",
+        },
+      });
+      expect(JSON.stringify(result)).not.toContain(secretInfoError);
+      expect(actions).toEqual([]);
+      expect((await Effect.runPromise(store.loadAppliedPlanStrict(state, plan.id)))?.engineIdentity).toEqual(
+        old,
+      );
+    }),
+);
+
+test.each([
+  "missing throughout",
+  "missing at preflight",
+  "missing at sweep",
+  "replaced at sweep",
+  "unchanged at sweep",
+])("a Podman compatibility endpoint can purge only with continuous marker proof (%s)", async (scenario) => {
+  const { api, actions } = fixture();
+  let uuid =
+    scenario.startsWith("missing") && scenario !== "missing at sweep"
+      ? undefined
+      : "12345678-1234-4234-8234-123456789abc";
+  const prepare = await Effect.runPromise(
+    preflightRecordedPurge(
+      ctx,
+      options,
+      { list: () => Effect.succeed({ plans: [], unreadable: [] }), remove: () => Effect.void },
+      {
+        api: {
+          info: Effect.succeed({ BuildahVersion: "1.0", Name: "podman", DockerRootDir: "/storage" }),
+          request: (request) =>
+            request.path === "/volumes/lando-storage-identity-v1"
+              ? Effect.sync(() => ({
+                  status: uuid === undefined ? 404 : 200,
+                  body: JSON.stringify({
+                    Name: "lando-storage-identity-v1",
+                    Driver: "local",
+                    Options: null,
+                    Labels: {
+                      "dev.lando.storage-identity-version": "1",
+                      "dev.lando.storage-identity": uuid,
+                    },
+                  }),
+                }))
+              : (api.request?.(request) ?? Effect.die("missing fixture transport")),
+        },
+        endpoint: options.endpoint,
+        dialect: "docker",
+      },
+    ),
+  );
+  if (prepare.kind !== "reachable") throw new Error("Expected reachable engine");
+  if (scenario !== "unchanged at sweep" && scenario !== "missing throughout")
+    uuid = scenario === "missing at sweep" ? undefined : "abcdef12-1234-4234-8234-123456789abc";
+  const result = await Effect.runPromise(prepare.sweep());
+  if (scenario === "unchanged at sweep") {
+    expect(result.retained).toEqual([]);
+    expect(result.removed).toContain("volume db");
+  } else {
+    expect(prepare.counts.volume).toBe(1);
+    expect(result.removed).toEqual([]);
+    expect(result.retained).toHaveLength(1);
+    expect(result.proofFailure).toEqual({
+      provider: "docker",
+      probe: "identity",
+      reason:
+        scenario === "replaced at sweep" || scenario === "missing at preflight" ? "mismatch" : "unreadable",
+    });
+    expect(actions).toEqual([]);
+  }
+});
+
+test.each(
+  (["native Podman", "Docker-compatible Podman", "Docker"] as const).flatMap((engine) =>
+    (
+      [
+        "during inspection",
+        "after stop",
+        "between image deletions",
+        "to unreadable during inspection",
+      ] as const
+    ).map((replacement) => [engine, replacement] as const),
+  ),
+)("%s purge stops writing when storage changes %s", async (engine, replacement) => {
+  const { api, actions } = fixture();
+  const request = api.request;
+  if (request === undefined) throw new Error("Missing fixture transport");
+  let sweeping = false;
+  let replaced = false;
+  const unreadable = replacement === "to unreadable during inspection";
+  const prepared = await Effect.runPromise(
+    preflightRecordedPurge(
+      ctx,
+      options,
+      { list: () => Effect.succeed({ plans: [], unreadable: [] }), remove: () => Effect.void },
+      {
+        api: {
+          info: Effect.sync(() => {
+            if (engine !== "Docker") return { BuildahVersion: "1.0" };
+            return { ID: replaced ? (unreadable ? "" : "replacement") : "original" };
+          }),
+          request: (input) =>
+            Effect.gen(function* () {
+              if (input.path === "/volumes/lando-storage-identity-v1") {
+                if (engine === "Docker" || (replaced && unreadable)) return { status: 404, body: "" };
+                return {
+                  status: 200,
+                  body: JSON.stringify({
+                    Name: "lando-storage-identity-v1",
+                    Driver: "local",
+                    Options: null,
+                    Labels: {
+                      "dev.lando.storage-identity-version": "1",
+                      "dev.lando.storage-identity": replaced
+                        ? "abcdef12-1234-4234-8234-123456789abc"
+                        : "12345678-1234-4234-8234-123456789abc",
+                    },
+                  }),
+                };
+              }
+              const response = yield* request(input);
+              if (
+                sweeping &&
+                (((replacement === "during inspection" || unreadable) &&
+                  input.path === "/containers/owned/json") ||
+                  (replacement === "after stop" && input.path === "/containers/owned/stop") ||
+                  (replacement === "between image deletions" &&
+                    input.method === "DELETE" &&
+                    input.path.startsWith(`/images/${encodeURIComponent(tags[0])}?`)))
+              )
+                replaced = true;
+              return response;
+            }),
+        },
+        endpoint: options.endpoint,
+        dialect: engine === "native Podman" ? "podman" : "docker",
+      },
+    ),
+  );
+  if (prepared.kind !== "reachable") throw new Error("Expected reachable engine");
+  sweeping = true;
+  const result = await Effect.runPromise(prepared.sweep());
+
+  expect(replaced).toBe(true);
+  expect(actions).toEqual(
+    replacement === "during inspection" || unreadable
+      ? []
+      : replacement === "after stop"
+        ? ["stop:owned"]
+        : [
+            "stop:owned",
+            "containers:owned",
+            "networks:private",
+            "networks:bridge",
+            "volumes:db",
+            `images:${tags[0]}`,
+          ],
+  );
+  expect(result.failed).not.toEqual([]);
+  expect(result.proofFailure).toEqual({
+    provider: "docker",
+    probe: "identity",
+    reason: unreadable ? "unreadable" : "mismatch",
+  });
+  if (engine === "Docker" && unreadable) {
+    const approved = dockerEngineIdentity({ ID: "original" }, options.endpoint);
+    if (approved === undefined) throw new Error("Expected a Docker identity for the fixture");
+    expect(result.failed[0]).toContain(engineIdentityId(approved));
+    expect(result.failed[0]).toContain(approved.endpoint);
+  }
+});
+
+test.each([
+  { dialect: "podman", appears: undefined, reason: undefined },
+  { dialect: "podman", appears: "new-data", reason: "unreadable" },
+  { dialect: "docker", appears: "lando-storage-identity-v1", reason: "request-failed" },
+] as const)(
+  "$dialect with unverifiable identity only retires if still empty at execution (volume appears: $appears)",
+  async ({ dialect, appears, reason }) => {
+    let present: string | undefined;
+    const actions: string[] = [];
+    const prepared = await Effect.runPromise(
+      preflightRecordedPurge(
+        ctx,
+        options,
+        { list: () => Effect.succeed({ plans: [], unreadable: [] }), remove: () => Effect.void },
+        {
+          api: {
+            info:
+              dialect === "podman"
+                ? Effect.die("Native Podman proof does not use /info")
+                : Effect.fail(
+                    new ProviderUnavailableError({
+                      ...ctx,
+                      operation: "info",
+                      message: "Engine info unavailable.",
+                    }),
+                  ),
+            request: ({ method, path }) =>
+              Effect.sync(() => {
+                if (method !== "GET") actions.push(`${method} ${path}`);
+                if (path === "/volumes/lando-storage-identity-v1") return { status: 404, body: "" };
+                if (path.startsWith("/volumes?")) {
+                  expect(path).toBe(
+                    `/volumes?filters=${encodeURIComponent(JSON.stringify({ label: [`${LANDO_DATA_ROOT_LABEL}=${options.dataRoot}`] }))}`,
+                  );
+                  return {
+                    status: 200,
+                    body: JSON.stringify({
+                      Volumes: present === undefined ? null : [{ Name: present, Labels: rootLabels }],
+                    }),
+                  };
+                }
+                return { status: 200, body: "[]" };
+              }),
+          },
+          endpoint: options.endpoint,
+          dialect,
+        },
+      ),
+    );
+    if (prepared.kind !== "reachable") throw new Error("Expected reachable engine");
+    present = appears;
+    const result = await Effect.runPromise(prepared.sweep());
+    expect(result.retained).toHaveLength(appears === undefined ? 0 : 1);
+    expect(result.removed).toEqual([]);
+    expect(result.proofFailure).toEqual(
+      reason === undefined ? undefined : { provider: "docker", probe: "identity", reason },
+    );
+    expect(actions).toEqual([]);
+  },
+);
+
+test("claim IDs lengthen colliding marker digests without their shared version prefix or duplicate suffixes", () =>
+  withInventory(async (opts, pluginRoot) => {
+    const access = { enforce: async () => undefined, verify: async () => undefined };
+    const state = makePluginStateStore(
+      makeStateStore({ privateFileAccess: access }),
+      AbsolutePath.make(pluginRoot),
+      access,
+    );
+    const store = makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
+    const sharedSuffix = "f".repeat(64);
+    const fingerprints = [
+      { key: "1", value: `podman-storage-v1:abcdef012345${"1".repeat(52)}` },
+      { key: "2", value: `podman-storage-v1:abcdef012345${"2".repeat(52)}` },
+      { key: "3", value: `podman-storage-v1:${sharedSuffix}` },
+      { key: "4", value: `podman-storage-v2:${sharedSuffix}` },
+    ];
+    for (const { key, value } of fingerprints) {
+      const claim = {
+        ...plan,
+        id: AppId.make(`claim-${key}`),
+        engineIdentity: { fingerprint: value, endpoint: `unix:///${key}.sock` },
+      };
+      await Effect.runPromise(store.persistAppliedPlan(state, claim));
+    }
+    const prepared = await Effect.runPromise(
+      preflightRecordedPurge(
+        ctx,
+        opts,
+        { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
+        { kind: "skipped", endpoint: opts.endpoint, reason: "fixture transport is offline" },
+      ),
+    );
+    expect(prepared.unverifiedClaims?.map(({ id }) => id).sort()).toEqual([
+      "abcdef0123451111",
+      "abcdef0123452222",
+      `${sharedSuffix}1167`,
+      `${sharedSuffix}72c6`,
+    ]);
+  }));
 
 test("--forget-engine forgets only the named engine's group, even with identical records elsewhere", () =>
   withInventory(async (opts, pluginRoot) => {
@@ -575,7 +1177,7 @@ test("--forget-engine forgets only the named engine's group, even with identical
         {
           api: { ...api, info: Effect.sync(() => ({ ID: "B" })) },
           endpoint: engineB.endpoint,
-          identify: dockerEngineIdentity,
+          dialect: "docker",
         },
       );
 

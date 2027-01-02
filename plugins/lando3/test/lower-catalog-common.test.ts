@@ -482,6 +482,7 @@ describe("lowerCatalogCommon", () => {
     expect(result.patch).toEqual({ type: "php:8.3", configFiles: { php: "config/php.ini" } });
     expect(result.companions).toBeUndefined();
     const notes = result.diagnostics.filter(({ kind }) => kind === "needs-review");
+    for (const note of notes) expect(note.remediation).toContain("services.app-nginx.configFiles.server");
     expect(notes.map(({ remediation }) => remediation)).toEqual([
       expect.stringContaining("on app-nginx at /etc/nginx/conf.d/extra.conf"),
       expect.stringMatching(/on app-nginx at \/etc\/nginx\/conf\.d\/default\.conf.*app:9000 for fpm:9000/u),

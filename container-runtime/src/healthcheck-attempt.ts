@@ -1,5 +1,10 @@
-import { raceJoined } from "@lando/sdk/command-result";
-import { HealthcheckTargetUnsupportedError, ProviderConfigError } from "@lando/sdk/errors";
+import { failureOutcomeFromCause, mapDefectCause, raceJoined } from "@lando/sdk/command-result";
+import {
+  ExecutionPolicyError,
+  ExecutionSessionClosedError,
+  HealthcheckTargetUnsupportedError,
+  ProviderConfigError,
+} from "@lando/sdk/errors";
 import {
   type AppPlanBase,
   type HealthcheckPlan,
@@ -8,8 +13,28 @@ import {
   probeTargetError,
 } from "@lando/sdk/schema";
 import type { ApplyOptions } from "@lando/sdk/services";
-import { Effect, Result } from "effect";
+import { type Cause, Effect, Result } from "effect";
 import { compileServiceProbe } from "./service-probe.ts";
+
+export const isReadinessRefusal = (
+  error: unknown,
+): error is ExecutionPolicyError | ExecutionSessionClosedError =>
+  error instanceof ExecutionPolicyError || error instanceof ExecutionSessionClosedError;
+
+// A release crash can turn a typed refusal into a Die alongside a real defect.
+// Preserve only the SDK-elected refusal when masking probe output.
+export const maskProbeDefects = <E>(cause: Cause.Cause<E>, message: string) => {
+  const primary = failureOutcomeFromCause(cause);
+  return mapDefectCause(cause, (defect, role) =>
+    role === undefined &&
+    primary.kind === "typed" &&
+    primary.source === "elected" &&
+    primary.error === defect &&
+    isReadinessRefusal(defect)
+      ? defect
+      : message,
+  );
+};
 
 export const unsupportedHealthcheckTarget = (
   service: ServiceName,

@@ -77,8 +77,8 @@ describe("MCP allowlist forbidden-id guard", () => {
     }
   });
 
-  test("db:creds:apply and meta:templates:trust are never-allowed and stay out of defaults even if self-allowed", () => {
-    for (const id of ["db:creds:apply", "meta:templates:trust"]) {
+  test("CLI-only commands stay out of MCP even if self-allowed", () => {
+    for (const id of ["db:creds:apply", "meta:templates:trust", "meta:snapshots:forget"]) {
       expect(isMcpAllowlistForbidden(id)).toBe(true);
       expect(isMcpNeverAllowed(id)).toBe(true);
       expect(MCP_NEVER_ALLOWED_IDS.has(id)).toBe(true);
@@ -91,6 +91,20 @@ describe("MCP allowlist forbidden-id guard", () => {
       });
       expect(catalog.tools.map((tool) => tool.commandId)).not.toContain(id);
     }
+  });
+
+  test.each([
+    "apps:workspace:create",
+    "apps:workspace:export",
+    "apps:workspace:fetch",
+    "apps:workspace:list",
+    "apps:workspace:remove",
+    "apps:workspace:start",
+    "apps:workspace:status",
+    "apps:workspace:stop",
+  ])("%s is never allowed and stays out of MCP even when explicitly allowed", (id) => {
+    const { ids } = computeEffectiveAllowlist({ defaults: [], allow: [id, "app:info"] });
+    expect([...ids]).toEqual(["app:info"]);
   });
 
   test("does not flag read-only / lateral ids", () => {
@@ -176,6 +190,34 @@ describe("MCP default allowlist derivation", () => {
     expect(deriveToolInputSchema(tool)).not.toHaveProperty(["properties", "flags", "properties", flag]);
     expect(() => validateToolInput(tool, { flags: { [flag]: value } })).toThrow(McpToolInputError);
     expect(validateToolInput(tool, { flags: { service: ["api"] } }).flags).toEqual({ service: ["api"] });
+  });
+
+  test.each([
+    ["meta:config", undefined],
+    ["meta:global:config", undefined],
+    ["meta:global:config:set", ["key", "value"]],
+  ] as const)("%s accepts positional config values but not file input in MCP", (id, required) => {
+    const tool = mcpRegistryFromBuiltIns([{ spec: specFor(id) }]).commandEntries[0]?.spec;
+    if (tool === undefined) throw new Error(`Missing MCP tool for ${id}`);
+    const schema = deriveToolInputSchema(tool);
+    const args = { ...(required === undefined ? { subcommand: "set" } : {}), key: "name", value: "demo" };
+
+    expect(schema).toMatchObject({
+      properties: {
+        args: { properties: { key: { type: "string" }, value: { type: "string" } } },
+        flags: { additionalProperties: false, properties: { type: { type: "string" } } },
+      },
+    });
+    expect(schema).not.toHaveProperty("properties.flags.properties.value-file");
+    if (required === undefined) {
+      expect(schema).not.toHaveProperty("properties.args.required");
+    } else {
+      expect(schema).toHaveProperty("properties.args.required", required);
+    }
+    expect(validateToolInput(tool, { args }).args).toEqual(args);
+    expect(() => validateToolInput(tool, { args, flags: { "value-file": "unused" } })).toThrow(
+      McpToolInputError,
+    );
   });
 
   test.each(["meta:global:disable", "meta:global:reconcile"])(

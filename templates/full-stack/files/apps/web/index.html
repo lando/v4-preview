@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Full-stack Node.js</title>
+  </head>
+  <body>
+    <h1 id="message">Loading the message...</h1>
+    <script type="module">
+      const heading = document.getElementById("message");
+      try {
+        const response = await fetch("/api/message");
+        if (!response.ok) throw new Error("API unavailable");
+        heading.textContent = (await response.json()).message;
+      } catch {
+        heading.textContent = "Could not reach the API. Reload to try again.";
+      }
+    </script>
+  </body>
+</html>

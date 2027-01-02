@@ -178,7 +178,7 @@ const engine = (
     }
     return json(404, {});
   };
-  const api: EngineHttpApi = { request: (request) => Effect.sync(() => handle(request)) };
+  const api = { request: (request: EngineHttpRequest) => Effect.sync(() => handle(request)) };
   return { api, router, writes, networks, containers, requestedAddresses };
 };
 
@@ -221,6 +221,78 @@ describe("app network reconcile", () => {
       `connect ${routerName} lando-blog`,
     ]);
     expect(fake.router.networks["lando-blog"]?.Aliases).toEqual(["shop.lndo.site", "blog.lndo.site"]);
+  });
+
+  test("never reconnects a bridge identified as the router's own by native ID", async () => {
+    const fake = engine();
+    fake.networks.set("lando-shop", {
+      Id: "net-global",
+      Name: "lando-shop",
+      Labels: networkOwnershipLabels(shop),
+    });
+    await reconcile(fake.api, [shop], ["shop.lndo.site"]);
+    expect(fake.writes).toEqual([]);
+  });
+
+  test("duplicate plans reconnect the same bridge only once", async () => {
+    const fake = engine({ routerAliases: ["old.lndo.site"] });
+    await reconcile(fake.api, [shop, shop], ["shop.lndo.site"]);
+    expect(fake.writes).toEqual([`disconnect ${routerName} lando-shop`, `connect ${routerName} lando-shop`]);
+  });
+
+  test("withdrawing an alias bounds concurrent bridge ownership checks", async () => {
+    const fake = engine({ userNetwork: true });
+    const apps = Array.from({ length: 6 }, (_, index) => planFor(`fixture-${index}`, ["web"]));
+    const aliases = ["shop.lndo.site", "blog.lndo.site"];
+    const bridgeNames = apps.map((app) => `lando-${app.slug}`);
+    const ownedPaths = new Set(bridgeNames.map((name) => `/networks/${name}`));
+    for (const [index, app] of apps.entries()) {
+      const name = `lando-${app.slug}`;
+      const id = `net-fixture-${index}`;
+      fake.networks.set(name, { Id: id, Name: name, Labels: networkOwnershipLabels(app) });
+      fake.router.networks[name] = {
+        NetworkID: id,
+        Aliases: [...aliases, "withdrawn.lndo.site"],
+      };
+    }
+
+    let active = 0;
+    let peak = 0;
+    const inspected: string[] = [];
+    let activeWrites = 0;
+    let peakWrites = 0;
+    const api: EngineHttpApi = {
+      request: (request) =>
+        Effect.gen(function* () {
+          if (request.method === "GET" && ownedPaths.has(request.path)) {
+            inspected.push(request.path);
+            active += 1;
+            peak = Math.max(peak, active);
+            // Let other requests start before responding without relying on elapsed time.
+            yield* Effect.yieldNow;
+            active -= 1;
+          } else if (request.method === "POST") {
+            activeWrites += 1;
+            peakWrites = Math.max(peakWrites, activeWrites);
+            yield* Effect.yieldNow;
+            activeWrites -= 1;
+          }
+          return yield* fake.api.request(request);
+        }),
+    };
+
+    await reconcile(api, apps, aliases);
+
+    expect(inspected.toSorted()).toEqual([...ownedPaths].toSorted());
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(4);
+    expect(peakWrites).toBe(1);
+    expect(fake.writes).toEqual(
+      bridgeNames.flatMap((name) => [`disconnect ${routerName} ${name}`, `connect ${routerName} ${name}`]),
+    );
+    for (const name of bridgeNames) {
+      expect(fake.router.networks[name]?.Aliases).toEqual(aliases);
+    }
   });
 
   test("an app network no longer listed is left; an empty list leaves them all", async () => {

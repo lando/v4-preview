@@ -79,7 +79,8 @@ export const exactSnapshotRetainedError = (input: {
 };
 
 export const makeDatabaseVolumeDeps = (input: {
-  readonly provider: ProveQuietVolumeInput["provider"];
+  readonly provider: ProveQuietVolumeInput["provider"] &
+    Pick<RuntimeProviderShape, "engineIdentity" | "readEngineIdentity">;
   readonly plan: AppPlanBase;
   readonly registry: Pick<RuntimeProviderRegistry["Service"], "resourceOwnership">;
 }): DatabaseVolumeDeps => {
@@ -109,7 +110,7 @@ export const makeDatabaseVolumeDeps = (input: {
             ? Effect.succeed([])
             : registry
                 .resourceOwnership(plan.provider, plan.root)
-                .pipe(Effect.map(adoptionReceiptsFromSummary)),
+                .pipe(Effect.flatMap((summary) => adoptionReceiptsFromSummary(summary, provider))),
       });
     },
     observeMounted: ({ service, containerId, target, expected }) =>

@@ -12,12 +12,12 @@ import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { routeOwnerFromPlan, routeOwnerFromRoot } from "../lifecycle/route-owner.ts";
 import { withdrawOwnerRoutes } from "../lifecycle/route-withdrawal.ts";
-import { requireOwningEngine } from "../providers/app-placement.ts";
 import { readDiscardableStart } from "./accelerated-start-disposal.ts";
 import type { TeardownResolution } from "./applied-state-target.ts";
 import { cleanupAppWorkers } from "./destroy-provider.ts";
 import { prepareMissingRootStartDisposal } from "./missing-root-start-disposal.ts";
 import { mergeShutdownObservations, withShutdownObservations } from "./shutdown-observations.ts";
+import { observeStopRuntime } from "./stop-idle.ts";
 import { stopOrphans } from "./stop-realizations.ts";
 import { mergeContainerReceipts, servicesTakenDown, withContainerReceipts } from "./stop-receipts.ts";
 import { stopUnplannedContainers } from "./stop-unplanned.ts";
@@ -37,7 +37,16 @@ export const journalPending = Effect.fnUntraced(function* (root: AbsolutePath, i
  * The journal preflight already proved the attempt identity, so stopping these writers needs
  * neither desired config nor live file-sync preflight.
  */
-const stopMissingRootWriters = Effect.fnUntraced(function* (app: AppRef, resolution: TeardownResolution) {
+const stopMissingRootWriters = Effect.fnUntraced(function* (
+  app: AppRef,
+  resolution: TeardownResolution,
+  disposal: {
+    readonly checkStorage: Effect.Effect<void, FileSyncStopError>;
+    readonly runtimeState: StopAppResult["runtimeState"];
+  },
+) {
+  const { checkStorage, runtimeState } = disposal;
+  yield* checkStorage;
   const registry = yield* RuntimeProviderRegistry;
   let containers: readonly ContainerBringDownReceipt[] | undefined;
   let shutdownObservations: readonly ServiceShutdownObservation[] | undefined;
@@ -45,8 +54,7 @@ const stopMissingRootWriters = Effect.fnUntraced(function* (app: AppRef, resolut
     case "applied": {
       const target = resolution.target;
       const provider = yield* registry.select(target.plan);
-      yield* requireOwningEngine(provider, target.app.kind, [target.plan]);
-      if ((yield* provider.getStatus).state !== "idle") {
+      if (runtimeState === "running") {
         const outcome = yield* provider.bringDown(
           { app: target.plan.id, plan: target.plan },
           { containers: "stop" },
@@ -78,6 +86,7 @@ const stopMissingRootWriters = Effect.fnUntraced(function* (app: AppRef, resolut
       return unreachable;
     }
   }
+  yield* checkStorage;
   yield* cleanupAppWorkers(app, "stop");
   yield* withdrawOwnerRoutes(
     resolution.kind === "applied"
@@ -88,8 +97,9 @@ const stopMissingRootWriters = Effect.fnUntraced(function* (app: AppRef, resolut
     withContainerReceipts(
       {
         app: resolution.kind === "applied" ? resolution.target.plan.name : String(app.id),
-        outcome: "stopped",
+        outcome: runtimeState === "idle" ? "unchanged" : "stopped",
         servicesStopped: servicesTakenDown(containers),
+        ...(runtimeState === undefined ? {} : { runtimeState }),
       } satisfies StopAppResult,
       containers,
     ),
@@ -116,8 +126,25 @@ export const stopMissingRootStart = Effect.fnUntraced(function* (
     }
   }
   const app = journalRef(root, pending.appId);
-  const disposal = yield* prepareMissingRootStartDisposal(app, pending, { volumes: false });
-  const result = yield* stopMissingRootWriters(app, resolution);
+  const registry = yield* RuntimeProviderRegistry;
+  const runtimeState =
+    resolution.kind === "applied"
+      ? yield* observeStopRuntime(yield* registry.select(resolution.target.plan), app.kind, [
+          resolution.target.plan,
+        ])
+      : undefined;
+  const disposal = yield* prepareMissingRootStartDisposal(app, pending, {
+    volumes: false,
+    ...(runtimeState === "idle"
+      ? { idleStop: "observed" as const }
+      : resolution.kind === "owned" || resolution.kind === "absent"
+        ? { idleStop: "check" as const }
+        : {}),
+  });
+  const result = yield* stopMissingRootWriters(app, resolution, {
+    checkStorage: disposal.checkStorage,
+    runtimeState: disposal.idleMarkerStorage ? "idle" : runtimeState,
+  });
   // Writers are gone; termination never flushes and the journal stays for the next start.
   yield* disposal.terminate;
   return result;

@@ -50,6 +50,7 @@ import type {
   UserLandofileError,
 } from "@lando/sdk/services";
 import type { Effect } from "effect";
+import type { AdmissionError } from "../../src/execution/admission.ts";
 import type { LoadGlobalPlanError, globalInstall } from "../../src/global-app/catalog.ts";
 import type { loadUserLandofile } from "../../src/landofile/app-resolution.ts";
 import type { EnsureGlobalServicesError } from "../../src/operations/ensure-global-services.ts";
@@ -127,6 +128,7 @@ type ExpectedGlobalInstallError =
   | ProviderUnavailableError;
 
 type ExpectedEnsureGlobalServicesError =
+  | AdmissionError
   | import("@lando/sdk/errors").RouteUrlBindingError
   | import("@lando/sdk/errors").AppDataIdentityError
   | import("@lando/sdk/errors").CaError

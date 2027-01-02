@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, expectTypeOf, test } from "bun:test";
+import { ok } from "node:assert/strict";
 import { mkdtemp, readlink, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +14,7 @@ import {
   appConfigUnset,
   type appConfigValidate,
 } from "../../src/operations/app-config-write.ts";
+import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
 import { RecipeOptionCheck } from "../../src/services/recipe-option-check.ts";
 import { approvedTypeScriptFixture } from "../_support/project-typescript-approval.ts";
 
@@ -48,6 +50,386 @@ test("set writes only the local YAML layer and preserves its comments", async ()
   await expect(run(set("name", "new"))).resolves.toMatchObject({ filePath: localFile(), changed: true });
   expect(await Bun.file(localFile()).text()).toBe("# machine-specific\nname: new # keep\n");
   expect(await Bun.file(join(root, ".lando.yml")).text()).toBe("name: canonical\n");
+});
+
+test("a missing include from a file-sourced value does not disclose its path", async () => {
+  const result = await run(
+    Effect.result(
+      appConfigSet({
+        cwd: root,
+        local: true,
+        key: "includes",
+        value: "[./quiet-canary.yml]",
+        type: "yaml",
+        redactValue: true,
+      }),
+    ),
+  );
+  expect(result._tag).toBe("Failure");
+  expect(JSON.stringify(result)).not.toContain("quiet-canary");
+  expect(await Bun.file(localFile()).exists()).toBe(false);
+});
+
+test.each([
+  { mode: "dry run", dryRun: true, redactValue: true, fields: "", paths: ["x-base", "x-copy"] },
+  {
+    mode: "write",
+    dryRun: false,
+    redactValue: true,
+    fields: "  canaryfield: old\n",
+    paths: ["x-base", "x-copy"],
+  },
+  {
+    mode: "no-op",
+    dryRun: false,
+    redactValue: true,
+    fields: "  canaryfield: innocent\n  secondcanary: true\n",
+    paths: [],
+  },
+  {
+    mode: "positional",
+    dryRun: true,
+    redactValue: false,
+    fields: "",
+    paths: ["x-base", "x-copy"],
+  },
+] as const)(
+  "a $mode reports propagated paths at the permitted detail",
+  async ({ dryRun, redactValue, fields, paths }) => {
+    const canonical = Bun.file(join(root, ".lando.yml"));
+    const source = `name: canonical\nx-base: &base\n  keep: one\n${fields}x-copy:\n  <<: *base\n  extra: two\n`;
+    await Bun.write(canonical, source);
+    const result = await run(
+      appConfigSet({
+        cwd: root,
+        key: "x-base",
+        value: "{keep: one, canaryfield: innocent, secondcanary: true}",
+        type: "yaml",
+        redactValue,
+        dryRun,
+      }),
+    );
+    expect(result).toMatchObject({ changed: paths.length !== 0, affectedPaths: paths });
+    expect(result).not.toHaveProperty("value");
+    if (dryRun || paths.length === 0) expect(await canonical.text()).toBe(source);
+    else expect(Bun.YAML.parse(await canonical.text())).toHaveProperty("x-base.canaryfield", "innocent");
+  },
+);
+
+test("a file-sourced set omits merge impacts with no safe ancestor", async () => {
+  const canonical = Bun.file(join(root, ".lando.yml"));
+  await Bun.write(canonical, "name: canonical\nx-base: &base\n  x-keep: one\n<<: *base\n");
+  const result = await run(
+    appConfigSet({
+      cwd: root,
+      key: "x-base",
+      value: "{x-keep: one, x-canaryfield: innocent}",
+      type: "yaml",
+      redactValue: true,
+      dryRun: true,
+    }),
+  );
+  expect(result).toMatchObject({ changed: true, affectedPaths: ["x-base"] });
+});
+
+test("a file-sourced write keeps merge-key guidance when the change propagates", async () => {
+  const canonical = Bun.file(join(root, ".lando.yml"));
+  const source = "name: canonical\nx-base: &base\n  keep: old\nx-copy:\n  <<: *base\n  other: two\n";
+  await Bun.write(canonical, source);
+  const options = {
+    cwd: root,
+    key: "x-base",
+    type: "json",
+    value: '{"keep":"old","<<":"policycanary"}',
+  } as const;
+  const positional = await run(Effect.result(appConfigSet(options)));
+  const result = await run(Effect.result(appConfigSet({ ...options, redactValue: true })));
+
+  ok(positional._tag === "Failure" && positional.failure._tag === "LandofileWriteValidationError");
+  expect(positional.failure).toMatchObject({
+    issues: [{ reason: "tag-or-merge-key", path: ["x-copy", "<<"] }],
+  });
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      issues: [
+        {
+          reason: "tag-or-merge-key",
+          path: ["x-base"],
+          message: positional.failure.issues[0]?.message,
+        },
+      ],
+      remediation: positional.failure.remediation,
+    },
+  });
+  expect(JSON.stringify(result)).not.toContain("policycanary");
+  expect(await canonical.text()).toBe(source);
+});
+
+test.each([
+  { mode: "file-sourced", redactValue: true, sibling: false, tag: "LandofileLoadError" },
+  { mode: "file-sourced with a sibling error", redactValue: true, sibling: true, tag: "LandofileLoadError" },
+  { mode: "positional", redactValue: false, sibling: false, tag: "LandofileIncludeError" },
+] as const)(
+  "a $mode schema refusal reports baseline failures safely",
+  async ({ redactValue, sibling, tag }) => {
+    const canonical = Bun.file(join(root, ".lando.yml"));
+    const source = "name: canonical\nincludes: [./quiet-canary.yml]\n";
+    await Bun.write(canonical, source);
+    if (sibling) await Bun.write(localFile(), "services: [oops\n");
+    const result = await run(
+      Effect.result(
+        appConfigSet({
+          cwd: root,
+          key: "includes",
+          value: "[./quiet-canary.yml, 42]",
+          type: "yaml",
+          redactValue,
+        }),
+      ),
+    );
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: tag } });
+    if (sibling && result._tag === "Failure" && result.failure._tag === "LandofileLoadError")
+      expect(
+        result.failure.failures.some(
+          (failure) => failure._tag === "LandofileParseError" && failure.filePath === localFile(),
+        ),
+      ).toBe(true);
+    if (redactValue) expect(JSON.stringify(result)).not.toContain("quiet-canary");
+    else expect(result).toMatchObject({ failure: { source: "./quiet-canary.yml" } });
+    expect(await canonical.text()).toBe(source);
+  },
+);
+
+const independentSiblingFailures = [
+  { file: ".lando.local.yml", content: "services: [oops\n", tag: "LandofileParseError" },
+  { file: ".lando.local.yml", content: "includes: [./existing-missing.yml]\n", tag: "LandofileIncludeError" },
+  {
+    file: ".lando.local.yml",
+    content: 'tooling: {external: {cmd: "make {{ sources.foo }}"}}\n',
+    tag: "NotImplementedError",
+  },
+  {
+    file: ".lando.base.ts",
+    content: 'export default { name: "base" };\n',
+    tag: "HostApprovalRequiredError",
+  },
+] as const;
+
+test.each(
+  independentSiblingFailures.flatMap((failure) => [
+    { ...failure, mode: "changed", stored: "before" },
+    { ...failure, mode: "unchanged", stored: "benign-canary" },
+  ]),
+)("a $mode file-sourced edit retains an independent $tag", async ({ file, content, tag, stored }) => {
+  const sibling = Bun.file(join(root, file));
+  await Bun.write(sibling, content);
+  const canonical = Bun.file(join(root, ".lando.yml"));
+  const saved = `name: canonical\nx-base: &base {keep: one}\nx-copy: *base\nx-check: ${stored}\n`;
+  await Bun.write(canonical, saved);
+  const options = { cwd: root, key: "x-check", value: "benign-canary" };
+  const positional = await run(Effect.result(appConfigSet(options)));
+  const fromFile = await run(Effect.result(appConfigSet({ ...options, redactValue: true })));
+
+  expect(positional).toMatchObject({ _tag: "Failure", failure: { _tag: tag } });
+  if (positional._tag === "Failure" && positional.failure._tag === "HostApprovalRequiredError")
+    expect(positional.failure.items).toMatchObject([{ kind: "typescript", file: sibling.name }]);
+  expect(JSON.stringify(fromFile)).toEqual(JSON.stringify(positional));
+  expect(await canonical.text()).toBe(saved);
+  expect(await sibling.text()).toBe(content);
+});
+
+test.each(["definition", "alias", "nested alias"] as const)(
+  "replay does not disclose selection contents with a YAML %s",
+  async (form) => {
+    const includes = ["./quiet-canary.yml"];
+    const list = JSON.stringify(includes);
+    const choice =
+      form === "definition"
+        ? `x-choice: &paths ${list}\n`
+        : `x-source: &paths ${list}\nx-choice: ${form === "alias" ? "*paths" : "{nested: *paths}"}\n`;
+    const source = `name: canonical\n${choice}includes: *paths\n`;
+    const canonical = Bun.file(join(root, ".lando.yml"));
+    await Bun.write(canonical, source);
+    const result = await run(
+      Effect.result(
+        appConfigSet({
+          cwd: root,
+          key: "x-choice",
+          value: form === "nested alias" ? JSON.stringify({ nested: includes }) : list,
+          type: "json",
+          redactValue: true,
+        }),
+      ),
+    );
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "LandofileLoadError" } });
+    expect(JSON.stringify(result)).not.toContain("quiet-canary");
+    expect(await canonical.text()).toBe(source);
+  },
+);
+
+test.each([
+  { mode: "new", saved: "", supplied: "[./other-canary.yml]", hidden: ["other-canary"] },
+  {
+    mode: "overlapping",
+    saved: "includes: [./same-canary.yml]\n",
+    supplied: "[./same-canary.yml, ./other-canary.yml]",
+    hidden: ["same-canary", "other-canary"],
+  },
+])(
+  "a $mode include selection masks its own failures but keeps the sibling's failure",
+  async ({ saved, supplied, hidden }) => {
+    const canonical = Bun.file(join(root, ".lando.yml"));
+    const content = `name: canonical\n${saved}`;
+    await Bun.write(canonical, content);
+    await Bun.write(localFile(), "includes: [./existing-missing.yml]\n");
+    const result = await run(
+      Effect.result(
+        appConfigSet({ cwd: root, key: "includes", value: supplied, type: "yaml", redactValue: true }),
+      ),
+    );
+    expect(result._tag).toBe("Failure");
+    const diagnostic = JSON.stringify(result);
+    expect(diagnostic).toContain("existing-missing.yml");
+    for (const text of hidden) expect(diagnostic).not.toContain(text);
+    expect(await canonical.text()).toBe(content);
+  },
+);
+
+test("an include's candidate-derived approval keeps app:trust guidance without the environment name", async () => {
+  const value = JSON.stringify([
+    {
+      source: "https://127.0.0.1:1/repo.git",
+      path: "fragment.yml",
+      version: "{{ env.CANARY_REF }}",
+    },
+  ]);
+  const result = await run(
+    appConfigSet({ cwd: root, key: "includes", value, type: "json", redactValue: true }).pipe(
+      Effect.provideService(HostExecutionDefaults, {
+        cwd: root,
+        env: { CANARY_REF: "main" },
+        platform: process.platform,
+      }),
+      Effect.result,
+    ),
+  );
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "HostApprovalRequiredError",
+      items: [{ kind: "environment", detail: ["[redacted]"] }],
+      remediation: expect.stringContaining("lando app:trust"),
+    },
+  });
+  expect(JSON.stringify(result)).not.toContain("CANARY_REF");
+  expect(await Bun.file(join(root, ".lando.yml")).text()).toBe("name: canonical\n");
+});
+
+test.each(["unchanged", "overlapping"] as const)(
+  "a file-sourced set masks the diagnostic of an %s selection",
+  async (mode) => {
+    const task = 'canarytask: { cmds: [{ cmd: "echo ok", defer: true }] }';
+    const value = `{{ { ${task} } }}`;
+    const content = `name: canonical\ntooling: '${value}'\n`;
+    const canonical = Bun.file(join(root, ".lando.yml"));
+    await Bun.write(canonical, content);
+    const supplied = mode === "unchanged" ? value : `{{ { ${task}, added: { cmd: "echo ok" } } }}`;
+    const result = await run(
+      Effect.result(
+        appConfigSet({ cwd: root, key: "tooling", value: supplied, type: "string", redactValue: true }),
+      ),
+    );
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "NotImplementedError" } });
+    expect(JSON.stringify(result)).not.toContain("canarytask");
+    expect(await canonical.text()).toBe(content);
+  },
+);
+
+test.each([
+  {
+    key: "tooling",
+    value: "{{ { quietTask: { cmd: 'echo ok', vars: { QUIET_VAR: { prompt: 'private prompt' } } } } }}",
+    type: "string",
+    tag: "NotImplementedError",
+    hidden: ["quietTask", "QUIET_VAR", "private prompt"],
+  },
+  {
+    key: "tooling",
+    value: 'canarytask: {cmd: "make {{ sources.main }}"}',
+    type: "yaml",
+    tag: "NotImplementedError",
+    hidden: ["canarytask", "sources.main"],
+  },
+  {
+    key: "services",
+    value: "{{ { quietservice: { container_name: 'private-container' } } }}",
+    type: "string",
+    tag: "ComposeKeyRejectedError",
+    hidden: ["quietservice", "container_name", "private-container"],
+  },
+] as const)(
+  "file-sourced $key policy failures do not disclose the candidate",
+  async ({ key, value, type, tag, hidden }) => {
+    const result = await run(
+      Effect.result(
+        appConfigSet({
+          cwd: root,
+          local: true,
+          key,
+          value,
+          type,
+          redactValue: true,
+        }),
+      ),
+    );
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: tag } });
+    for (const text of hidden) expect(JSON.stringify(result)).not.toContain(text);
+    expect(await Bun.file(localFile()).exists()).toBe(false);
+  },
+);
+
+test("a bundled recipe-options mapping refusal does not disclose an input key", async () => {
+  await Bun.write(
+    join(root, ".lando.yml"),
+    `name: canonical
+recipe:
+  id: lamp
+  version: 0.1.0
+  producer:
+    sourceKind: bundled
+    packageName: "@lando/recipe-lamp"
+    recipeId: lamp
+    manifestVersion: 0.1.0
+    contentDigest: sha256:${"0".repeat(64)}
+`,
+  );
+  const result = await run(
+    appConfigSet({
+      cwd: root,
+      local: true,
+      key: "recipe.options",
+      value: "quiet-canary: true",
+      type: "yaml",
+      redactValue: true,
+    }).pipe(
+      Effect.provideService(RecipeOptionCheck, {
+        check: (_producer, name) =>
+          Effect.succeed({
+            accepted: false,
+            message: `Unknown recipe option ${name}.`,
+            suggestion: "Use a declared option.",
+          }),
+      }),
+      Effect.result,
+    ),
+  );
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "LandofileWriteValidationError", path: "recipe.options", file: localFile() },
+  });
+  expect(JSON.stringify(result)).not.toContain("quiet-canary");
+  expect(await Bun.file(localFile()).exists()).toBe(false);
 });
 
 test("unset does not remove an inherited key or create a missing local file", async () => {

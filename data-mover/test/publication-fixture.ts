@@ -3,7 +3,7 @@ import {
   makeProviderDataPlane,
   volumeWitnessImage,
 } from "@lando/container-runtime/data-plane";
-import { seededEngine } from "@lando/container-runtime/testing/seeded-engine";
+import { seededEngine, switchableEngine } from "@lando/container-runtime/testing/seeded-engine";
 import { identityRedactor } from "@lando/sdk/command-result";
 import { engineIdentityFor } from "@lando/sdk/engine-placement";
 import { PortablePath } from "@lando/sdk/schema";
@@ -17,14 +17,15 @@ import { tarArchive } from "./tar-fixture.ts";
 
 export const generation = "00000000-0000-4000-8000-000000000001";
 const endpoint = "/managed.sock";
-export const original = engineIdentityFor(["podman", "original", "/storage"], endpoint);
+const marker = engineIdentityFor(["podman-storage-v1", generation], endpoint);
+export const original = { ...marker, fingerprint: `podman-storage-v1:${marker.fingerprint}` };
 export const source = { _tag: "volume", ...store } as const;
 export const target = { ...source, store: "other" };
 export const archive = tarArchive([{ name: "payload", data: "contents" }]);
 const replacementArchive = tarArchive([{ name: "payload", data: "new contents" }]);
 type Catalog = Parameters<Parameters<typeof withCatalog>[0]>[0];
 
-/** Every client has the same socket, cached identity, volume labels and generation. Only /info can change. */
+/** Same socket, cached identity, labels and generation; only the live storage marker can change. */
 export const client = (f: Catalog) => {
   const plan = makeExecutableAppPlanFixture({
     id: store.app,
@@ -37,10 +38,17 @@ export const client = (f: Catalog) => {
     Name: store.store,
     Labels: { "dev.lando.volume-owner": f.owner.appRoot, "dev.lando.volume-instance": generation },
   });
-  const connection = { hostname: "original", probes: 0 };
-  const mutations: string[] = [];
-  engine.onRequest = ({ method, path }) => {
-    if (connection.hostname !== "original" && method !== "GET") mutations.push(`${method} ${path}`);
+  const { change, changed, foreign: mutations, info } = switchableEngine(engine);
+  const connection = {
+    replace: change,
+    changed,
+    removeMarker: () => {
+      change();
+      engine.assets.storageIdentity = undefined;
+    },
+    get probes() {
+      return engine.requests.filter(({ operation }) => operation === "storage.identity").length;
+    },
   };
   const plane = makeProviderDataPlane({
     providerId: "lando",
@@ -49,15 +57,7 @@ export const client = (f: Catalog) => {
     redactor: identityRedactor,
     pullHelperImage: (ref) =>
       Effect.succeed(ref === volumeWitnessImage.ref ? volumeWitnessImage : dataHelperImage),
-    api: {
-      ...engine.api,
-      info: engine.request({ method: "GET", path: "/info" }).pipe(
-        Effect.map(() => {
-          connection.probes++;
-          return { host: { hostname: connection.hostname }, store: { graphRoot: "/storage" } };
-        }),
-      ),
-    },
+    api: { ...engine.api, info },
   });
   const provider = f.provider({
     id: "lando",

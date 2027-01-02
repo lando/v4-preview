@@ -39,6 +39,13 @@ const invalidLockOptionsError = (operation: string, path?: string): StateStoreEr
       "Use a finite lock wait from 0 to 600000 milliseconds and, if setting a mode, use exclusive or shared.",
   });
 
+const ignoreMissing = (action: Effect.Effect<void, StateStoreError>) =>
+  Effect.catchIf(
+    action,
+    (error) => isErrnoCode(error.cause, "ENOENT"),
+    () => Effect.void,
+  );
+
 const makeDiskBucketBackend = (privateFileAccess: PrivateFileAccess): StateBucketBackend => ({
   readBytes: (file, operation) =>
     Effect.tryPromise({
@@ -59,12 +66,7 @@ const makeDiskBucketBackend = (privateFileAccess: PrivateFileAccess): StateBucke
     Effect.tryPromise({
       try: () => Bun.file(file).delete(),
       catch: (cause) => ioError("remove", file, cause),
-    }).pipe(
-      Effect.catchIf(
-        (error) => isErrnoCode(error.cause, "ENOENT"),
-        () => Effect.void,
-      ),
-    ),
+    }).pipe(ignoreMissing),
   exists: (file) =>
     Effect.tryPromise({
       try: () => stat(file),
@@ -77,7 +79,10 @@ const makeDiskBucketBackend = (privateFileAccess: PrivateFileAccess): StateBucke
       ),
     ),
   quarantine: (file, now) =>
-    Effect.promise(() => rename(file, `${file}.corrupt-${now}`).catch(() => undefined)),
+    Effect.tryPromise({
+      try: () => rename(file, `${file}.corrupt-${now}`),
+      catch: (cause) => ioError("quarantine", file, cause),
+    }).pipe(ignoreMissing),
   withLock: (file, operation, body) => withAdvisoryLockUsing(privateFileAccess)(file, operation, body),
 });
 
@@ -147,10 +152,19 @@ export const layerWith = (options: StateWriterOptions): Layer.Layer<StateStore> 
 export const layer = layerWith({});
 
 /** A disk store over roots a caller resolved itself, such as from a CLI invocation's environment. */
-export const layerAt = (roots: LandoRoots, options: StateWriterOptions = {}): Layer.Layer<StateStore> =>
-  Layer.effect(
+export const layerAt = (
+  roots: LandoRoots,
+  options: StateWriterOptions = {},
+  privateFileAccess?: PrivateFileAccess,
+): Layer.Layer<StateStore> => {
+  const access =
+    privateFileAccess === undefined
+      ? PrivateFileAccessService.layer
+      : Layer.succeed(PrivateFileAccessService, privateFileAccess);
+  return Layer.effect(
     StateStore,
     Effect.gen(function* () {
       return makeStateStore({ ...options, privateFileAccess: yield* PrivateFileAccessService, roots });
     }),
-  ).pipe(Layer.provide(PrivateFileAccessService.layer));
+  ).pipe(Layer.provide(access));
+};

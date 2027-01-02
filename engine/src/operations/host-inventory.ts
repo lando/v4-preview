@@ -1,5 +1,5 @@
 import { PROVIDER_LABEL } from "@lando/container-runtime/labels";
-import { type AdoptionReceipt, adoptionReceiptsFromSummary } from "@lando/container-runtime/native-ownership";
+import { type AdoptionReceipt, adoptionReceiptHints } from "@lando/container-runtime/native-ownership";
 import {
   type AbsolutePath,
   type AppPlanBase,
@@ -198,7 +198,7 @@ export const observeHostInventory = Effect.fnUntraced(function* (
               unavailableSnapshot.runtimeObservation.state === "unavailable" &&
               unavailableSnapshot.runtimeObservation.error !== undefined
                 ? unavailableSnapshot.runtimeObservation.error
-                : unobservedRuntimeError(id);
+                : unobservedRuntimeError(id, retryCommand);
             providerUnobservedFailures.push(providerInventoryFailure(String(id), failure));
           }
           return makeOutcome({ snapshots: providerSnapshots });
@@ -217,7 +217,9 @@ export const observeHostInventory = Effect.fnUntraced(function* (
           return makeOutcome({ snapshots: providerSnapshots, idleRuntime: true });
         }
         if (hasRecordedHoldings) {
-          providerUnobservedFailures.push(providerInventoryFailure(String(id), unobservedRuntimeError(id)));
+          providerUnobservedFailures.push(
+            providerInventoryFailure(String(id), unobservedRuntimeError(id, retryCommand)),
+          );
         }
         return makeOutcome({ snapshots: providerSnapshots });
       }
@@ -277,7 +279,7 @@ export const observeHostInventory = Effect.fnUntraced(function* (
                     return Effect.succeed(undefined);
                   }),
                 );
-                if (summary !== undefined) receipts.push(...adoptionReceiptsFromSummary(summary));
+                if (summary !== undefined) receipts.push(...adoptionReceiptHints(summary));
               }
               return {
                 snapshot: scopeRuntimeSnapshot(snapshot, dataRoot, receipts),

@@ -80,6 +80,6 @@ test("none repair operations retain captured host inputs and hermetic source pol
   const [port, confRoot] = await withEnvVar("LANDO_USER_CONF_ROOT", "/ambient/config-must-not-be-read", () =>
     Effect.runPromise(resolved),
   );
-  expect(port.value).toBe(8127);
-  expect(confRoot.value).toBe("/host/config");
+  expect(port.subcommand === "get" && port.value).toBe(8127);
+  expect(confRoot.subcommand === "get" && confRoot.value).toBe("/host/config");
 });

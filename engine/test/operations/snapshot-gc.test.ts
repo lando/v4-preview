@@ -42,6 +42,7 @@ test("reports a stopped native provider as unavailable without invoking data-pla
   const provider = {
     ...TestRuntimeProvider,
     getStatus: Effect.succeed({ state: "idle" as const }),
+    readEngineIdentity: Effect.die("must not probe stopped runtime storage"),
     ensureReady: Effect.die("must not start"),
   };
   const mover = { ...emptySnapshots, findOrphanedSnapshots: Effect.die("must not inspect stopped runtime") };
@@ -61,6 +62,50 @@ test("reports a stopped native provider as unavailable without invoking data-pla
     removedCount: 0,
   });
 });
+
+test.each(["missing before listing", "lost during listing"] as const)(
+  "distinguishes an unavailable storage identity from a snapshot listing failure: %s",
+  async (scenario) => {
+    const identity = { endpoint: "/run/podman.sock", fingerprint: `podman-storage-v1:${"a".repeat(64)}` };
+    let current = scenario === "missing before listing" ? undefined : identity;
+    let lists = 0;
+    const failure = new DataTransferError({
+      operation: "orphanedSnapshots",
+      message: "Provider snapshot reconciliation failed.",
+      remediation: "Check provider health with lando doctor and retry.",
+    });
+    const provider = {
+      ...TestRuntimeProvider,
+      engineIdentity: identity,
+      readEngineIdentity: Effect.sync(() => current),
+      ensureReady: Effect.die("must not start or repair the runtime"),
+    };
+    const registry = makeTestRuntimeProviderRegistry({
+      list: Effect.succeed([ProviderId.make("test")]),
+      select: () => Effect.succeed(provider),
+    });
+    const report = await Effect.runPromise(
+      snapshotGc({ prune: true }).pipe(
+        Effect.provideService(RuntimeProviderRegistry, registry),
+        Effect.provideService(DataMover, {
+          ...emptySnapshots,
+          findOrphanedSnapshots: Effect.suspend(() => {
+            lists++;
+            current = undefined;
+            return Effect.fail(failure);
+          }),
+        }),
+      ),
+    );
+    expect(report.providers).toMatchObject([
+      scenario === "missing before listing"
+        ? { status: "unavailable", orphans: [], error: expect.stringContaining("lando doctor") }
+        : { status: "failed", orphans: [], error: failure.message },
+    ]);
+    expect(lists).toBe(scenario === "missing before listing" ? 0 : 1);
+    expect(report.removedCount).toBe(0);
+  },
+);
 
 test.each([false, true])("reports orphan details and prunes only when requested (%s)", async (prune) => {
   const selected: string[] = [];

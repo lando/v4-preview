@@ -88,6 +88,7 @@ type PreviewProvider = ImageLookupProvider &
   Pick<
     RuntimeProviderShape,
     | "engineIdentity"
+    | "readEngineIdentity"
     | "isAvailable"
     | "getStatus"
     | "list"
@@ -189,7 +190,7 @@ const removedContainers = Effect.fnUntraced(function* (
     plan,
     observations,
     (registry.resourceOwnership?.(plan.provider, plan.root) ?? Effect.succeed(undefined)).pipe(
-      Effect.map(adoptionReceiptsFromSummary),
+      Effect.flatMap((summary) => adoptionReceiptsFromSummary(summary, provider)),
       // The operation adopts containers from before Lando recorded data roots before it removes any.
       Effect.map((receipts) =>
         receipts.length > 0 ? receipts : legacyContainerReceipts(plan, applied, observations),

@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { LandofileLayer } from "./landofile-reference.ts";
 
 const metadata = (identifier: string, description: string) => ({
   identifier,
@@ -67,6 +68,13 @@ export const ConfigTranslateDiagnostic = Schema.Struct({
   message: Schema.String.annotate({ description: "Human-readable diagnostic message." }),
   remediation: Schema.optionalKey(Schema.String.annotate({ description: "Suggested corrective action." })),
   compatibility: Schema.optionalKey(PhpExtensions),
+  restoredPhpExtensions: Schema.optionalKey(
+    Schema.Struct({
+      service: Schema.String,
+      targetLayer: LandofileLayer,
+      names: Schema.Array(Schema.String).check(Schema.isMinLength(1)),
+    }),
+  ).annotate({ description: "PHP extensions added to a service in the converted output layer." }),
 }).annotate(metadata("ConfigTranslateDiagnostic", "Source-attributed translation diagnostic."));
 
 export type ConfigTranslateSourceId = typeof ConfigTranslateSourceId.Type;

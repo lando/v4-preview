@@ -38,8 +38,15 @@ export {
   resolveRequestTimeouts,
 } from "./policy.ts";
 
+// An arbitrary Effect client can ignore RequestPolicy and follow redirects internally.
+// Only the final client returned by this layer owns the manual redirect loop.
+const policyClients = new WeakSet<HttpClient.HttpClient>();
+export const supportsRedirectPolicy = (client: HttpClient.HttpClient) => policyClients.has(client);
+
 export interface ClientOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
+  /** Trusted fetch/direct overrides must return each redirect untouched to opt into strict refusal. */
+  readonly singleHop?: true;
   readonly fetch?: typeof fetch;
   readonly direct?: DirectHttpTransport;
   readonly lookup?: (hostname: string) => Promise<ReadonlyArray<string>>;
@@ -73,10 +80,11 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
         Effect.sync(() => new Bun.FetchSession()),
         (session) => Effect.sync(() => session.close()),
       );
+      const { fetch, direct, singleHop } = options;
       const transports = {
-        fetch: options.fetch ?? strictDecodingFetch(session.fetch),
-        direct: options.direct ?? directHttpRequest,
-        pinDirectRedirects: options.direct !== undefined || options.fetch === undefined,
+        fetch: fetch ?? strictDecodingFetch(session.fetch),
+        direct: direct ?? directHttpRequest,
+        pinDirectRedirects: direct !== undefined || fetch === undefined,
         ...(options.lookup === undefined ? {} : { lookup: options.lookup }),
       };
       const layerContext = yield* Effect.context<never>();
@@ -249,10 +257,12 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
       });
       // The standard runner records raw URL attributes before invoking its transport.
       // Disable those spans and use the redacted egress span above instead.
-      return HttpClient.transformResponse(
+      const traced = HttpClient.transformResponse(
         client,
         Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
       );
+      if ((fetch === undefined && direct === undefined) || singleHop === true) policyClients.add(traced);
+      return traced;
     }),
   );
 };

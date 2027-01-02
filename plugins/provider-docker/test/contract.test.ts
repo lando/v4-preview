@@ -308,7 +308,7 @@ const makeFakeApi = () => {
   const calls: DockerHttpRequest[] = [];
 
   const api: DockerApiClient = {
-    info: Effect.succeed({}),
+    info: Effect.succeed({ ID: "fixture-docker" }),
     request: (request) =>
       Effect.sync((): DockerHttpResponse => {
         calls.push(request);
@@ -565,7 +565,7 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
   let artifactCount = 0;
 
   const api: DockerApiClient = {
-    info: Effect.succeed({}),
+    info: Effect.succeed({ ID: "fixture-docker" }),
     request: (request) =>
       Effect.promise(async (): Promise<DockerHttpResponse> => {
         calls.push(request);
@@ -911,7 +911,7 @@ const makeFakeApiWithHooks = (hooks: FakeDockerApiHooks = {}) => {
   };
 
   const api: DockerApiClient = {
-    info: Effect.succeed({}),
+    info: Effect.succeed({ ID: "fixture-docker" }),
     request: (request) =>
       Effect.sync((): DockerHttpResponse => {
         calls.push(request);
@@ -1701,7 +1701,11 @@ describe("provider-docker RuntimeProvider contract", () => {
     const provider = await Effect.runPromise(
       RuntimeProvider.pipe(
         Effect.provide(
-          providerLayer({ platform: "linux", env: {}, dockerApi: { info: Effect.succeed({}) } }),
+          providerLayer({
+            platform: "linux",
+            env: {},
+            dockerApi: { info: Effect.succeed({ ID: "fixture-docker" }) },
+          }),
         ),
       ),
     );

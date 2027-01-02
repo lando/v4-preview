@@ -81,7 +81,10 @@ const locatorIsPresent = (locator: VolumeLocator): boolean =>
   locator.presence === "present" || (locator.presence !== "absent" && locator.identity !== undefined);
 
 type CachePolicy = "apply" | "purge";
-type VolumeProvider = Pick<RuntimeProviderShape, "id" | "locateVolume"> & {
+type VolumeProvider = Pick<
+  RuntimeProviderShape,
+  "id" | "locateVolume" | "engineIdentity" | "readEngineIdentity"
+> & {
   readonly capabilities?: Pick<RuntimeProviderShape["capabilities"], "serializesVolumeCopyUp">;
 };
 

@@ -21,11 +21,11 @@ test("field eligibility rejects forbidden contexts even with supplied facts", as
   const result = await Effect.runPromise(
     Effect.result(evaluateCondition("matrix.x == 1", "job.if", { matrix: { x: 1 } }, success, source)),
   );
-  expect(Result.isFailure(result)).toBe(true);
+  expect(result).toMatchObject({ _tag: "Failure", failure: { code: "expression-syntax", source } });
   const matrix = await Effect.runPromise(
     Effect.result(evaluateContextExpression("matrix.x", "job.strategy", { matrix: { x: 1 } }, source)),
   );
-  expect(Result.isFailure(matrix)).toBe(true);
+  expect(matrix).toMatchObject({ _tag: "Failure", failure: { code: "expression-syntax", source } });
 });
 test("invalid syntax remains an error despite unavailable roots or failed status", async () => {
   const result = await Effect.runPromise(
@@ -33,7 +33,7 @@ test("invalid syntax remains an error despite unavailable roots or failed status
       evaluateCondition("runner.os == (", "step.if", {}, { ...success, cancelled: true }, source),
     ),
   );
-  expect(Result.isFailure(result)).toBe(true);
+  expect(result).toMatchObject({ _tag: "Failure", failure: { code: "expression-syntax", source } });
 });
 test("implicit success uses AST calls and outcome remains separate from conclusion", async () => {
   const continued = {
@@ -156,7 +156,7 @@ test("hashFiles is available only in eligible fields and unavailable capture def
   const forbidden = await Effect.runPromise(
     Effect.result(evaluateContextExpression("hashFiles('**/*.ts')", "job.runs-on", {}, source)),
   );
-  expect(Result.isFailure(forbidden)).toBe(true);
+  expect(forbidden).toMatchObject({ _tag: "Failure", failure: { code: "expression-syntax", source } });
 });
 
 test("needs result remains known while undeclared output facts defer lazily", async () => {
@@ -188,4 +188,88 @@ test("needs result remains known while undeclared output facts defer lazily", as
   expect(Result.isFailure(malformed)).toBe(true);
   if (Result.isFailure(malformed))
     expect(malformed.failure).toMatchObject({ code: "expression-syntax", source });
+});
+
+test("partial context declarations never invoke accessors", async () => {
+  let reads = 0;
+  const getter = () => {
+    reads++;
+    return "github";
+  };
+  for (const facts of [
+    Object.defineProperty({}, "open", { get: getter }),
+    { open: Object.defineProperty([], "0", { get: getter, enumerable: true }) },
+  ]) {
+    const result = await Effect.runPromise(
+      Effect.result(evaluateContextExpression("github.ref", "step.run", facts, source)),
+    );
+    expect(reads).toBe(0);
+    expect(result).toMatchObject({ _tag: "Failure", failure: { code: "expression-limit", source } });
+  }
+});
+
+test("an invalid status snapshot fails at the source even when a missing context stops evaluation", async () => {
+  for (const snapshot of [
+    { ...success, previousSteps: new Array(100000).fill({ outcome: "success", conclusion: "success" }) },
+    { ...success, previousSteps: [{ outcome: "success", conclusion: "invalid" }] } as never,
+  ]) {
+    const result = await Effect.runPromise(
+      Effect.result(evaluateContextExpression("runner.os && success()", "step.if", {}, source, snapshot)),
+    );
+    expect(result).toMatchObject({ _tag: "Failure", failure: { code: "expression-limit", source } });
+  }
+});
+
+test("step status defers only conclusions that cancellation could change", async () => {
+  const failed = {
+    ancestorJobs: [],
+    previousSteps: [{ outcome: "failure", conclusion: "failure" }],
+  } as const;
+  const fresh = { ancestorJobs: [], previousSteps: [] };
+  expect(await condition("success()", {}, failed)).toEqual({ kind: "known", value: false });
+  expect(await condition("failure()", {}, fresh)).toEqual({ kind: "known", value: false });
+  expect(await condition("failure()", {}, failed)).toMatchObject({
+    kind: "deferred",
+    depends: ["job-status"],
+  });
+  expect(await condition("success()", {}, fresh)).toMatchObject({
+    kind: "deferred",
+    depends: ["job-status"],
+  });
+});
+
+test("a step reads explicit facts across phases and incomplete roots remain open", async () => {
+  const facts = {
+    open: ["github", "vars", "github"],
+    github: { event_name: "workflow_dispatch" },
+    vars: { target: "release" },
+    inputs: { deploy: true },
+    needs: { build: { result: "success" } },
+    matrix: { os: "linux" },
+    strategy: { "job-index": 0 },
+    runner: { os: "Linux" },
+    job: { status: "success" },
+    env: { STAGE: "release" },
+    steps: { build: { outcome: "failure", conclusion: "success", outputs: { artifact: "app" } } },
+  } as const;
+  expect(
+    await condition(
+      [
+        "github.event_name == 'workflow_dispatch'",
+        "env.STAGE == vars.target",
+        "inputs.deploy",
+        "needs.build.result == job.status",
+        "runner.os == matrix.os",
+        "strategy.job-index == 0",
+        "steps.build.outputs.artifact == 'app'",
+        "steps.build.outcome != steps.build.conclusion",
+      ].join(" && "),
+      facts,
+    ),
+  ).toEqual({ kind: "known", value: true });
+  expect(await condition("github.actor == vars.owner", facts)).toMatchObject({
+    kind: "deferred",
+    depends: ["github", "vars"],
+    references: ["github.actor", "vars.owner"],
+  });
 });

@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { type Socket, connect, createServer } from "node:net";
+import { isPodmanStorageIdentity } from "@lando/sdk/engine-placement";
 import { SshAgentTransportError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -8,6 +9,7 @@ import {
   AgentSocketKind,
   AgentSocketUpstream,
   AppId,
+  EngineIdentity,
   PortNumber,
   ProviderId,
 } from "@lando/sdk/schema";
@@ -22,6 +24,7 @@ export const AgentRelayWorkerInput = Schema.Struct({
   configDigest: Schema.String,
   upstream: Schema.Union([AgentSocketUpstream, Schema.TaggedStruct("named-pipe", { path: Schema.String })]),
   delivery: AgentSocketDelivery,
+  approvedStorage: Schema.optionalKey(EngineIdentity.check(Schema.makeFilter(isPodmanStorageIdentity))),
   socketName: Schema.String.pipe(Schema.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]*$/))),
   paths: Schema.Struct({
     userConfRoot: Schema.optionalKey(Schema.String),
@@ -31,7 +34,11 @@ export const AgentRelayWorkerInput = Schema.Struct({
     platform: Schema.optionalKey(Schema.String),
   }),
   token: Schema.optionalKey(Schema.String),
-});
+}).check(
+  Schema.makeFilter(
+    ({ approvedStorage, delivery }) => approvedStorage === undefined || delivery === "volume-relay",
+  ),
+);
 export type AgentRelayWorkerInput = typeof AgentRelayWorkerInput.Type;
 
 export const AgentRelayWorkerIdentity = Schema.Struct({

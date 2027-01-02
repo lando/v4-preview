@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { AppNotRunningError, CheckNotFoundError, ScannerError } from "@lando/sdk/errors";
 import {
   type AppliedAppPlan,
@@ -93,6 +94,7 @@ const runCheck = (input: {
   readonly appliedPlan?: AppliedAppPlan | undefined;
   readonly scanner?: UrlScannerShape | undefined;
   readonly options?: CheckAppOptions;
+  readonly redaction?: ReturnType<typeof makeRedactionService>;
 }) => {
   const appliedPlan = "appliedPlan" in input ? input.appliedPlan : applied;
   let inspected = 0;
@@ -130,6 +132,10 @@ const runCheck = (input: {
     Effect.provideService(AppPlanner, { plan: () => Effect.die("lando check must not plan") }),
     (effect) =>
       input.scanner === undefined ? effect : effect.pipe(Effect.provideService(UrlScanner, input.scanner)),
+    (effect) =>
+      input.redaction === undefined
+        ? effect
+        : effect.pipe(Effect.provideService(RedactionService, input.redaction)),
     Effect.provide(harness.layer),
   );
   return {
@@ -237,15 +243,15 @@ test("--only with an unknown id fails before any probe or listener read", async 
   expect(run.counts().listenerReads).toBe(0);
 });
 
-test("--only naming a stopped service's check says the service is not running", async () => {
+test.each([apiId, `2:${apiId}`])("--only reports a stopped service for %s", async (id) => {
   // Given api is down while web runs.
   const { scanner } = answering();
-  const run = runCheck({ statuses: { api: "exited" }, scanner, options: { only: [apiId] } });
+  const run = runCheck({ statuses: { api: "exited" }, scanner, options: { only: [id] } });
   // When api's check is requested.
   const error = failureOf(await run.exit());
   // Then the error explains why that check is missing.
   expect(error).toBeInstanceOf(CheckNotFoundError);
-  expect(error).toMatchObject({ ids: [apiId], available: [webId] });
+  expect(error).toMatchObject({ ids: [id], available: [webId] });
   expect(error.message).toContain("api is not running");
   expect(error.remediation).toContain("lando start");
 });
@@ -379,4 +385,20 @@ test("fails with ScannerError when no URL scanner is installed", async () => {
   const error = failureOf(await run.exit());
   // Then the missing scanner is the error, not an empty result.
   expect(error).toBeInstanceOf(ScannerError);
+});
+
+test("--only rejects an ambiguous masked id before probing and offers individually usable ids", async () => {
+  const redaction = makeRedactionService();
+  await Effect.runPromise(redaction.registerValues([webId, apiId]));
+  const { scanner, scanned } = answering();
+  const run = (id: string) => runCheck({ scanner, redaction, options: { only: [id] } });
+  const ambiguous = run("[redacted]");
+  const error = failureOf(await ambiguous.exit());
+  expect(error).toBeInstanceOf(CheckNotFoundError);
+  expect(error).toMatchObject({ available: ["1:[redacted]", "2:[redacted]"] });
+  expect(scanned).toEqual([]);
+  expect(ambiguous.counts().listenerReads).toBe(0);
+  const selected = successOf(await run("2:[redacted]").exit());
+  expect(selected.checks.map(({ id }) => id)).toEqual(["2:[redacted]"]);
+  expect(scanned).toEqual(["http://localhost:4000/"]);
 });

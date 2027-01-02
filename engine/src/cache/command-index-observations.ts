@@ -27,7 +27,7 @@ export const resolveAppCommandCacheSource = Effect.fnUntraced(function* (cwd?: s
   const filePath = yield* findLandofilePath(cwd);
   if (filePath === undefined) return undefined;
   const appRoot = dirname(filePath);
-  const recordedDataName = yield* readRecordedDataName(appRoot, roots);
+  const { recordedDataName } = yield* readCommandAppIdentity(appRoot, roots);
   const layers = yield* presentLandofileLayers(appRoot);
   return yield* Effect.tryPromise({
     try: () => readAppCommandCacheSource(filePath, layers, recordedDataName),
@@ -41,9 +41,13 @@ export const resolveAppCommandCacheSource = Effect.fnUntraced(function* (cwd?: s
   });
 });
 
-export const readRecordedDataName = Effect.fnUntraced(function* (root: string, roots?: LandoRoots) {
-  const record = yield* resolveAppIdentity(root).pipe(
-    Effect.flatMap((identity) => readAppDataIdentity(identity, roots)),
+export const readCommandAppIdentity = Effect.fnUntraced(function* (root: string, roots?: LandoRoots) {
+  return yield* resolveAppIdentity(root).pipe(
+    Effect.flatMap((identity) =>
+      readAppDataIdentity(identity, roots).pipe(
+        Effect.map((record) => ({ identity, recordedDataName: record?.name ?? null })),
+      ),
+    ),
     mapFailures(
       (cause) =>
         new CacheError({
@@ -54,7 +58,6 @@ export const readRecordedDataName = Effect.fnUntraced(function* (root: string, r
         }),
     ),
   );
-  return record?.name ?? null;
 });
 
 export const commandIndexCacheError = (cause: unknown, fallback: CacheError): CacheError => {

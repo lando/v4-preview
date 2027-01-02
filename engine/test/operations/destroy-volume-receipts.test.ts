@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
 import { APP_LABEL, STORE_LABEL, VOLUME_INSTANCE_LABEL } from "@lando/container-runtime/labels";
 import {
   makeOwnedResourcesCleanup,
@@ -29,6 +28,7 @@ import { volumeReceiptsLayer } from "../../src/lifecycle/volume-removal.ts";
 import { destroyAppForTarget } from "../../src/operations/destroy.ts";
 import { resolveTeardownEvidence } from "../../src/providers/applied-state-resolution.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
+import { podmanStorage } from "../support/podman-storage.ts";
 import { makeHarness } from "./start-progress-topology-support.ts";
 
 const destroy = async (
@@ -72,8 +72,7 @@ const destroy = async (
     };
     const stateStore = makeTestStateStore();
     const info = { host: { hostname: "original" }, store: { graphRoot: "/storage" } };
-    const engine = podmanEngineIdentity(info, "test-daemon");
-    if (!engine) throw new TypeError("Expected a Podman identity.");
+    const { identity: engine, path: markerPath } = podmanStorage("test-daemon");
     if (scenario !== "ordinary")
       await Effect.runPromise(
         recordInterruptedPublication(stateStore.service, {
@@ -124,16 +123,15 @@ const destroy = async (
       endpointNamespace: "test-daemon",
       store: ownership,
       api: {
-        ...(scenario === "unknown"
-          ? {}
-          : {
-              info: Effect.sync(() => {
-                lookups++;
-                return foreign ? { ...info, store: { graphRoot: "/other" } } : info;
-              }),
-            }),
+        info: Effect.succeed(info),
         request: ({ method, path }) =>
           Effect.sync(() => {
+            if (path === markerPath) {
+              lookups++;
+              return scenario === "unknown"
+                ? { status: 404, body: "" }
+                : podmanStorage("test-daemon", foreign).response;
+            }
             if (method === "GET" && path === `/volumes/${storeDef.name}`) {
               inspections++;
               if (inspections === 2 && scenario === "failed-recheck") return { status: 500, body: "" };
@@ -168,10 +166,10 @@ const destroy = async (
       id: "lando",
       engineIdentity: engine,
       isAvailable: Effect.succeed(true),
-      resolveAppliedPlan: () => Effect.succeed(appliedPlanRecord(plan)),
+      resolveAppliedPlan: () => Effect.succeed({ ...appliedPlanRecord(plan), engineIdentity: engine }),
       bringDown,
     };
-    const applied = appliedPlanRecord(plan);
+    const applied = { ...appliedPlanRecord(plan), engineIdentity: engine };
     const harness = makeHarness({
       plannedApp: plan,
       appliedPlans: [applied],

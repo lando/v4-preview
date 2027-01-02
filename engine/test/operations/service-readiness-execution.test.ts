@@ -3,11 +3,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadLandofileFile } from "@lando/landofile/service";
+import { ExecutionPolicyError } from "@lando/sdk/errors";
 import { AbsolutePath, ContainerUser, ServiceName } from "@lando/sdk/schema";
 import { ProcessRunner, StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { DateTime, Effect, Stream } from "effect";
+import { ExecutionAdmission } from "../../src/execution/admission.ts";
 import { waitForServiceReadiness } from "../../src/operations/service-readiness.ts";
 import { projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import { admitProjectExposures, rememberProjectExposure } from "../../src/project-approval/exposure.ts";
@@ -127,6 +129,16 @@ services:
         expect.objectContaining({ path: ["services", web, "healthcheck", "command"] }),
       ]),
     });
+    expect(calls).toEqual([]);
+  }
+  if (mode === "host") {
+    const denied = new ExecutionPolicyError({ message: "Denied.", remediation: "Check permission." });
+    const invocation = { authorizeSecret: () => Effect.void, authorizeHost: () => Effect.fail(denied) };
+    expect(
+      await Effect.runPromise(
+        wait(plan).pipe(Effect.provideService(ExecutionAdmission, invocation), Effect.flip),
+      ),
+    ).toBe(denied);
     expect(calls).toEqual([]);
   }
   const rows = await Effect.runPromise(wait(plan));

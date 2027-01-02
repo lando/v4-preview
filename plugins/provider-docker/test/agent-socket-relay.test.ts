@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import { volumeOwnershipLabels } from "@lando/container-runtime/data-plane";
 import type { EngineApiClient, EngineHttpRequest } from "@lando/container-runtime/engine-api";
+import { PODMAN_STORAGE_IDENTITY_VOLUME } from "@lando/container-runtime/podman/storage-identity";
+import { withTeardownStorage } from "@lando/container-runtime/provider-assembly";
 import { AbsolutePath, AgentSocketBridgeInput, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
 import { makeAppPlanFixture } from "@lando/sdk/test";
-import { Effect, Exit, Schema, Scope } from "effect";
+import { Cause, Effect, Exit, Schema, Scope } from "effect";
 import { makeRuntimeProvider } from "../src/index.ts";
 
 const input = Schema.decodeSync(AgentSocketBridgeInput)({
@@ -26,7 +28,7 @@ const plan: AppPlan = makeAppPlanFixture({
 const fakeApi = (failurePath?: string, containerId = "relay-id") => {
   const requests: EngineHttpRequest[] = [];
   const api: EngineApiClient = {
-    info: Effect.succeed({}),
+    info: Effect.succeed({ ID: "fixture-docker" }),
     request: (request) =>
       Effect.sync(() => {
         requests.push(request);
@@ -110,6 +112,8 @@ test("release removes container and volume", async () => {
     ["DELETE", "/containers/relay-id?force=true&v=true"],
     ["DELETE", "/volumes/lando-agent-ssh-test-app"],
   ]);
+  expect(fake.requests.some(({ path }) => path === `/volumes/${PODMAN_STORAGE_IDENTITY_VOLUME}`)).toBe(false);
+  expect(fake.requests.every(({ retryApiVersion }) => retryApiVersion === undefined)).toBe(true);
 });
 
 test("encodes the raw relay ID once at each container endpoint", async () => {
@@ -197,7 +201,7 @@ const relayApi = (seed: "owned" | "foreign") => {
   let volume: "owned" | "foreign" | "absent" = seed;
   let container: "owned" | "absent" = seed === "owned" ? "owned" : "absent";
   const api: EngineApiClient = {
-    info: Effect.succeed({}),
+    info: Effect.succeed({ ID: "fixture-docker" }),
     request: (request) =>
       Effect.sync(() => {
         requests.push(request);
@@ -288,4 +292,196 @@ test("a foreign unowned volume with that name is not deleted and fails with reme
       result.failure.remediation.length > 0,
   ).toBe(true);
   expect(fake.requests.some((request) => request.method === "DELETE")).toBe(false);
+});
+
+const originalMarker = "2d80609e-9ae7-4860-98db-b1b54f2336ed";
+const replacementMarker = "a1fed325-f01b-4950-94f8-ea436254125f";
+
+const podmanRelayApi = (api: EngineApiClient, readMarker: () => string | undefined) => {
+  const markerReads: EngineHttpRequest[] = [];
+  const { request } = api;
+  const compatApi: EngineApiClient = {
+    ...api,
+    info: Effect.succeed({ BuildahVersion: "1.44.0" }),
+    request: (input) =>
+      input.method === "GET" && input.path === `/volumes/${PODMAN_STORAGE_IDENTITY_VOLUME}`
+        ? Effect.sync(() => {
+            markerReads.push(input);
+            const marker = readMarker();
+            return marker === undefined
+              ? { status: 404, body: "" }
+              : {
+                  status: 200,
+                  body: JSON.stringify({
+                    Name: PODMAN_STORAGE_IDENTITY_VOLUME,
+                    Driver: "local",
+                    Options: null,
+                    Labels: {
+                      "dev.lando.storage-identity-version": "1",
+                      "dev.lando.storage-identity": marker,
+                    },
+                  }),
+                };
+          })
+        : (request?.(input) ?? Effect.die("Missing relay transport")),
+  };
+  return { api: compatApi, markerReads };
+};
+
+test.each([
+  ["changed", replacementMarker],
+  ["missing", undefined],
+  ["unchanged", originalMarker],
+] as const)("Podman-compatible relay release with %s storage identity", async (state, nextMarker) => {
+  const fake = fakeApi();
+  let marker: string | undefined = originalMarker;
+  const { api } = podmanRelayApi(fake.api, () => marker);
+  const scope = await Effect.runPromise(Scope.make());
+  const bridge = await Effect.runPromise(open(api).pipe(Scope.provide(scope)));
+  expect(bridge).toEqual({ _tag: "volume", volume: relayVolume });
+  const releaseFrom = fake.requests.length;
+
+  marker = nextMarker;
+  const exit = await Effect.runPromiseExit(Scope.close(scope, Exit.void));
+  const release = fake.requests.slice(releaseFrom);
+
+  if (state === "unchanged") {
+    expect(exit._tag).toBe("Success");
+    expect(release.map(({ method, path }) => [method, path])).toEqual([
+      ["POST", "/containers/relay-id/stop?t=1"],
+      ["DELETE", "/containers/relay-id?force=true&v=true"],
+      ["DELETE", `/volumes/${relayVolume}`],
+    ]);
+    expect(
+      fake.requests
+        .filter(({ method }) => method !== "GET")
+        .every(({ retryApiVersion }) => retryApiVersion === false),
+    ).toBe(true);
+  } else {
+    expect(release.map(({ method, path }) => `${method} ${path}`)).toEqual([]);
+    expect(
+      Exit.isFailure(exit) && exit.cause.reasons.filter(Cause.isDieReason).map(({ defect }) => defect),
+    ).toContainEqual(
+      expect.objectContaining({
+        cause: expect.objectContaining({ _tag: "ProviderUnavailableError", operation: "storage-identity" }),
+      }),
+    );
+  }
+});
+
+test("Podman-compatible relay cannot replace an owned relay on unmarked storage", async () => {
+  const fake = relayApi("owned");
+  const { api, markerReads } = podmanRelayApi(fake.api, () => undefined);
+  const provider = await Effect.runPromise(
+    makeRuntimeProvider({ platform: "darwin", env: {}, dockerApi: api }),
+  );
+  expect(markerReads).toHaveLength(1);
+  expect(fake.requests).toEqual([]);
+  const bridge = provider.openAgentSocketBridge;
+  if (bridge === undefined) throw new Error("Missing agent socket bridge");
+
+  const result = await Effect.runPromise(Effect.scoped(bridge(input)).pipe(Effect.result));
+
+  expect(fake.requests.filter(({ method }) => method !== "GET").map(({ path }) => path)).toEqual([]);
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "ProviderUnavailableError", operation: "storage-identity" },
+  });
+});
+
+test.each([
+  ["refuses a different marker", originalMarker, replacementMarker],
+  ["accepts a marker initialized before open", undefined, originalMarker],
+] as const)("Podman-compatible relay %s", async (_name, initial, observed) => {
+  const fake = fakeApi();
+  let marker: string | undefined = initial;
+  const { api, markerReads } = podmanRelayApi(fake.api, () => marker);
+  const provider = await Effect.runPromise(
+    makeRuntimeProvider({ platform: "darwin", env: {}, dockerApi: api }),
+  );
+  const bridge = provider.openAgentSocketBridge;
+  if (bridge === undefined) throw new Error("Missing agent socket bridge");
+  expect(markerReads).toHaveLength(1);
+
+  marker = observed;
+  const result = await Effect.runPromise(Effect.scoped(bridge(input)).pipe(Effect.result));
+
+  if (initial === undefined) {
+    expect(result).toMatchObject({ _tag: "Success", success: { _tag: "volume", volume: relayVolume } });
+  } else {
+    expect(fake.requests.filter(({ method }) => method !== "GET").map(({ path }) => path)).toEqual([]);
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "ProviderUnavailableError", operation: "storage-identity" },
+    });
+  }
+});
+
+test("an active storage proof rejects a replacement marker before relay open", async () => {
+  const fake = fakeApi();
+  let marker: string | undefined = originalMarker;
+  const { api } = podmanRelayApi(fake.api, () => marker);
+  const select = makeRuntimeProvider({ platform: "darwin", env: {}, dockerApi: api });
+  const { engineIdentity } = await Effect.runPromise(select);
+  if (engineIdentity === undefined) throw new Error("Missing original marker");
+  marker = undefined;
+  const { openAgentSocketBridge } = await Effect.runPromise(select);
+  if (openAgentSocketBridge === undefined) throw new Error("Missing agent socket bridge");
+  marker = replacementMarker;
+
+  const result = await Effect.runPromise(
+    Effect.scoped(
+      withTeardownStorage({ providerId: "docker", identity: engineIdentity }, openAgentSocketBridge(input)),
+    ).pipe(Effect.result),
+  );
+
+  expect(fake.requests).toEqual([]);
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "ProviderUnavailableError", operation: "storage-identity" },
+  });
+});
+
+test("relay on a provider selected while offline requires fresh selection after recovery", async () => {
+  let available = false;
+  const writes: string[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const path = new URL(request.url).pathname;
+      if (request.method !== "GET") writes.push(path);
+      if (path.endsWith("/info"))
+        return available ? Response.json({ BuildahVersion: "1.44.0" }) : new Response(null, { status: 503 });
+      return new Response(null, { status: 404 });
+    },
+  });
+  try {
+    const select = makeRuntimeProvider({
+      platform: "darwin",
+      env: {},
+      dockerHost: `tcp://${server.hostname}:${server.port}`,
+    });
+    const provider = await Effect.runPromise(select);
+    const bridge = provider.openAgentSocketBridge;
+    if (bridge === undefined) throw new Error("Missing agent socket bridge");
+
+    available = true;
+    const result = await Effect.runPromise(Effect.scoped(bridge(input)).pipe(Effect.result));
+
+    expect(writes).toEqual([]);
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "ProviderUnavailableError", operation: "select" },
+    });
+    const fresh = (await Effect.runPromise(select)).openAgentSocketBridge;
+    if (fresh === undefined) throw new Error("Missing agent socket bridge");
+    expect(await Effect.runPromise(Effect.scoped(fresh(input)).pipe(Effect.result))).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "ProviderUnavailableError", operation: "storage-identity" },
+    });
+    expect(writes).toEqual([]);
+  } finally {
+    await server.stop(true);
+  }
 });

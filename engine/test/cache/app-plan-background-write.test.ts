@@ -6,8 +6,8 @@ import { CacheError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, type CurrentExecutableAppPlan, ProviderId } from "@lando/sdk/schema";
 import { CacheService } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeExecutableAppPlanFixture, planWithCapabilities } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Context, Deferred, Effect, Exit, Layer, ManagedRuntime, Scope } from "effect";
+import { PrivateFileAccessError, PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Context, Deferred, Effect, Exit, Layer, Logger, ManagedRuntime, References, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { readCachedAppPlan } from "../../src/cache/app-plan.ts";
 import { AppPlanCacheWriter, publishAppPlanCache } from "../../src/cache/app-plan-writer.ts";
@@ -170,6 +170,63 @@ test.each([
     }).pipe(Effect.provide(TestClock.layer())),
   );
 });
+
+const helperTimeout = new CacheError({
+  message: "Cache file is not writable.",
+  key: "plan.bin",
+  path: "plan.bin",
+  cause: new PrivateFileAccessError("plan.bin", new DOMException("No answer.", "TimeoutError")),
+  remediation: "Retry.",
+});
+
+test.each([
+  ["never answers", Effect.never, "Stopped waiting for the app plan cache write"],
+  ["times out", Effect.fail(helperTimeout), "helper did not answer in time"],
+] as const)(
+  "a permissions helper that %s holds a finished command for two seconds at most and is logged",
+  async (_, writeAtomic, expected) => {
+    const messages: string[] = [];
+    const logger = Logger.make(({ message }) => {
+      messages.push(String(message));
+    });
+    const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
+      id: AppId.make("stalled"),
+      name: "stalled",
+      slug: "stalled",
+      root: AbsolutePath.make("/stalled"),
+      provider: ProviderId.make("lando"),
+      services: {},
+    });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const scope = yield* Scope.make();
+        const context = yield* Layer.buildWithScope(cacheRuntime, scope);
+        const cache = CacheService.of({
+          ...Context.get(context, CacheService),
+          writeAtomic: () => writeAtomic,
+        });
+        yield* publishAppPlanCache(cache, {
+          cacheRoot: "/cache",
+          appName: "stalled",
+          appRoot: "/stalled",
+          key: "stalled",
+          plan,
+        }).pipe(
+          Effect.provide(context),
+          // Only the command that plans has loggers; the runtime scope closes without them.
+          Effect.provide(Logger.layer([logger])),
+          Effect.provideService(References.MinimumLogLevel, "Debug"),
+        );
+        const closing = yield* Scope.close(scope, Exit.void).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* TestClock.adjust("2 seconds");
+        expect(closing.pollUnsafe()).toEqual(Exit.void);
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    expect(messages).toEqual([expect.stringContaining(expected)]);
+  },
+);
 
 test("planning without the runtime writer still writes the cache inline", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-inline-plan-")));

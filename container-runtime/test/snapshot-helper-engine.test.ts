@@ -177,17 +177,17 @@ test.each([
   ["replacement", "publish", false],
   ["replacement", "publish", true],
   ["replacement", "dispose", false],
-  ["transient /info failure", "publish", false],
-  ["transient /info failure", "publish", true],
-  ["transient /info failure", "dispose", false],
-  ["broken /info read", "publish", false],
+  ["transient marker lookup failure", "publish", false],
+  ["transient marker lookup failure", "publish", true],
+  ["transient marker lookup failure", "dispose", false],
+  ["broken marker lookup", "publish", false],
   ["bad inspection", "dispose", false],
 ] as const)(
   "a %s after zero %s exit preserves the recovery diagnosis (interrupted: %s)",
   async (scenario, phase, interrupted) => {
     const { plane, engine, change, changed, foreign } = coldPlane();
     const controller = new AbortController();
-    const ProbeError = scenario === "broken /info read" ? ProviderInternalError : ProviderUnavailableError;
+    const ProbeError = scenario === "broken marker lookup" ? ProviderInternalError : ProviderUnavailableError;
     const probe = new ProbeError({
       providerId: "lando",
       operation: "podman-api",
@@ -199,7 +199,7 @@ test.each([
       if (classifyVolumeArchiveCommand(history.at(-1)?.config.Cmd ?? []).kind !== phase) return;
       if (scenario === "replacement") change();
       else if (scenario === "bad inspection") engine.fail("container.inspect", { status: 200, body: "{}" });
-      else engine.fail("engine.info", probe);
+      else engine.fail("storage.identity", probe);
       if (interrupted) controller.abort();
     });
     let commits = 0;

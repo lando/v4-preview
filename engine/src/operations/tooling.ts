@@ -36,6 +36,7 @@ import type { PrivateFileAccessService } from "@lando/state-store/private-file-a
 import { Effect, Option, Result } from "effect";
 import { resolveAgentEnvForwardAllowlist } from "../config/agent-env-policy.ts";
 import { readRouterDefaultDomain } from "../config/router-default-domain.ts";
+import { preflightEnvironment } from "../execution/environment-preflight.ts";
 import {
   type ResolvedAppTarget,
   loadUserLandofile,
@@ -112,6 +113,7 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
   options: RunToolingOptions,
   target?: ResolvedAppTarget,
 ): Effect.fn.Return<RunToolingResult, RunToolingError, RunToolingServices> {
+  yield* preflightEnvironment(options.env);
   const landofileService = yield* LandofileService;
 
   // One authored snapshot per invocation: an applied-only handle replaces this with the

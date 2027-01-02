@@ -135,11 +135,11 @@
         "effect": "catalog:",
         "jsonc-parser": "3.3.1",
         "semver": "^7.8.6",
+        "yaml": "2.9.1",
       },
       "devDependencies": {
         "@lando/service-lando": "workspace:*",
         "@types/semver": "^7.8.0",
-        "yaml": "2.9.1",
       },
     },
     "git": {
@@ -148,6 +148,7 @@
       "dependencies": {
         "@lando/redaction": "workspace:*",
         "@lando/sdk": "workspace:*",
+        "@lando/state-store": "workspace:*",
         "effect": "catalog:",
         "isomorphic-git": "1.44.20",
       },
@@ -473,6 +474,7 @@
         "@lando/sdk": "workspace:*",
         "@lando/state-store": "workspace:*",
         "effect": "catalog:",
+        "jsonc-parser": "3.3.1",
       },
     },
     "state-store": {

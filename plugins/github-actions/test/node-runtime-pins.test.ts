@@ -4,6 +4,7 @@ import { join, resolve, sep } from "node:path";
 import { Effect } from "effect";
 import {
   buildDownloadRequest,
+  selectCachedNodeArchive,
   selectNodeRuntime,
   selectRunnerArchive,
   validateDownloadResult,
@@ -18,12 +19,28 @@ const download = {
 const failed = <A>(effect: Effect.Effect<A, { readonly reason: string }>) =>
   Effect.runSync(Effect.flip(effect));
 
+const cachedReceipt = (input: unknown) => {
+  const { artifact } = Effect.runSync(selectNodeRuntime(input));
+  return {
+    kind: "file" as const,
+    url: artifact.url,
+    path: join(download.directory, artifact.filename),
+    sha256: artifact.sha256,
+    sizeBytes: artifact.sizeBytes,
+    fromCache: true,
+  };
+};
+
 describe("private Node runtime pins", () => {
   test("selects each exact runtime, architecture and source with the matching archive and member", () => {
     for (const runtime of ["node20", "node24"] as const) {
       for (const arch of ["x64", "arm64"] as const) {
         for (const source of ["nodejs", "runner-externals"] as const) {
-          const selected = Effect.runSync(selectNodeRuntime({ ...options, runtime, arch, source }));
+          const input = { ...options, runtime, arch, source };
+          const selected = Effect.runSync(selectNodeRuntime(input));
+          expect(
+            Effect.runSync(selectCachedNodeArchive(input, download.directory, cachedReceipt(input))),
+          ).toEqual(selected);
           expect(selected.runtime.runtime).toBe(runtime);
           expect(selected.runtime.arch).toBe(arch);
           expect(selected.runtime.source).toBe(source);
@@ -133,15 +150,7 @@ describe("private Node runtime pins", () => {
   });
 
   test("checks structural consistency of a trusted host DownloadResult, including offline cache misses", () => {
-    const { artifact } = Effect.runSync(selectNodeRuntime(options));
-    const receipt = {
-      url: artifact.url,
-      kind: "file" as const,
-      path: join(download.directory, download.artifactId),
-      sha256: artifact.sha256,
-      sizeBytes: artifact.sizeBytes,
-      fromCache: true,
-    };
+    const receipt = cachedReceipt(options);
     expect(Effect.runSync(validateDownloadResult(download, receipt))).toEqual(receipt);
     expect(failed(validateDownloadResult(download, undefined)).reason).toBe("offline-artifact-missing");
     for (const patch of [
@@ -161,4 +170,23 @@ describe("private Node runtime pins", () => {
       "artifact-missing",
     );
   });
+});
+
+test("selects pinned Node archives only with matching trusted offline receipts", () => {
+  const { directory } = download;
+  const alternateSource = { ...options, source: "runner-externals" };
+  const alternateArch = { ...options, arch: "arm64" };
+  expect(failed(selectCachedNodeArchive(options, directory, undefined)).reason).toBe(
+    "offline-artifact-missing",
+  );
+  for (const receipt of [
+    cachedReceipt({ ...options, runtime: "node24" }),
+    cachedReceipt(alternateSource),
+    cachedReceipt(alternateArch),
+    { ...cachedReceipt(options), fromCache: false },
+  ]) {
+    expect(failed(selectCachedNodeArchive(options, directory, receipt)).reason).toBe(
+      "download-receipt-mismatch",
+    );
+  }
 });

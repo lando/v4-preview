@@ -6,7 +6,7 @@ import { dataHelperImage, makeProviderDataPlane } from "../src/data-plane.ts";
 import { DATA_HELPER_ROLE, PROVIDER_LABEL, ROLE_LABEL } from "../src/labels.ts";
 import { encodeUstarHeader, endOfArchive } from "../src/tar.ts";
 import { VOLUME_ARCHIVE_SWAP_HELD_EXIT } from "../src/volume-archive.ts";
-import { FakeEngine } from "./support/fake-engine.ts";
+import { FakeEngine, fakeEngineIdentity } from "./support/fake-engine.ts";
 
 const volume = { app: AppId.make("app"), store: "data" };
 const archive = Buffer.concat([
@@ -58,6 +58,7 @@ const run = async (
         expectedTargetGeneration: "gen-1",
         snapshot: {
           provider: ProviderId.make("lando"),
+          engine: fakeEngineIdentity,
           id: "saved",
           format: "native",
           digest: image.Id,

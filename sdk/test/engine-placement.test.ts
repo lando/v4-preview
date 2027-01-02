@@ -4,8 +4,10 @@ import {
   engineEndpointDisplay,
   enginePlacementMismatch,
   matchesEnginePlacement,
+  observeEnginePlacement,
 } from "@lando/sdk/engine-placement";
 import { AbsolutePath, AppId, type EngineIdentity, ProviderId } from "@lando/sdk/schema";
+import { Effect } from "effect";
 
 const identity = (fingerprint: string, endpoint: string): EngineIdentity => ({ fingerprint, endpoint });
 
@@ -46,6 +48,108 @@ test("named-pipe spellings of one socket compare equal", () => {
     ),
   ).toBe(true);
 });
+
+test("a Podman storage marker follows the store, never the socket", () => {
+  const marker = identity(`podman-storage-v1:${"a".repeat(64)}`, "unix:///initial.sock");
+  expect(matchesEnginePlacement(marker, { ...marker, endpoint: "unix:///alias.sock" })).toBe(true);
+  expect(
+    matchesEnginePlacement(marker, { ...marker, fingerprint: `podman-storage-v1:${"b".repeat(64)}` }),
+  ).toBe(false);
+  expect(matchesEnginePlacement(marker, { ...marker, fingerprint: "legacy" })).toBe(false);
+});
+
+test("Podman placement rejects a missing current marker and a missing recorded marker", () => {
+  const marker = identity(`podman-storage-v1:${"a".repeat(64)}`, "unix:///podman.sock");
+  expect(
+    enginePlacementMismatch({
+      provider: { id: "docker" },
+      kind: "user",
+      records: [record("docker", "/apps/one", marker)],
+    })?._tag,
+  ).toBe("AppPlacementError");
+  expect(
+    enginePlacementMismatch({
+      provider: { id: "docker", engineIdentity: marker },
+      kind: "user",
+      records: [record("docker", "/apps/one", undefined)],
+    })?._tag,
+  ).toBe("AppPlacementError");
+});
+
+test("placement observes the matching Podman record instead of trusting cached identity", async () => {
+  const marker = identity(`podman-storage-v1:${"a".repeat(64)}`, "unix:///podman.sock");
+  const replacement = identity(`podman-storage-v1:${"b".repeat(64)}`, marker.endpoint);
+  const provider = {
+    id: "docker",
+    engineIdentity: marker,
+    readEngineIdentity: Effect.succeed(replacement),
+  };
+  const refusal = await Effect.runPromise(
+    observeEnginePlacement({
+      provider,
+      kind: "user",
+      records: [record("docker", "/apps/one", marker)],
+    }),
+  );
+  expect(refusal?._tag).toBe("AppPlacementError");
+  const absent = await Effect.runPromise(
+    observeEnginePlacement({
+      provider: { ...provider, readEngineIdentity: Effect.die("contacted an unrelated provider") },
+      kind: "user",
+      records: [record("podman", "/apps/one", marker)],
+    }),
+  );
+  expect(absent).toBeUndefined();
+});
+
+test.each([
+  { id: "lando", readEngineIdentity: Effect.succeed(undefined) },
+  { id: "docker", engineIdentity: identity("docker-daemon-id", "unix:///docker.sock") },
+] as const)(
+  "a $id provider without a Podman marker does not suggest retiring a bound record",
+  async (provider) => {
+    const marker = identity(`podman-storage-v1:${"a".repeat(64)}`, "unix:///podman.sock");
+    const refusal = await Effect.runPromise(
+      observeEnginePlacement({
+        provider,
+        kind: "user",
+        records: [record(provider.id, "/apps/one", marker)],
+      }),
+    );
+
+    expect(refusal?._tag).toBe("AppPlacementError");
+    expect(refusal?.remediation).not.toContain("lando destroy");
+  },
+);
+
+test.each(["owning", "foreign", "missing", "unbound"] as const)(
+  "an authorized idle runtime must prove the %s store after preparation",
+  async (store) => {
+    const marker = identity(`podman-storage-v1:${"a".repeat(64)}`, "unix:///podman.sock");
+    const foreign = identity(`podman-storage-v1:${"b".repeat(64)}`, marker.endpoint);
+    let prepared = false;
+    const refusal = await Effect.runPromise(
+      observeEnginePlacement({
+        provider: {
+          id: "lando",
+          readEngineIdentity: Effect.sync(() => {
+            if (!prepared || store === "missing") return undefined;
+            return store === "owning" ? marker : foreign;
+          }),
+          getStatus: Effect.succeed({ state: "idle" }),
+        },
+        kind: "user",
+        records: [record("lando", "/apps/one", store === "unbound" ? undefined : marker)],
+        prepareIdle: Effect.sync(() => {
+          prepared = true;
+        }),
+      }),
+    );
+
+    expect(prepared).toBe(store !== "unbound");
+    expect(refusal?._tag).toBe(store === "owning" ? undefined : "AppPlacementError");
+  },
+);
 
 test("a refusal names the redacted endpoints and never the secret prefix", () => {
   const recorded = identity("first", "tcp://user:password@dev:2375/secret-prefix");

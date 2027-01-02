@@ -7,18 +7,13 @@
  * input error on `appPath`; a selected owner that failed to load keeps its own tagged error.
  */
 import { ConfirmationPrompt } from "@lando/engine/operations/confirmation-prompt";
-import type { OperationDiscovery } from "@lando/landofile/operation-discovery";
+import { type OperationDiscovery, withAppDiscovery } from "@lando/landofile/operation-discovery";
 import { failureOutcomeFromCause, normalizeDefect } from "@lando/sdk/command-result";
 import { McpToolInputError, type McpToolNotAllowedError } from "@lando/sdk/errors";
 import { CommandStop, type CommandStopShape, HostEnvironment, RuntimeCwd } from "@lando/sdk/services";
 import { Cause, Context, Effect, Scope, type Semaphore } from "effect";
 
-import type {
-  McpAppGeneration,
-  McpAppGenerationFailure,
-  McpAppGenerationsShape,
-  McpGenerationCommand,
-} from "./apps";
+import type { McpAppGeneration, McpAppGenerationsShape, McpGenerationCommand } from "./apps";
 import {
   type McpAllowPolicy,
   type McpOwnershipFacts,
@@ -32,7 +27,7 @@ import { mcpToolNotAllowedError } from "./dispatch-outcome";
 import { makeNestedExecute } from "./execute";
 import type { McpCommandExecutorShape } from "./port";
 import type { makeStreamFrameSink } from "./progress";
-import type { McpCommandEntry } from "./registry";
+import type { McpRuntimeConfigShape } from "./service";
 import type { McpToolPublication, makeSessionCatalog } from "./session-catalog";
 
 export interface McpCallTarget {
@@ -56,9 +51,9 @@ export interface McpCallTarget {
 
 export interface McpCallSelectionDeps {
   readonly apps: McpAppGenerationsShape;
+  readonly toolingCatalog?: McpRuntimeConfigShape["toolingCatalog"];
   readonly catalog: Effect.Success<ReturnType<typeof makeSessionCatalog>>;
   readonly policy: McpAllowPolicy;
-  readonly sessionOwners: ReadonlyMap<string, Extract<McpCommandEntry, { readonly kind: "command" }>>;
   readonly deps: Pick<McpDispatchDeps, "effective" | "allowlistSource">;
   readonly executor: McpCommandExecutorShape;
   readonly permits: Semaphore.Semaphore;
@@ -84,10 +79,8 @@ export const selectCallOwner = Effect.fnUntraced(function* (
   const { toolId } = call;
   // No owner of a denied or never-allowed id can run, so its app is never built.
   // Owners follow the dispatch precedence for canonical ids, exactly as tools/list does.
-  const knownOwner = selectMcpOwners<McpCommandEntry>(
-    [session.sessionOwners.get(toolId), session.catalog.toolingOwner(toolId)],
-    session.catalog.ownership(),
-  )[0];
+  const initial = session.catalog.owners();
+  const knownOwner = initial.sessionOwner(toolId);
   let authorizable: boolean;
   switch (knownOwner?.kind) {
     case "tooling":
@@ -108,18 +101,43 @@ export const selectCallOwner = Effect.fnUntraced(function* (
       ? session.apps.appNeutral
       : undefined;
   const lease: Effect.Effect<
-    { readonly generation: McpAppGeneration; readonly publication?: McpToolPublication },
-    McpAppGenerationFailure,
+    {
+      readonly generation: McpAppGeneration;
+      readonly owners: typeof initial;
+      readonly publication: McpToolPublication | undefined;
+    },
+    unknown,
     OperationDiscovery
   > =
     appNeutral === undefined
       ? session.catalog.refresh(
-          Effect.map(Scope.provide(session.apps.acquire(call.cwd), call.scope), (generation) => ({
-            generation,
-          })),
+          Effect.gen(function* () {
+            const read =
+              knownOwner?.kind === "tooling" || (knownOwner === undefined && toolId.startsWith("app:"))
+                ? session.toolingCatalog
+                : undefined;
+            // Release the session lease before acquiring a different app: a shared
+            // plugin reload may need to drain the other generation.
+            const sessionTooling =
+              read !== undefined && call.cwd !== call.sessionCwd
+                ? yield* Effect.scoped(
+                    withAppDiscovery(
+                      call.sessionCwd,
+                      Effect.flatMap(session.apps.acquire(call.sessionCwd), (session) =>
+                        Effect.map(read(session), (tooling) => ({ session, tooling })),
+                      ),
+                    ),
+                  )
+                : undefined;
+            const generation = yield* Scope.provide(session.apps.acquire(call.cwd), call.scope);
+            if (read === undefined) return { generation };
+            return { generation, ...(sessionTooling ?? { tooling: yield* read(generation) }) };
+          }),
         )
       : Effect.map(Scope.provide(appNeutral(call.cwd), call.scope), (generation) => ({
           generation,
+          owners: initial,
+          publication: undefined,
         }));
   const leased = yield* Effect.exit(lease);
 
@@ -131,13 +149,10 @@ export const selectCallOwner = Effect.fnUntraced(function* (
       outcome: failureOutcomeFromCause(leased.cause, normalizeDefect),
     };
   }
-  const { generation, publication } = leased.value;
+  const { generation, publication, owners } = leased.value;
   if (publication !== undefined) call.published(generation.key, publication);
-  const ownership = session.catalog.ownership();
-  const sessionOwner = selectMcpOwners<McpCommandEntry>(
-    [session.sessionOwners.get(toolId), session.catalog.toolingOwner(toolId)],
-    ownership,
-  )[0];
+  const { ownership } = owners;
+  const sessionOwner = owners.sessionOwner(toolId);
   const owner =
     sessionOwner === undefined
       ? pluginOwner(generation, toolId, ownership)

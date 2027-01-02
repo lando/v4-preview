@@ -18,7 +18,7 @@ import { Cause, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect";
 import type { EngineHttpRequest } from "../src/engine-api.ts";
 import { volumeInUseRemediation } from "../src/ephemeral-data-helpers.ts";
 import { echoHelperPull } from "./helper-pull-support.ts";
-import { FakeEngine } from "./support/fake-engine.ts";
+import { FakeEngine, fakeEngineIdentity } from "./support/fake-engine.ts";
 
 const passthroughRedactor = {
   redactString: (value: string) => value,
@@ -45,6 +45,7 @@ const adoptedOwnerRoot = AbsolutePath.make("/canonical/app");
 const snapshotDigest = `sha256:${"c".repeat(64)}`;
 const removableSnapshot = {
   provider: "test",
+  engine: fakeEngineIdentity,
   id: "SNAP/name",
   digest: snapshotDigest,
   sizeBytes: 1,
@@ -1142,6 +1143,7 @@ describe("provider data plane", () => {
         provider.restoreVolume({
           snapshot: {
             provider: ProviderId.make("test"),
+            engine: fakeEngineIdentity,
             id: "snap",
             digest: snapshotDigest,
             sizeBytes: 0,
@@ -1521,6 +1523,7 @@ describe("provider data plane", () => {
         provider.restoreVolume({
           snapshot: {
             provider: ProviderId.make("test"),
+            engine: fakeEngineIdentity,
             id: "snapshot",
             digest: snapshotDigest,
             sizeBytes: bytes("snapshot").byteLength,

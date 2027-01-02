@@ -1,7 +1,7 @@
-import { sourceImagePull } from "@lando/container-runtime/image-ensure";
+import { imageLookup, sourceImagePull } from "@lando/container-runtime/image-ensure";
 import { finishInterruptedPublication } from "@lando/container-runtime/interrupted-publication";
 import { resolveInvocationDirectory } from "@lando/paths/host-directory";
-import { enginePlacementMismatch } from "@lando/sdk/engine-placement";
+import { observeEnginePlacement } from "@lando/sdk/engine-placement";
 import {
   CommandConfirmationError,
   FileIoError,
@@ -12,6 +12,7 @@ import type { SnapshotParticipantTarget } from "@lando/sdk/plugins";
 import {
   AbsolutePath,
   AppId,
+  type AppliedAppPlan,
   PortablePath,
   type ServiceDataVersion,
   ServiceName,
@@ -59,20 +60,31 @@ const ADDRESS_ONLY_ACTIONS = new Set<DbCommandInput["action"]>(["restore", "snap
 const imageDataVersion = (
   provider: RuntimeProviderShape,
   service: ServicePlan,
-  lastRan: ServicePlan | undefined,
+  applied: AppliedAppPlan | undefined,
   policy: "missing" | "never",
 ): Effect.Effect<ServiceDataVersion | undefined, UnreadImage> => {
   const { artifact, dataVersion } = service;
   if (dataVersion?.series === undefined || artifact === undefined) return Effect.succeed(dataVersion);
   const { series } = dataVersion;
   const built = artifact.kind === "build";
+  const lastRan = applied?.services[service.name];
   const known = built ? lastRan?.dataVersion?.series?.image : undefined;
   if (known !== undefined) return Effect.succeed({ ...dataVersion, series: { ...series, image: known } });
   const image = built ? lastRan?.artifact : artifact;
   if (series.imageVersion === undefined || image?.kind !== "ref") return Effect.succeed(dataVersion);
   const { ref } = image;
+  if (policy === "never") {
+    // Catalog output can use an already reachable local image, but must not wake the runtime.
+    return observeEnginePlacement({ provider, kind: "user", records: [applied] }).pipe(
+      Effect.flatMap((mismatch) =>
+        mismatch === undefined ? provider.findArtifact(imageLookup(service, ref)) : Effect.succeed(undefined),
+      ),
+      Effect.map((read) => (read === undefined ? dataVersion : stampDataVersionImage(dataVersion, read))),
+      Effect.catch(() => Effect.succeed(dataVersion)),
+    );
+  }
   // Only a build makes its image, so there is nothing to download.
-  const pull = built || service.pullPolicy === "never" || policy === "never" ? "never" : "missing";
+  const pull = built || service.pullPolicy === "never" ? "never" : "missing";
   return provider.pullArtifact(sourceImagePull(service, ref, pull)).pipe(
     Effect.map((read) => stampDataVersionImage(dataVersion, read)),
     Effect.catch((cause) =>
@@ -200,10 +212,21 @@ const runCommand = Effect.fn("Sql.runDbCommand")(function* (
   }
 
   const provider = participant?.provider ?? (yield* registry.select(activePlan));
-  if (applied !== undefined) {
+  // Retention is catalog-scoped. DataMover verifies each native snapshot's own engine on removal.
+  if (applied !== undefined && input.action !== "snapshots" && input.action !== "prune") {
     // The applied plan names the engine that holds the database. A different engine answers
     // "no such container", which must never pass for an absent one.
-    const mismatch = enginePlacementMismatch({ provider, kind: "user", records: [applied] });
+    const prepareIdle =
+      input.action === "restore" ||
+      input.action === "snapshot" ||
+      (target.kind === "file" &&
+        (input.action === "import" || input.action === "reset" || input.action === "export"));
+    const mismatch = yield* observeEnginePlacement({
+      provider,
+      kind: "user",
+      records: [applied],
+      prepareIdle: prepareIdle ? provider.ensureReady : undefined,
+    });
     if (mismatch !== undefined) return yield* Effect.fail(mismatch);
   }
   const desiredPlan =
@@ -244,7 +267,7 @@ const runCommand = Effect.fn("Sql.runDbCommand")(function* (
                   const selected = desired?.services[name];
                   return selected === undefined
                     ? Effect.succeed(undefined)
-                    : imageDataVersion(provider, selected, applied?.services[name], policy);
+                    : imageDataVersion(provider, selected, applied, policy);
                 }),
               ),
             desiredImageRef: (service: string) =>
@@ -283,10 +306,11 @@ const runCommand = Effect.fn("Sql.runDbCommand")(function* (
                 return exact.length === 1 ? exact[0] : undefined;
               }),
             ),
-      inspectSource: (target) => {
-        const mismatch = enginePlacementMismatch({ provider, kind: "user", records: [target.plan] });
-        return mismatch === undefined ? provider.inspect(target) : Effect.fail(mismatch);
-      },
+      inspectSource: Effect.fnUntraced(function* (target) {
+        const mismatch = yield* observeEnginePlacement({ provider, kind: "user", records: [target.plan] });
+        if (mismatch !== undefined) return yield* Effect.fail(mismatch);
+        return yield* provider.inspect(target);
+      }),
       execSource: (source) => providerSqlExec(provider, source),
       canonicalizeSourcePath: (path) =>
         Effect.tryPromise({

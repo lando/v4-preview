@@ -25,7 +25,7 @@ import { ownerOnlyFileAccess } from "../private-file-access.ts";
 const forbidden = (operation: string) => Effect.die(new Error(`Unexpected observer IO: ${operation}`));
 
 /** Real event dispatch with in-memory plugin services; app acquisition is forbidden. */
-export const subscriberRuntime = (modules: ReadonlyArray<LandoPluginModule>) =>
+export const subscriberRuntime = (modules: ReadonlyArray<LandoPluginModule>, paths = makeLandoPaths()) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const managedFiles = yield* makeTestManagedFileStore();
@@ -54,7 +54,7 @@ export const subscriberRuntime = (modules: ReadonlyArray<LandoPluginModule>) =>
         }),
         Layer.succeed(ManagedFileService, managedFiles.service),
         Layer.succeed(StateStore, makeTestStateStore().service),
-        Layer.succeed(PathsService, makeLandoPaths()),
+        Layer.succeed(PathsService, paths),
         Layer.succeed(HttpClient.HttpClient, stubHttpClient()),
       );
       return subscriberLayer(ownerOnlyFileAccess, modules, ["meta:version", "app:start"]).pipe(

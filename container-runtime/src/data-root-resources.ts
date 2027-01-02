@@ -6,6 +6,7 @@ import {
   LANDO_DATA_ROOT_LABEL,
 } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
+import { isReservedVolume } from "./app-volume-reservation.ts";
 import { removeRuntimeContainer } from "./container-removal.ts";
 import {
   type EngineHttpApi,
@@ -80,7 +81,12 @@ const unavailable = (ctx: ProviderErrorContext, operation: string) =>
     remediation: ctx.remediation,
   });
 
-export const makeDataRootResources = (api: Pick<EngineHttpApi, "request">, ctx: ProviderErrorContext) => {
+export const makeDataRootResources = (
+  api: Pick<EngineHttpApi, "request">,
+  ctx: ProviderErrorContext,
+  podman = false,
+) => {
+  const reservation = { api, providerId: ctx.providerId, podman };
   const send = (
     input: EngineHttpRequest,
   ): Effect.Effect<EngineHttpResponse, ProviderUnavailableError | ProviderInternalError> =>
@@ -160,6 +166,7 @@ export const makeDataRootResources = (api: Pick<EngineHttpApi, "request">, ctx: 
         for (const row of body.Volumes ?? []) {
           const dataRoot = row.Labels?.[LANDO_DATA_ROOT_LABEL];
           if (dataRoot === undefined || dataRoot.length === 0) continue;
+          if (yield* isReservedVolume(reservation, row.Name)) continue;
           resources.push({
             kind: "volume",
             id: row.Name,
@@ -212,6 +219,7 @@ export const makeDataRootResources = (api: Pick<EngineHttpApi, "request">, ctx: 
   ): Effect.Effect<DataRootResourceRemoval, ProviderUnavailableError | ProviderInternalError> =>
     Effect.gen(function* () {
       if (api.request === undefined) return yield* Effect.fail(unavailable(ctx, REMOVE_OPERATION));
+      if (resource.kind === "volume" && (yield* isReservedVolume(reservation, resource.id))) return "changed";
       const inspected = yield* inspect(resource);
       if (typeof inspected === "string") return inspected;
       if (!(yield* stillOrphaned)) return "changed";

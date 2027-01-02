@@ -17,7 +17,7 @@ import {
 } from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
-import { makeRuntimeProvider } from "./provider-fixture.ts";
+import { makeRuntimeProvider, podmanMarkerResponse } from "./provider-fixture.ts";
 
 const providerId = ProviderId.make("podman");
 const appId = AppId.make("mailpit-app");
@@ -73,6 +73,8 @@ const makeFakeApi = (options: FakeApiOptions = {}) => {
     request: (request: EngineHttpRequest) => {
       requests.push(`${request.method} ${request.path}`);
       const responseFor = (): EngineHttpResponse => {
+        if (request.method === "GET" && request.path === "/volumes/lando-storage-identity-v1")
+          return podmanMarkerResponse();
         if (request.path.startsWith("/containers/json?")) return { status: 200, body: "[]" };
         if (request.method === "GET" && request.path.startsWith("/networks/"))
           return { status: 404, body: "" };
@@ -169,6 +171,7 @@ describe("provider-podman apply image pull", () => {
         }),
       );
       // When
+      fake.requests.length = 0;
       const artifact = await Effect.runPromise(provider.pullArtifact({ ref, policy }));
       // Then
       expect(artifact).toEqual({ providerId, ref, digest: `sha256:${"a".repeat(64)}` });
@@ -251,9 +254,7 @@ describe("provider-podman apply image pull", () => {
 
     await apply(plan, fake.api);
 
-    const inspect = fake.requests.findIndex(
-      (entry) => entry === `GET /libpod/images/${encodeURIComponent(mailpitRef)}/json`,
-    );
+    const inspect = fake.requests.indexOf(`GET /libpod/images/${encodeURIComponent(mailpitRef)}/json`);
     const pull = fake.requests.findIndex((entry) =>
       entry.startsWith(`POST ${buildImagePullRequest(mailpitRef, libpodPullDialect).path}`),
     );

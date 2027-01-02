@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { EngineHttpRequest } from "@lando/container-runtime/engine-api";
 import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-knobs";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
@@ -21,6 +22,7 @@ import { AbsolutePath, ProviderCapabilities } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { Effect, Exit } from "effect";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
+import { podmanMarkerResponse } from "./provider-fixture.ts";
 
 const UNDECLARED_COMPOSE_CAPABILITY_FIELDS = [
   "composePreservedPaths",
@@ -72,7 +74,10 @@ describe("provider-lando capabilities", () => {
     );
     const podmanApi = {
       ...podmanApiForArch("x64"),
-      request: () => Effect.die("Capability introspection must not prepare targets"),
+      request: ({ method, path }: EngineHttpRequest) =>
+        method === "GET" && path === "/volumes/lando-storage-identity-v1"
+          ? Effect.succeed({ status: 404, body: "" })
+          : Effect.die("Capability introspection must not prepare targets"),
     };
     const base = { platform: "win32" as const, providerSocketPath: "managed", appliedPlanState, podmanApi };
     const eligible = await resolveRuntimeProvider(base);
@@ -312,7 +317,7 @@ describe("provider-lando capabilities", () => {
     expect(runtimeProvider.capabilities.hostProxy).toBeUndefined();
   });
 
-  test("managed capability resolution leaves identity unknown before and after status observes the socket", async () => {
+  test("managed capability resolution leaves storage identity to the on-demand read", async () => {
     const runtimeDir = await mkdtemp(join(tmpdir(), "lando-managed-identity-"));
     try {
       const calls: string[] = [];
@@ -349,6 +354,11 @@ describe("provider-lando capabilities", () => {
             ping: Effect.sync(() => {
               calls.push("ping");
             }),
+            request: ({ method, path }: EngineHttpRequest) =>
+              Effect.sync(() => {
+                calls.push(`${method} ${path}`);
+                return podmanMarkerResponse();
+              }),
           };
         },
       } as const;
@@ -382,14 +392,20 @@ describe("provider-lando capabilities", () => {
       });
       expect(reselected.engineIdentity).toBeUndefined();
       expect(calls).toEqual(["first-engine", "replacement-engine"]);
+
+      const readIdentity = reselected.readEngineIdentity;
+      if (readIdentity === undefined) throw new Error("Missing readEngineIdentity");
+      expect(await Effect.runPromise(readIdentity)).toMatchObject({ endpoint: providerSocketPath });
+      expect(calls).toEqual(["first-engine", "replacement-engine", "GET /volumes/lando-storage-identity-v1"]);
     } finally {
       await rm(runtimeDir, { recursive: true, force: true });
     }
   });
 
-  test("uses the existing capability observation for an explicit external endpoint's identity", async () => {
+  test("identifies an explicit external endpoint by its marker, not hostname or graph root", async () => {
     const socketPath = "/tmp/lando-external-podman.sock";
     let hostname = "first-engine";
+    let markerUuid = "c58cacbb-4dbe-4f0b-bd86-8dc9bf9a390c";
     const calls: string[] = [];
     const options = {
       platform: "linux",
@@ -402,19 +418,38 @@ describe("provider-lando capabilities", () => {
             return { host: { arch: "x86_64", hostname }, store: { graphRoot: "/storage" } };
           }),
           ping: Effect.void,
+          request: ({ method, path }: EngineHttpRequest) =>
+            method === "GET" && path === "/volumes/lando-storage-identity-v1"
+              ? Effect.sync(() => podmanMarkerResponse(markerUuid))
+              : Effect.die("Expected read-only marker lookup"),
         };
       },
     } as const;
 
     const first = await resolveRuntimeProvider(options);
-    expect(first.engineIdentity).toMatchObject({ endpoint: socketPath });
+    const originalIdentity = first.engineIdentity;
+    if (originalIdentity === undefined) throw new Error("Expected marker-backed identity");
+    expect(originalIdentity.endpoint).toBe(socketPath);
     expect(calls).toEqual(["first-engine"]);
 
-    hostname = "replacement-engine";
+    const injected = await resolveRuntimeProvider({
+      platform: "linux",
+      podmanApi: options.podmanApiFactory(socketPath),
+    });
+    expect(injected.engineIdentity).toEqual({
+      endpoint: "unknown endpoint",
+      fingerprint: originalIdentity.fingerprint,
+    });
+
+    hostname = "renamed-engine";
+    const renamed = await resolveRuntimeProvider(options);
+    expect(renamed.engineIdentity).toEqual(first.engineIdentity);
+
+    markerUuid = "32f5a63e-1ffc-40ec-9823-52c4bdb13531";
     const replacement = await resolveRuntimeProvider(options);
     expect(replacement.engineIdentity).toMatchObject({ endpoint: socketPath });
     expect(replacement.engineIdentity?.fingerprint).not.toBe(first.engineIdentity?.fingerprint);
-    expect(calls).toEqual(["first-engine", "replacement-engine"]);
+    expect(calls).toEqual(["first-engine", "first-engine", "renamed-engine", "renamed-engine"]);
   });
 
   test("does not launch a managed runtime while resolving provider capabilities", async () => {

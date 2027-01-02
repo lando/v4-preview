@@ -1,7 +1,7 @@
 import { dirname } from "node:path";
 import { describeConfigKey } from "@lando/engine/config-write/key-schema";
 import { editConfig, mutateConfig } from "@lando/engine/config-write/mutation";
-import { authoredMasking, readConfigValue } from "@lando/engine/config-write/selector";
+import { readConfigValue } from "@lando/engine/config-write/selector";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "@lando/engine/config-write/verbs";
 import type { ValueType } from "@lando/engine/config-write/write-core";
 import { readGlobalLandofile } from "@lando/engine/global-app/catalog";
@@ -56,6 +56,8 @@ export interface GlobalConfigOptions {
   readonly subcommand?: (typeof GLOBAL_CONFIG_SUBCOMMANDS)[number];
   readonly key?: string;
   readonly value?: string;
+  /** The input came from a file or stdin and must not be echoed in diagnostics. */
+  readonly redactValue?: boolean;
   readonly type?: ValueType;
   readonly format?: "json" | "table";
   readonly path?: string;
@@ -100,7 +102,8 @@ export const globalConfigSet = Effect.fn("GlobalConfig.set")(function* (
         message: "`lando global:config set` requires a <key.path> and a <value>.",
         file: filePath,
         issues: [validationIssue([], "Missing key path or value.")],
-        remediation: "Usage: `lando global:config set <key.path> <value> [--type ...]`.",
+        remediation:
+          "Usage: `lando global:config set <key.path> <value> [--type ...]`, or --value-file <path> instead of <value>.",
       }),
     );
   }
@@ -114,14 +117,13 @@ export const globalConfigSet = Effect.fn("GlobalConfig.set")(function* (
         key,
         raw,
         type: options.type,
+        redactValue: options.redactValue,
         dryRun,
-        masking: authoredMasking,
       }),
   );
   return {
     subcommand: "set",
     key,
-    value: outcome.value,
     affectedPaths: outcome.affectedPaths,
     changed: outcome.changed,
     dryRun: outcome.dryRun,
@@ -219,7 +221,6 @@ export const presentGlobalConfigResult = (result: GlobalConfigResult): ConfigPre
         dryRun: "dryRun" in result ? result.dryRun : undefined,
         merged: "merged" in result ? result.merged : undefined,
         editSavedLabel: "global-app Landofile",
-        value: "value" in result ? result.value : undefined,
       }) ?? ""
     );
   }

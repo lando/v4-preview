@@ -745,6 +745,22 @@ export const lowerServiceViews = (
           );
         } else {
           const moved = moveToFrontend(serviceName, name, known);
+          if (
+            moved.frontend.uploadDirs === undefined &&
+            establishedBelow?.recipeId !== undefined &&
+            [...facts].some(
+              ([layer, earlier]) =>
+                landofileLayerRank(layer) < landofileLayerRank(view.targetLayer) &&
+                earlier.recipeId === establishedBelow.recipeId &&
+                Array.isArray(earlier.services.get(serviceName)?.uploadDirs),
+            )
+          )
+            report(
+              "needs-review",
+              ["services", legacyName, "via"],
+              `An earlier file removed services.${serviceName}.uploadDirs before this file added nginx. Converting the files together can carry the recipe's upload folders over to nginx.`,
+              `If the app needs them, copy the recipe's folders to services.${name}.uploadDirs.`,
+            );
           // A merge would apply the removals here, so they sit beside what the author set.
           const { environment, ...own } = services.get(serviceName) ?? {};
           services.set(serviceName, {
@@ -772,6 +788,18 @@ export const lowerServiceViews = (
       if (type === undefined) continue;
       if (type !== recipeType && services.get(name)?.type === undefined)
         services.set(name, { type, ...services.get(name) });
+      if (
+        typeId(type) === "compose" &&
+        typeId(recipeType) === "php" &&
+        services.get(name)?.type === type &&
+        below(name).framework !== undefined
+      )
+        report(
+          "needs-review",
+          ["recipe"],
+          `An earlier file defines services.${name} as compose, so the recipe's services.${name}.framework is left out. Converting an image without a type before the recipe can give it this type.`,
+          "If the original service had no type, convert the Lando 3 files together to use the recipe's PHP service.",
+        );
       if (typeId(type) !== typeId(recipeType)) kept.add(name);
       else {
         const held = established.get(name) ?? {};
@@ -902,7 +930,12 @@ export const lowerServiceViews = (
       ...(inherited?.services ?? []),
     ]);
     const unroutable = unroutablePort({ authored: services, external, serviceFacts });
-    const proxy = lowerProxy(doc.proxy, reporting, (name) => unroutable(renames.get(name) ?? name));
+    const proxy = lowerProxy(
+      doc.proxy,
+      reporting,
+      (name) => unroutable(renames.get(name) ?? name),
+      (name) => establishedBelow?.ownRoutes[renames.get(name) ?? name],
+    );
     const converted = new Map(
       [...(recipe?.services.keys() ?? []), ...(inherited?.services.keys() ?? []), ...services.keys()].map(
         (name) => [name, { ...below(name), ...services.get(name) }],
@@ -1283,7 +1316,9 @@ export const lowerServiceViews = (
           "dropped",
           ["proxy", legacyOf(name)],
           `proxy.${legacyOf(name)} names a service this app does not define, so its routes lead nowhere: ${addressesOf(asList(routes))}.`,
-          "If the app needs these routes, add them to the routes of the service that serves them.",
+          name === "appserver" && asList(routes).some((route) => mapping(route).endpoint !== undefined)
+            ? "If a later file defines this service, restore the routes and check services.appserver.port. A MEAN recipe calls it services.api.port and defaults to 80 without the routes."
+            : "If the app needs these routes, add them to the routes of the service that serves them.",
         );
     }
     if (view === finalView && serviceFacts.php?.phpExtensions !== undefined) convertedServices = services;

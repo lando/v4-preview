@@ -15,12 +15,17 @@ import type { TaskTreeController } from "@lando/sdk/task-progress";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option, Result } from "effect";
 import { routeOwnerFromPlan, routeOwnerFromRoot } from "../lifecycle/route-owner.ts";
-import { settleRoutesTask, withdrawOwnerRoutes } from "../lifecycle/route-withdrawal.ts";
+import {
+  type RouteWithdrawalMode,
+  settleRoutesTask,
+  withdrawOwnerRoutes,
+} from "../lifecycle/route-withdrawal.ts";
 import { verifyActiveVolumeCoordination } from "../lifecycle/volume-coordination.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
-import { cleanupHostProxyRunLandoState } from "../subsystems/host-proxy/transport.ts";
-import { terminateOwnedHostProxyWorker } from "../subsystems/host-proxy/worker-ownership.ts";
-import { cleanupAgentRelayState } from "../subsystems/ssh-agent/cleanup.ts";
+import {
+  stopOwnedHostProxyWorker,
+  terminateOwnedHostProxyWorker,
+} from "../subsystems/host-proxy/worker-ownership.ts";
 import { terminateOwnedAgentRelayWorker } from "../subsystems/ssh-agent/worker-state.ts";
 import { UNAVAILABLE_ID } from "../subsystems/unavailable.ts";
 import type { TeardownPlan } from "./destroy-plan.ts";
@@ -84,17 +89,26 @@ export const destroyPlannedProvider = Effect.fn("AppOperation.destroyPlannedProv
 /**
  * Removes an app's host worker state: agent relays, then the host proxy. Each step is best-effort.
  * A `stop` removes sockets, credentials, and worker records but keeps the files and directories the
- * stopped containers bind; `retire` removes everything.
+ * stopped containers bind. `stop-unretained` keeps sessions held by another storage realization;
+ * `retire` also respects those holds but removes the run directory of an unheld session.
  */
 export const cleanupAppWorkers = Effect.fn("AppOperation.cleanupAppWorkers")(function* (
   app: Pick<AppRef, "id" | "root">,
-  intent: "stop" | "retire",
+  intent: "stop" | "stop-unretained" | "retire",
 ) {
+  if (intent === "retire") {
+    yield* cleanupDestroyWorkers([{ ...app, kind: "all" }]);
+    return;
+  }
   const paths = yield* PathsService;
-  const roots = { ...paths.roots, platform: paths.platform };
-  yield* cleanupAgentRelayState(app, roots, "ssh", intent);
-  yield* cleanupAgentRelayState(app, roots, "gpg", intent);
-  yield* cleanupHostProxyRunLandoState(app, roots, intent);
+  const options = {
+    paths: { ...paths.roots, platform: paths.platform },
+    privateFileAccess: yield* PrivateFileAccessService,
+    preserveRetained: intent === "stop-unretained",
+  };
+  for (const kind of ["ssh", "gpg"] as const)
+    yield* terminateOwnedAgentRelayWorker(app, { ...options, kind }, "stop").pipe(Effect.ignore);
+  yield* stopOwnedHostProxyWorker(app, options);
 });
 
 const WORKER_KINDS = ["ssh-agent", "gpg-agent", "host-proxy"] as const satisfies ReadonlyArray<
@@ -135,14 +149,21 @@ export const cleanupDestroyWorkers = Effect.fn("AppOperation.cleanupDestroyWorke
   if (tree !== undefined) yield* tree.startTask("host-proxy");
   const paths = yield* PathsService;
   const privateFileAccess = yield* PrivateFileAccessService;
-  const options = { paths: { ...paths.roots, platform: paths.platform }, privateFileAccess };
+  const options = {
+    paths: { ...paths.roots, platform: paths.platform },
+    privateFileAccess,
+    preserveRetained: true,
+  };
   let changed = false;
   for (const owner of owners) {
     const retained: Array<Exclude<WorkerCleanup["kind"], "all">> = [];
     for (const kind of ["ssh", "gpg"] as const) {
       const worker = `${kind}-agent` as const;
       if (owner.kind !== "all" && owner.kind !== worker) continue;
-      const result = yield* terminateOwnedAgentRelayWorker(owner, { ...options, kind }).pipe(Effect.result);
+      const result = yield* terminateOwnedAgentRelayWorker(owner, {
+        ...options,
+        kind,
+      }).pipe(Effect.result);
       if (Result.isFailure(result)) retained.push(worker);
       else changed ||= result.success;
     }
@@ -172,9 +193,12 @@ export const cleanupDestroyWorkers = Effect.fn("AppOperation.cleanupDestroyWorke
   return { changed, reportedRunDirectories };
 });
 
-/** Destroy withdraws routes for a target, or by canonical root for orphan or inventory evidence. */
+/** Destroy withdraws routes for a target, or by canonical root for orphan or inventory evidence or a recorded root. */
 const destroyWithdrawsRoutes = (teardown: TeardownPlan): boolean =>
-  teardown.target !== undefined || teardown.groups.length > 0 || teardown.inventory.length > 0;
+  teardown.byRoot === "recorded" ||
+  teardown.target !== undefined ||
+  teardown.groups.length > 0 ||
+  teardown.inventory.length > 0;
 
 /** Whether destroy runs the "routes" task; without a selectable router withdrawal only warns. */
 export const destroyRoutesTaskDeclared = (
@@ -182,20 +206,22 @@ export const destroyRoutesTaskDeclared = (
   router: Option.Option<Pick<RouterServiceShape, "id">>,
 ): boolean => destroyWithdrawsRoutes(teardown) && Option.isSome(router) && router.value.id !== UNAVAILABLE_ID;
 
+export const destroyRouteOwner = (teardown: TeardownPlan) =>
+  teardown.target === undefined
+    ? routeOwnerFromRoot(teardown.refs[0]?.id ?? teardown.name, teardown.root)
+    : routeOwnerFromPlan(teardown.target.plan);
+
 export const withdrawDestroyRoutes = Effect.fn("AppOperation.withdrawDestroyRoutes")(function* (
   teardown: TeardownPlan,
   tree: TaskTreeController,
+  mode: RouteWithdrawalMode,
 ) {
-  const target = teardown.target;
   if (!destroyWithdrawsRoutes(teardown)) return;
-  const owner =
-    target === undefined
-      ? routeOwnerFromRoot(teardown.refs[0]?.id ?? teardown.name, teardown.root)
-      : routeOwnerFromPlan(target.plan);
   const declared = Option.isSome(yield* Effect.serviceOption(RouterService));
   if (declared) yield* tree.startTask("routes");
-  const withdrawal = yield* withdrawOwnerRoutes(owner).pipe(
+  const withdrawal = yield* withdrawOwnerRoutes(destroyRouteOwner(teardown), mode).pipe(
     Effect.tapError(() => (declared ? tree.failTask("routes") : Effect.void)),
   );
   if (declared) yield* settleRoutesTask(tree, withdrawal);
+  return withdrawal;
 });

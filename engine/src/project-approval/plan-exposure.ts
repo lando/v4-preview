@@ -14,6 +14,7 @@ import { valueOriginAt } from "@lando/sdk/landofile";
 import {
   AppLifecycleEventName,
   type AppPlan,
+  type AppPlanBase,
   type AppRef,
   type CurrentExecutableAppPlan,
   type EventStepPlan,
@@ -28,6 +29,8 @@ import { eventHasData } from "../planner/event-names.ts";
 import type { KnownEventSetResolution } from "../planner/event-set.ts";
 import { invocationAuthorityForPlan, shownSitesForPlan } from "../planner/invocation-authority.ts";
 import { installedPluginCommands } from "../plugins/contribution-graph.ts";
+import { planAppKind } from "../providers/app-placement.ts";
+import { scratchProjectRoot } from "../scratch-app/identity.ts";
 import type { ResolvedToolingStepLeaf } from "../tooling/step-runner-types.ts";
 import {
   type ApprovalGrant,
@@ -43,11 +46,13 @@ import {
   recheckProjectExposure,
   rememberProjectExposure,
   requireProjectExposures,
+  requireScratchGrants,
   reviewedInput,
 } from "./exposure.ts";
 import { type ExposureInput, exposureGrant } from "./exposure-facts.ts";
 import { retainGeneratedGlobalDefaults } from "./global-defaults.ts";
 import { type HostCode, eventGrant, projectRequest, taskGrant } from "./host-code.ts";
+import { reportApprovals } from "./masking.ts";
 import { findOutsideFiles } from "./outside-files.ts";
 import { CurrentScratchApproval } from "./scratch-approval.ts";
 import { reviewProjectScript } from "./scripts.ts";
@@ -59,7 +64,7 @@ export { STOP_EVENTS } from "./event-reach.ts";
  * paths it names are looked up too. Every link is followed now, so ask again when a step starts.
  */
 export const planHostCode = Effect.fnUntraced(function* (plan: AppPlan, step?: ResolvedEventStep) {
-  const appRoot = String(plan.root);
+  const appRoot = scratchProjectRoot(plan);
   const events = Object.fromEntries(
     Object.entries(plan.events ?? {}).map(([name, steps]) => [
       name,
@@ -92,7 +97,8 @@ export const planHostCode = Effect.fnUntraced(function* (plan: AppPlan, step?: R
   );
   const pluginCommands = yield* installedPluginCommands;
   const taskSource = toolingSourceResolverForPlan(plan);
-  const declared = reviewedInput(plan)?.landofile;
+  const reviewed = reviewedInput(plan);
+  const declared = reviewed?.landofile;
   const provenance = declared === undefined ? undefined : provenanceOf(declared);
   const code: HostCode = {
     targets: {
@@ -140,7 +146,7 @@ export const planHostCode = Effect.fnUntraced(function* (plan: AppPlan, step?: R
             const script = scripts.get(site.id);
             return script === undefined
               ? Effect.succeed(undefined)
-              : reviewProjectScript(appRoot, script.file, script.relativePath);
+              : reviewProjectScript(appRoot, script.file, script.relativePath, reviewed?.scratch);
           }
           case "step":
           case "file":
@@ -238,17 +244,63 @@ export const firedEventNeeds = Effect.fnUntraced(function* (
 
 export const requireFiredEvents = Effect.fnUntraced(function* (
   plan: AppPlan,
-  { exposes, container }: Pick<Effect.Success<ReturnType<typeof firedEventNeeds>>, "exposes" | "container">,
+  {
+    exposes,
+    container,
+    mode = "ask",
+  }: Pick<Effect.Success<ReturnType<typeof firedEventNeeds>>, "exposes" | "container"> & {
+    readonly mode?: "ask" | "check";
+  },
   grants: readonly ApprovalGrant[],
 ) {
-  if (exposes !== undefined) return yield* requireProjectExposures({ ...exposes, plan }, "ask", grants);
+  if (exposes !== undefined) return yield* requireProjectExposures({ ...exposes, plan }, mode, grants);
   const needed = container ? [...grants, ...(yield* planEnvironmentGrants(plan))] : grants;
-  if (needed.length > 0) yield* requireApprovals(yield* projectRequest(String(plan.root), needed), "ask");
+  yield* requirePlanGrants(plan, needed, mode);
+});
+
+/** Check the executing plan's host grants against the source that was pinned for this fork. */
+export const requirePlanGrants = Effect.fnUntraced(function* (
+  plan: AppPlanBase,
+  grants: readonly ApprovalGrant[],
+  mode: "ask" | "check",
+) {
+  if (grants.length === 0) return;
+  const input = reviewedInput(plan);
+  if (input === undefined && planAppKind(plan) === "scratch") {
+    const report = yield* reportApprovals;
+    const [first, ...rest] = grants.flatMap(({ items }) => items);
+    if (first === undefined) return;
+    return yield* new HostApprovalRequiredError({
+      appRoot: String(plan.root),
+      items: report([first, ...rest]),
+      message: "The saved scratch plan has no verified project inputs for this step.",
+      remediation: "Run this step during an approved scratch acquisition if it needs access to the host.",
+    });
+  }
+  const scratch = input?.scratch;
+  const root = scratch?.source ?? scratch?.managed;
+  if (scratch === undefined || root === undefined)
+    return yield* requireApprovals(yield* projectRequest(String(plan.root), grants), mode);
+  yield* requireScratchGrants(scratch, root, grants, mode);
 });
 
 export const requirePlanEnvironment = Effect.fnUntraced(function* (plan: AppPlan, mode: "ask" | "check") {
   const grants = yield* planEnvironmentGrants(plan);
-  if (grants.length > 0) yield* requireApprovals(yield* projectRequest(String(plan.root), grants), mode);
+  yield* requirePlanGrants(plan, grants, mode);
+});
+
+/** Ask once, after scratch-specific mount isolation, for exposures and all the steps this start can reach. */
+export const requireScratchStartApproval = Effect.fnUntraced(function* (plan: AppPlan) {
+  const { steps } = yield* firedEventNeeds(plan, [
+    "pre-start",
+    "post-start",
+    "pre-destroy",
+    "pre-stop",
+    "post-stop",
+    "post-destroy",
+  ]);
+  yield* recheckProjectExposure(plan, "ask", steps);
+  if (reviewedInput(plan) === undefined) yield* requirePlanGrants(plan, steps, "ask");
 });
 
 /** Check a step that is about to run, when it passes on a value of the user's. */
@@ -307,8 +359,8 @@ export const planExposureGate = Effect.fnUntraced(function* (
   if (input.mode === "validate") return (_plan: CurrentExecutableAppPlan) => Effect.void;
   const create = input.purpose === "create";
   const scratch = input.kind === "scratch" ? yield* CurrentScratchApproval : undefined;
-  // A full fork is checked once its mounts outside the copied workspace are dropped.
-  const defer = scratch?.full === true;
+  // Scratch checks the final mount plan and its Landofile steps together after isolation.
+  const defer = input.kind === "scratch";
   const ask = create && !defer && (yield* ProjectApprovals) !== undefined;
   const compiled = retainGeneratedGlobalDefaults(input.landofile, {
     ...input.landofile,

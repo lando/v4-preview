@@ -85,6 +85,13 @@ export const cases: readonly GuideCase[] = [
         expect(rebuilt.kept).toBe("running");
         // An unconfigured service keeps a status row for as long as its container exists.
         expect(rebuilt).not.toHaveProperty("removed");
+
+        // Destroy keeps the configuration and leaves nothing applied, so this rebuild is a first activation.
+        yield* lando("global:destroy --yes");
+        yield* lando("global:rebuild --yes");
+        const fresh = yield* status();
+        expect(fresh.kept).toBe("running");
+        expect(fresh).not.toHaveProperty("removed");
       }),
   },
 ];

@@ -23,12 +23,14 @@ import { authoredStorageScopes, rejectGlobalScope } from "./storage.ts";
 export const plannerSeededFeatureIds = (base: ServiceTypeResolution["base"]): ReadonlySet<string> =>
   new Set([SSH_AGENT_FEATURE_ID, SECURITY_FEATURE_ID, ...(base === "lando" ? [CERTS_FEATURE_ID] : [])]);
 
-export const validateServiceSeed = Effect.fnUntraced(function* (
-  seed: ResolvedServiceSeed,
-  context: MountAuthoringContext,
-  landofilePath: string,
-  secrets: LandofileShape["secrets"],
-) {
+export const validateServiceSeed = Effect.fnUntraced(function* (input: {
+  readonly seed: ResolvedServiceSeed;
+  readonly context: MountAuthoringContext;
+  readonly landofilePath: string;
+  readonly secrets: LandofileShape["secrets"];
+  readonly includeHostProxy: boolean;
+}) {
+  const { seed, context, landofilePath, secrets, includeHostProxy } = input;
   const { appRoot } = context;
   const errors: LandofileValidationError[] = [];
   if (
@@ -81,7 +83,7 @@ export const validateServiceSeed = Effect.fnUntraced(function* (
   if (extension !== undefined) errors.push(extension);
   const pullPolicy = validateServicePullPolicy(seed.service, seed.name, landofilePath);
   if (pullPolicy !== undefined) errors.push(pullPolicy);
-  const hostProxy = declaredServiceFeatures(seed.resolution, false).featureRefs.some(
+  const hostProxy = declaredServiceFeatures(seed.resolution, false, includeHostProxy).featureRefs.some(
     (feature) => feature.id === HOST_PROXY_FEATURE_ID,
   );
   const mounts = validateAuthoredMounts(

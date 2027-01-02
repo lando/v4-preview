@@ -1,6 +1,11 @@
 import { GitTransportError, isGitAuthFailure, isTransientGitFailure } from "@lando/git/transport-error";
 import { displaySource } from "@lando/redaction/source-url";
-import { HostApprovalRequiredError, StateStoreError } from "@lando/sdk/errors";
+import {
+  DownloadFetchError,
+  HostApprovalRequiredError,
+  RecipeSourceError,
+  StateStoreError,
+} from "@lando/sdk/errors";
 import { Schema } from "effect";
 
 export { displaySource } from "@lando/redaction/source-url";
@@ -37,6 +42,8 @@ export class SourceAcquisitionError extends Schema.TaggedError<SourceAcquisition
     transient: Schema.optionalKey(Schema.Literal(true)),
     hostApproval: Schema.optionalKey(HostApprovalRequiredError),
     phase: Schema.optionalKey(Schema.Literals(["metadata", "download"])),
+    retryAfterMs: Schema.optionalKey(Schema.Number),
+    cause: Schema.optionalKey(Schema.Unknown),
   },
 ) {}
 
@@ -44,6 +51,25 @@ const causeKind = (cause: unknown): string | undefined =>
   typeof cause === "object" && cause !== null && "kind" in cause && typeof cause.kind === "string"
     ? cause.kind
     : undefined;
+
+const causeRetryAfterMs = (cause: unknown): number | undefined =>
+  typeof cause === "object" &&
+  cause !== null &&
+  "retryAfterMs" in cause &&
+  typeof cause.retryAfterMs === "number" &&
+  Number.isFinite(cause.retryAfterMs) &&
+  cause.retryAfterMs >= 0
+    ? cause.retryAfterMs
+    : undefined;
+
+/** Keep an already-redacted `DownloadFetchError` cause across source-store wrapping. */
+const preservedDownloadCause = (cause: unknown): DownloadFetchError | undefined => {
+  if (cause instanceof DownloadFetchError) return cause;
+  if (cause instanceof RecipeSourceError && cause.cause instanceof DownloadFetchError) return cause.cause;
+  if (cause instanceof SourceAcquisitionError && cause.cause instanceof DownloadFetchError)
+    return cause.cause;
+  return undefined;
+};
 
 export const acquisitionError = (
   kind: SourceAcquisitionError["kind"],
@@ -58,7 +84,9 @@ export const acquisitionError = (
       remediation: cause.remediation,
       hostApproval: cause,
     });
-  if (cause instanceof SourceAcquisitionError || cause instanceof GitTransportError)
+  if (cause instanceof SourceAcquisitionError || cause instanceof GitTransportError) {
+    const retryAfterMs = cause instanceof SourceAcquisitionError ? cause.retryAfterMs : undefined;
+    const downloadCause = preservedDownloadCause(cause);
     return new SourceAcquisitionError({
       kind: cause.kind,
       source: displaySource(cause.source),
@@ -71,7 +99,10 @@ export const acquisitionError = (
       ...(cause instanceof SourceAcquisitionError && cause.hostApproval !== undefined
         ? { hostApproval: cause.hostApproval }
         : {}),
+      ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+      ...(downloadCause === undefined ? {} : { cause: downloadCause }),
     });
+  }
   const message =
     cause instanceof StateStoreError ? cause.message : cause instanceof Error ? cause.message : String(cause);
   const strippedMessage = displaySource(message);
@@ -95,6 +126,8 @@ export const acquisitionError = (
     phase = transportKind === "download-failed" ? "download" : "metadata";
   } else if (kind === "fetch-failed" && isGitAuthFailure(message)) mappedKind = "auth";
   const transient = mappedKind === "fetch-failed" && isTransientGitFailure(message);
+  const retryAfterMs = causeRetryAfterMs(cause);
+  const downloadCause = preservedDownloadCause(cause);
 
   return new SourceAcquisitionError({
     kind: mappedKind,
@@ -103,5 +136,7 @@ export const acquisitionError = (
     remediation: displaySource(remediation),
     ...(transient ? { transient: true } : {}),
     ...(phase === undefined ? {} : { phase }),
+    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+    ...(downloadCause === undefined ? {} : { cause: downloadCause }),
   });
 };

@@ -9,6 +9,7 @@
  */
 
 import { join } from "node:path";
+import { ensurePathOnlyProgramLookup } from "@lando/engine/runtime/windows-program-lookup";
 import { ensureHostProxyNoProxy } from "@lando/engine/subsystems/host-proxy/proxy-bypass";
 import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
 import { type ColdConfigSnapshot, acquireColdConfig, resolveLandoRoots } from "@lando/paths";
@@ -50,6 +51,7 @@ const writeLine = async (destination: "stdout" | "stderr", text: string): Promis
 const isCompiledEntry = Bun.isStandaloneExecutable;
 
 const main = async (): Promise<void> => {
+  ensurePathOnlyProgramLookup();
   const preservedSymlinks = isCompiledEntry
     ? undefined
     : preservedSymlinksMessage(process.env, process.execArgv);

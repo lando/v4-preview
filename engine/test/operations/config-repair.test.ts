@@ -93,6 +93,51 @@ test.each(["  httpPort: *port", "  <<:\n    - httpPort: *port\n    - httpPort: 8
   },
 );
 
+test.each(
+  [
+    {
+      fixture: "hostEvents",
+      body: "hostEvents:\n  pre-start:\n    - echo container\n",
+      path: ["hostEvents", "pre-start", 0],
+      repair: "lando config edit",
+    },
+    ...[
+      { fixture: "alias", member: "  httpPort: *port\n" },
+      { fixture: "merge", member: "  <<:\n    - httpPort: *port\n    - httpPort: 80\n" },
+    ].map(({ fixture, member }) => ({
+      fixture,
+      body: `router:\n  httpFallbacks:\n    - &port nonsense\n${member}`,
+      path: ["router", "httpPort"],
+      repair: "router.httpFallbacks[0]",
+    })),
+  ].flatMap((fixture) => ["preview", "write", "no-op"].map((mode) => ({ ...fixture, mode }))),
+)("a file-backed $mode preserves $fixture repair advice", async ({ body, path, repair, mode }) => {
+  const file = join(root, "config.yml");
+  const value = "plain";
+  const before = `defaultRenderer: ${mode === "no-op" ? value : "json"}\n${body}`;
+  const dryRun = mode === "preview";
+  const options = { subcommand: "set", key: "defaultRenderer", value, dryRun } as const;
+  await writeFile(file, before);
+  const positional = await run(options);
+  await writeFile(file, before);
+  const { result, warnings } = await run({ ...options, redactValue: true });
+  expect(result).toMatchObject({
+    _tag: "Success",
+    success: { changed: mode !== "no-op", dryRun },
+  });
+  if (Result.isSuccess(result)) expect(result.success).not.toHaveProperty("value");
+  expect(positional.warnings).toMatchObject([
+    {
+      code: "LANDO_CONFIG_PREEXISTING_ISSUES",
+      issues: expect.arrayContaining([
+        expect.objectContaining({ path, suggestion: expect.stringContaining(repair) }),
+      ]),
+    },
+  ]);
+  expect(warnings).toEqual(positional.warnings);
+  expect(await readFile(file, "utf8")).toBe(mode === "write" ? `defaultRenderer: ${value}\n${body}` : before);
+});
+
 test.each(["env", "config-drop-in", "host"] as const)(
   "validate reports sourced %s issues",
   async (source) => {

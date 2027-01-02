@@ -80,12 +80,15 @@ describe("drupal journey classification", () => {
     expect(classification).toEqual({ outcome: "passed", exitCode: 0 });
   });
 
-  test("classify fails when any step has non-zero exit even if others pass", () => {
-    // Given: a passing journey except start exits 1.
-    // When: classifyDrupalJourney is called.
-    // Then: the classification is failed with exitCode 1.
-    const steps = passingSteps().map((step) => (step.id === "start" ? { ...step, exitCode: 1 } : step));
-    expect(classifyDrupalJourney(steps)).toMatchObject({ outcome: "failed", exitCode: 1 });
+  test("reports only the first failed step", () => {
+    const steps = passingSteps().map((step) =>
+      step.id === "start" || step.id === "destroy" ? { ...step, exitCode: 1 } : step,
+    );
+    expect(classifyDrupalJourney(steps)).toEqual({
+      outcome: "failed",
+      exitCode: 1,
+      reason: "Step start exited with code 1.",
+    });
   });
 
   test("classify fails when info stdout has no URL", () => {
@@ -98,12 +101,9 @@ describe("drupal journey classification", () => {
     expect(classifyDrupalJourney(steps)).toMatchObject({ outcome: "failed", exitCode: 1 });
   });
 
-  test("classify fails when composer-json step missing", () => {
-    // Given: a passing journey with the composer-json step removed.
-    // When: classifyDrupalJourney is called.
-    // Then: the classification is failed with exitCode 1.
+  test("reports the count when a successful report omits a middle step", () => {
     const steps = passingSteps().filter((step) => step.id !== "composer-json");
-    expect(classifyDrupalJourney(steps)).toMatchObject({ outcome: "failed", exitCode: 1 });
+    expect(classifyDrupalJourney(steps)).toMatchObject({ reason: "Expected 11 steps, got 10." });
   });
 
   test("classify requires the Drush URI to be one of the app URLs lando info lists", () => {
@@ -149,10 +149,37 @@ describe("drupal journey module source", () => {
 });
 
 describe("drupal journey runner", () => {
-  test("stops after failed init and still writes the JSON report", async () => {
-    // Given: a stub binary that fails init and records every invoked command.
-    // When: drupal-journey.ts is run against that stub.
-    // Then: only init is invoked, the report is written, and classification is failed.
+  test("does not claim an exit code when the binary could not run", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "drupal-journey-"));
+    try {
+      const report = join(dir, "report.json");
+      const proc = Bun.spawn({
+        cmd: [
+          process.execPath,
+          MODULE_PATH,
+          "--binary",
+          join(dir, "absent"),
+          "--report",
+          report,
+          "--app-dir",
+          dir,
+        ],
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(await proc.exited).toBe(1);
+      expect(await new Response(proc.stdout).json()).toEqual({
+        report,
+        outcome: "failed",
+        exitCode: 1,
+        reason: "Could not run step init.",
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("reports the failed start and its exit code without printing command output", async () => {
     const dir = await mkdtemp(join(tmpdir(), "drupal-journey-"));
     const trace = join(dir, "trace");
     const stub = join(dir, "lando-stub");
@@ -162,8 +189,10 @@ describe("drupal journey runner", () => {
       stub,
       `#!/usr/bin/env bash
 echo "$1" >> "${trace}"
-if [ "$1" = "init" ]; then exit 1; fi
-exit 0
+if [ "$1" = "init" ]; then exec mkdir drupal-journey; fi
+echo "private stdout"
+echo "private stderr" >&2
+exit 37
 `,
     );
     await chmod(stub, 0o755);
@@ -177,13 +206,19 @@ exit 0
       });
       const exitCode = await proc.exited;
       expect(exitCode).toBe(1);
-      expect(await readFile(trace, "utf8")).toBe("init\n");
+      expect(await readFile(trace, "utf8")).toBe("init\nstart\n");
       const written = JSON.parse(await readFile(report, "utf8")) as {
         readonly classification: DrupalJourneyClassification;
         readonly steps: readonly DrupalJourneyStepResult[];
       };
-      expect(written.classification.outcome).toBe("failed");
-      expect(written.steps.map((step) => step.id)).toEqual(["init"]);
+      expect(written.classification).toEqual({
+        outcome: "failed",
+        exitCode: 1,
+        reason: "Step start exited with code 37.",
+      });
+      expect(await new Response(proc.stdout).json()).toEqual({ report, ...written.classification });
+      expect(await new Response(proc.stderr).text()).toBe("");
+      expect(written.steps.map((step) => step.id)).toEqual(["init", "start"]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

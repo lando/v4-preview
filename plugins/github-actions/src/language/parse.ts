@@ -2,6 +2,7 @@ import { convertWorkflowTemplate } from "@actions/workflow-parser";
 import { convertActionTemplate } from "@actions/workflow-parser/actions/action-template";
 import { ErrorPolicy } from "@actions/workflow-parser/model/convert";
 import { Effect } from "effect";
+import { isDuplicateKey } from "../parser-diagnostics.ts";
 import { LanguageError, languageError, languageSource } from "./errors.ts";
 import { preflightLanguage } from "./preflight.ts";
 import { readYamlTemplate } from "./yaml-reader.ts";
@@ -22,9 +23,8 @@ const parse = (name: string, content: string, kind: "workflow" | "action") =>
       const first = context.errors.getErrors()[0];
       if (first !== undefined || value === undefined) {
         // Upstream diagnostic text is inspected only to classify a fixed code, never emitted.
-        const code = first?.message.includes("already defined")
-          ? "workflow-duplicate-key"
-          : "workflow-invalid";
+        const code =
+          first !== undefined && isDuplicateKey(first) ? "workflow-duplicate-key" : "workflow-invalid";
         throw languageError(code, { file: name, ...(first?.range?.start ?? {}) });
       }
       return { token: value, context, ...metadata };
@@ -43,7 +43,12 @@ export const parseWorkflowLanguage = Effect.fnUntraced(function* (name: string, 
     catch: () => languageError("workflow-invalid", { file: name }),
   });
   if (workflow === undefined || result.context.errors.count > 0)
-    return yield* Effect.fail(languageError("workflow-invalid", { file: name }));
+    return yield* Effect.fail(
+      languageError("workflow-invalid", {
+        file: name,
+        ...result.context.errors.getErrors()[0]?.range?.start,
+      }),
+    );
   return {
     source: result.source,
     token: result.token,
@@ -59,7 +64,9 @@ export const parseActionLanguage = Effect.fnUntraced(function* (name: string, co
     catch: () => languageError("action-invalid", { file: name }),
   });
   if (result.context.errors.count > 0)
-    return yield* Effect.fail(languageError("action-invalid", { file: name }));
+    return yield* Effect.fail(
+      languageError("action-invalid", { file: name, ...result.context.errors.getErrors()[0]?.range?.start }),
+    );
   return {
     source: result.source,
     token: result.token,

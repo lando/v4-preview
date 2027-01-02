@@ -54,6 +54,7 @@ export const CI_JOB_TIERS: Readonly<Record<string, CiTier>> = {
       .map((id) => [id, "broad" as const]),
   ),
   "provider-integration-linux-x64-runner": "providers",
+  "php-extension-builds-linux-x64": "providers",
   "guide-scenarios-linux-arm64": "merge-queue",
   "guide-scenarios-windows-x64": "guides",
   "build-windows-x64": "windows-app",
@@ -88,6 +89,7 @@ const affectsProviders = (path: string): boolean =>
     path,
   ) ||
   /^plugins\/file-sync-mutagen\/src\/(?:mutagen-process-client|provision|session-ledger)\.ts$/u.test(path) ||
+  path === "plugins/file-sync-mutagen/mutagen-versions.json" ||
   path.startsWith("sdk/src/services/provider") ||
   path.startsWith("sdk/test/contract/provider") ||
   path === "docs/guides/tooling/db-creds-apply.mdx" ||
@@ -99,7 +101,7 @@ const affectsProviders = (path: string): boolean =>
       selection.jobs.some(({ job }) => job === "provider-integration-linux-x64-runner") &&
       selectionMatches(selection, path),
   ) ||
-  /^scripts\/(?:ci-prepull-images|ci-selection|select-ci|validate-ci|test-shards|test-ownership|test-selections|run-test-selection)\.ts$/.test(
+  /^scripts\/(?:check-php-extensions-build|ci-prepull-images|ci-selection|php-build-check|php-extension-pins|select-ci|validate-ci|test-shards|test-ownership|test-selections|run-test-selection)\.ts$/.test(
     path,
   );
 
@@ -107,6 +109,7 @@ const platformBuildSelections = TEST_SELECTIONS.filter(
   ({ id, jobs }) =>
     id === "native-lock" ||
     id === "windows-private-file-access" ||
+    id === "windows-program-lookup" ||
     id === "staged-create-portable" ||
     id === "git-portable" ||
     jobs.some(({ job }) => job.startsWith("build-")),
@@ -144,6 +147,8 @@ export const WINDOWS_APP_PATHS: readonly RegExp[] = [
   /^core\/container-helper\//u,
   /^plugins\/ca-mkcert\/src\//u,
   /^plugins\/file-sync-mutagen\/src\//u,
+  /^plugins\/file-sync-mutagen\/docker-cli-versions\.json$/u,
+  /^plugins\/file-sync-mutagen\/mutagen-versions\.json$/u,
   /^plugins\/provider-lando\/src\//u,
   /^plugins\/provider-lando\/runtime-bundle-/u,
   /^plugins\/proxy-traefik\/src\//u,
@@ -183,6 +188,8 @@ const platformBuildTestSupport: ReadonlySet<string> = new Set([
   "core/test/_support/git-recipe-http.ts",
   "core/test/_support/git-repository.ts",
   "core/test/_support/temp-cwd.ts",
+  "core/test/bin/fixtures/program-lookup-embedded.ts",
+  "core/test/bin/fixtures/program-lookup-run-cli.ts",
   "core/test/build/fixtures/host-execution-process.ts",
   "core/test/build/fixtures/opentui-acceptance.ts",
   "core/test/build/fixtures/opentui-loader-probe-preload.ts",
@@ -194,7 +201,9 @@ const platformBuildTestSupport: ReadonlySet<string> = new Set([
   "core/test/plugins/fixtures/authoring-kit-fixture.ts",
   "core/test/scripts/fixtures/installer.ts",
   "engine/test/workspaces/transients-holder.ts",
+  "git/test/inert-fixture.ts",
   "git/test/support.ts",
+  "git/test/workspace-create-child.ts",
   "managed-file/test/batch-crash-child.ts",
   "managed-file/test/batch-fixture.ts",
   "managed-file/test/staged-create-child.ts",
@@ -214,6 +223,7 @@ const affectsPlatformBuild = (path: string): boolean =>
   /^scripts\/install\.(?:ps1|sh)$/u.test(path) ||
   path === "scripts/render-installers.ts" ||
   path === "engine/src/runtime/libc.ts" ||
+  path === "engine/src/runtime/windows-program-lookup.ts" ||
   path === "engine/src/scratch-app/backup-exclusion.ts" ||
   path === "engine/src/operations/plugin-scaffold.ts" ||
   path.startsWith("core/src/plugins/authoring-kit/") ||
@@ -224,13 +234,14 @@ const affectsPlatformBuild = (path: string): boolean =>
   path.startsWith("templates/plugin/files/") ||
   /^core\/src\/cli\/commands\/plugin-(?:test|build(?:-files|-package)?|publish)\.ts$/u.test(path) ||
   NATIVE_LOCK_SOURCE.test(path) ||
+  path === "engine/src/execution/admission.ts" ||
   path === "engine/src/lifecycle/failure-compensation.ts" ||
   path === "engine/src/workspaces/transients.ts" ||
   path === "engine/src/workspaces/workspace-id.ts" ||
   path === "state-store/src/stage-claims.ts" ||
   path === "state-store/src/stage-directory.ts" ||
-  // Null devices, empty environment values, and path spelling differ per system.
-  /^git\/src\/(?:git-(?:file-states|host|trust)|repository(?:-request)?)\.ts$/u.test(path) ||
+  // Letter case, line endings, links, null devices, and deleting read-only files differ per system.
+  path.startsWith("git/src/") ||
   path === "state-store/src/path-resolution.ts" ||
   // Windows access lists: only the Windows runners exercise them.
   /^state-store\/src\/(?:private-file-(?:access|worker(?:-deadline|-script)?)|replaced-access)\.ts$/.test(

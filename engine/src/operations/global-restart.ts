@@ -1,9 +1,4 @@
-import { installAndLoadGlobalPlan, loadGlobalPlan } from "@lando/engine/global-app/catalog";
-import {
-  type GlobalMutationServices,
-  globalCreateProviderId,
-  withGlobalMutation,
-} from "@lando/engine/global-app/placement";
+import { type GlobalMutationServices, withGlobalMutation } from "@lando/engine/global-app/placement";
 import { recordGlobalRoutePublication } from "@lando/engine/global-app/reconciliation";
 import {
   GlobalRoutePublicationRecorder,
@@ -11,20 +6,19 @@ import {
   revalidateAppliedGlobalRouterStartup,
   withGlobalRouterStartupPlanObserver,
 } from "@lando/engine/global-app/routing";
-import { hasDebuggerConsumer } from "@lando/engine/subsystems/debugger-host";
 import type { ProxyError } from "@lando/sdk/errors";
 import type { RouterService } from "@lando/sdk/services";
 import { Effect, Ref } from "effect";
+import type { VerifyGlobalStorage } from "../global-app/startup-admission.ts";
 import { StartAfterStop } from "../lifecycle/interrupted-restores.ts";
 import { prepareDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
-import { requireSelectableGlobalRouter } from "./global-consumer-admission";
-
+import { type AdmittedGlobalStart, admitGlobalStart } from "./global-activation.ts";
 import {
   type GlobalStartError,
   type GlobalStartResult,
   GlobalStartResultSchema,
   type GlobalStartServices,
-  globalStart,
+  launchGlobalStart,
 } from "./global-start";
 import { type GlobalStopError, type GlobalStopServices, haltGlobalRuntime } from "./global-stop";
 
@@ -42,51 +36,48 @@ export type GlobalRestartServices =
   | GlobalStopServices
   | RouterService;
 
+const restartGlobalRuntime = Effect.fnUntraced(function* (
+  admission: AdmittedGlobalStart,
+  options: GlobalRestartOptions,
+  verifyStorage: VerifyGlobalStorage,
+) {
+  // Resolve the regenerated plan before halt, including newly enabled debugger consumers.
+  const preparedOverlays = yield* prepareDebuggerOverlay(admission.loaded.plan);
+  const { servicesStopped } = yield* haltGlobalRuntime(admission);
+  // A post-stop hook may have changed policy. Do not start a new event bracket for a stale plan.
+  yield* admission.verifyAdmission;
+  yield* verifyStorage;
+  const appliedPlan = yield* Ref.make<GlobalRouterStartupPlan | undefined>(undefined);
+  const revalidateRouter = Effect.flatMap(Ref.get(appliedPlan), revalidateAppliedGlobalRouterStartup);
+  const reconciliation =
+    yield* Effect.context<Effect.Services<ReturnType<typeof recordGlobalRoutePublication>>>();
+  const result = yield* launchGlobalStart(admission, options.signal, preparedOverlays).pipe(
+    Effect.provideService(StartAfterStop, servicesStopped.length > 0 ? "lando global:start" : undefined),
+    (effect) => withGlobalRouterStartupPlanObserver(effect, (plan) => Ref.set(appliedPlan, plan)),
+    Effect.provideService(GlobalRoutePublicationRecorder, (outcome) =>
+      recordGlobalRoutePublication(outcome).pipe(Effect.provide(reconciliation)),
+    ),
+    Effect.tapError((error) =>
+      error._tag === "GlobalAppError" && error.operation !== "start"
+        ? Effect.void
+        : Effect.asVoid(Effect.result(revalidateRouter)),
+    ),
+  );
+  // The router is the reason this command is prescribed as a recovery step,
+  // so re-observe its startup here: without it a restart cannot affect the
+  // persisted observation doctor keeps reporting.
+  yield* revalidateRouter;
+  return result;
+});
+
 export const globalRestart = Effect.fn("GlobalRestart.restart")(
   function* (
     options: GlobalRestartOptions = {},
   ): Effect.fn.Return<GlobalRestartResult, GlobalRestartError, GlobalRestartServices> {
-    // A placement mismatch would only surface in the start phase; refuse before stopping the router.
-    yield* globalCreateProviderId();
-    // Resolve the debugger address before stopping anything so discovery failures leave services running.
-    const current = yield* loadGlobalPlan({ purpose: "create" });
-    const preparedOverlays =
-      current.materialized && hasDebuggerConsumer(current.plan)
-        ? yield* prepareDebuggerOverlay(current.plan)
-        : undefined;
-    // Install the plan start will apply before stopping, so a restart whose routes need an
-    // unselectable router refuses while every global service is still running.
-    const loaded = yield* installAndLoadGlobalPlan();
-    yield* requireSelectableGlobalRouter(
-      loaded.plan,
-      new Set(Object.values(loaded.plan.services).map((service) => String(service.name))),
+    const admission = yield* admitGlobalStart({ operation: "restart" });
+    return yield* admission.activate((verifyStorage) =>
+      restartGlobalRuntime(admission, options, verifyStorage),
     );
-    const { servicesStopped } = yield* haltGlobalRuntime();
-    const appliedPlan = yield* Ref.make<GlobalRouterStartupPlan | undefined>(undefined);
-    const revalidateRouter = Effect.flatMap(Ref.get(appliedPlan), revalidateAppliedGlobalRouterStartup);
-    const reconciliation =
-      yield* Effect.context<Effect.Services<ReturnType<typeof recordGlobalRoutePublication>>>();
-    const result = yield* globalStart({
-      loaded,
-      ...(options.signal === undefined ? {} : { signal: options.signal }),
-      ...(preparedOverlays === undefined ? {} : { preparedOverlays }),
-    }).pipe(
-      Effect.provideService(StartAfterStop, servicesStopped.length > 0 ? "lando global:start" : undefined),
-      (effect) => withGlobalRouterStartupPlanObserver(effect, (plan) => Ref.set(appliedPlan, plan)),
-      Effect.provideService(GlobalRoutePublicationRecorder, (outcome) =>
-        recordGlobalRoutePublication(outcome).pipe(Effect.provide(reconciliation)),
-      ),
-      Effect.tapError((error) =>
-        error._tag === "GlobalAppError" && error.operation !== "start"
-          ? Effect.void
-          : Effect.asVoid(Effect.result(revalidateRouter)),
-      ),
-    );
-    // The router is the reason this command is prescribed as a recovery step,
-    // so re-observe its startup here: without it a restart cannot affect the
-    // persisted observation doctor keeps reporting.
-    yield* revalidateRouter;
-    return result;
   },
   (effect, _options: GlobalRestartOptions = {}) => withGlobalMutation(effect),
 );

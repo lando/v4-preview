@@ -16,9 +16,22 @@ import { acceleratedStartStopError } from "./accelerated-start-disposal.ts";
 import { openJournal, readPendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { type PendingStart, digest, pendingStartTransitions } from "./accelerated-start-record.ts";
 import { acquireFileSyncEngine } from "./file-sync-acquire.ts";
+import {
+  retainsIdleFileSyncHistory,
+  usesFileSyncStorageMarker,
+  verifyFileSyncStorage,
+  withFileSyncStorage,
+} from "./file-sync-storage.ts";
 
 export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMissingRootStartDisposal")(
-  function* (app: AppRef, record: PendingStart, options: { readonly volumes: boolean }) {
+  function* (
+    app: AppRef,
+    record: PendingStart,
+    /** `removable` deletes the targets where Lando can, and otherwise keeps them and returns their journal as `kept`. */
+    options:
+      | { readonly volumes: boolean | "removable"; readonly idleStop?: never }
+      | { readonly volumes: false; readonly idleStop: "observed" | "check" },
+  ) {
     const failure = (message: string) =>
       new FileSyncStopError({
         engineId: record.engineId,
@@ -41,11 +54,23 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
     const provider = yield* registry.select(ProviderId.make(record.providerId));
     if (provider.id !== record.providerId)
       return yield* Effect.fail(failure("The recorded provider does not match."));
-    if (
-      options.volumes &&
-      record.targets.length > 0 &&
-      provider.capabilities.fileSyncTargets === "prepared-volume"
-    )
+    const stopWithMarker =
+      options.idleStop !== undefined && usesFileSyncStorageMarker(provider, record.engineIdentity);
+    const status = stopWithMarker && options.idleStop === "check" ? yield* provider.getStatus : undefined;
+    const idleMarkerStorage = stopWithMarker && (options.idleStop === "observed" || status?.state === "idle");
+    const verifyStorage = verifyFileSyncStorage(provider, { ...record, source: "journal" });
+    const observedStorage = idleMarkerStorage ? undefined : yield* verifyStorage;
+    const prepared = record.targets.length > 0 && provider.capabilities.fileSyncTargets === "prepared-volume";
+    const undeletable =
+      prepared &&
+      (provider.prepareRecordedFileSyncDisposal === undefined ||
+        (options.volumes === "removable" &&
+          provider.inspectRecordedFileSyncDisposal !== undefined &&
+          !(yield* withFileSyncStorage(
+            observedStorage,
+            provider.inspectRecordedFileSyncDisposal(recordedApp, record.targets, false),
+          )).supported));
+    if (options.volumes === true && undeletable)
       return yield* Effect.fail(
         new FileSyncStopError({
           engineId: record.engineId,
@@ -60,7 +85,10 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
     );
     if (engine.id !== record.engineId || !(yield* engine.isAvailable))
       return yield* Effect.fail(failure("The recorded file-sync engine is unavailable."));
-    const sessions = yield* engine.listSessions({ app: recordedApp });
+    const sessions =
+      idleMarkerStorage && retainsIdleFileSyncHistory(engine)
+        ? []
+        : yield* withFileSyncStorage(observedStorage, engine.listSessions({ app: recordedApp }));
     for (const session of sessions) {
       if (
         session.app.kind !== "user" ||
@@ -76,8 +104,61 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
           failure("An engine-listed session does not match the recorded app and session identity."),
         );
     }
-    const volumes = options.volumes ? yield* provider.listVolumes({ app: AppId.make(record.appId) }) : [];
-    const targets = (options.volumes ? record.targets : []).map((target) => ({
+    const storage = idleMarkerStorage && sessions.length > 0 ? yield* verifyStorage : observedStorage;
+    const removesTargets = options.volumes !== false && !undeletable;
+    if (removesTargets && prepared) {
+      // The journal records one target per planned session, including sessions that never started.
+      const names = record.targets.map(({ service, mountKey }) => `${service}/${mountKey}`);
+      if (
+        new Set(names).size !== names.length ||
+        new Set(record.targets.map(({ volumeName }) => volumeName)).size !== names.length ||
+        names.length !== record.sessions.length ||
+        record.sessions.some(({ name }, index) => name !== names[index])
+      )
+        return yield* Effect.fail(failure("The journal's sync targets do not uniquely match its sessions."));
+    }
+    const disposePrepared =
+      removesTargets && prepared && provider.prepareRecordedFileSyncDisposal !== undefined
+        ? yield* withFileSyncStorage(
+            storage,
+            provider.prepareRecordedFileSyncDisposal({
+              app: recordedApp,
+              targets: record.targets.map(({ service, mountKey, volumeName }) => ({
+                service,
+                mountKey,
+                volumeName,
+              })),
+            }),
+          )
+        : undefined;
+    // A stop while the folder existed may already have flushed and paused this
+    // app. Direct session termination is then forbidden. Resume its app disposal
+    // without ever trying to flush into the missing folder.
+    const lifecycle = prepared && !idleMarkerStorage ? engine.appLifecycle : undefined;
+    const phase =
+      lifecycle === undefined
+        ? undefined
+        : yield* withFileSyncStorage(storage, lifecycle.disposalPhase(recordedApp));
+    const disposing = phase === "drained" || phase === "disposing";
+    // Keep paused sessions restartable with the retained copies and journal.
+    const terminate =
+      disposing && lifecycle !== undefined
+        ? removesTargets
+          ? withFileSyncStorage(storage, lifecycle.dispose(recordedApp))
+          : Effect.void
+        : Effect.forEach(
+            sessions,
+            (session) =>
+              withFileSyncStorage(
+                storage,
+                Effect.suspend(() => engine.terminateSession(session.ref)),
+              ),
+            { discard: true },
+          );
+    const genericTargets = removesTargets && !prepared ? record.targets : [];
+    const volumes =
+      genericTargets.length > 0 ? yield* provider.listVolumes({ app: AppId.make(record.appId) }) : [];
+    const targets = genericTargets.map((target) => ({
       target,
       volume: volumes.find((volume) => volume.identity?.nativeName === target.volumeName),
     }));
@@ -108,61 +189,74 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
     );
     return {
       app: recordedApp,
-      terminate: Effect.forEach(sessions, (session) => engine.terminateSession(session.ref), {
-        discard: true,
-      }),
-      // Owned and orphan cleanup run first and may already have deleted a listed target, so
-      // re-observe every target and skip only explicit absence; removeVolume still pins the
-      // generation, and a target that reappeared after preflight keeps the journal.
-      removeTargets: options.volumes
-        ? Effect.gen(function* () {
-            let data = 0;
-            const skipped: Array<NonNullable<OwnedResourcesCleanupResult["skipped"]>[number]> = [];
-            for (const { target, volume } of targets) {
-              const located = yield* provider.locateVolume({
-                app: AppId.make(record.appId),
-                store: target.volumeName,
-              });
-              if (located.nativeName !== target.volumeName || located.presence === undefined)
-                return yield* Effect.fail(
-                  failure(`The presence of file-sync target ${target.volumeName} cannot be verified.`),
-                );
-              if (located.presence === "absent") continue;
-              if (volume?.identity === undefined)
-                return yield* Effect.fail(
-                  failure(`File-sync target ${target.volumeName} appeared after its absence was verified.`),
-                );
-              const candidate = { ref: volume.ref, identity: volume.identity };
-              yield* removeExactVolumes(provider, "destroy", [candidate], (entry, outcome) => {
-                switch (outcome.outcome) {
-                  case "removed":
-                    return Effect.sync(() => {
-                      data += 1;
-                    });
-                  case "absent":
-                    return Effect.void;
-                  case "changed":
-                    return Effect.sync(() => {
-                      skipped.push({
-                        appId: AppId.make(record.appId),
-                        kind: "volume",
-                        resource: entry.identity.nativeName,
-                        reason: "volume changed after enumeration",
+      idleMarkerStorage,
+      checkStorage: storage?.check ?? Effect.void,
+      kept: options.volumes === "removable" && undeletable ? record : undefined,
+      terminate,
+      removeTargets: removesTargets
+        ? withFileSyncStorage(
+            storage,
+            Effect.gen(function* () {
+              if (disposePrepared !== undefined) {
+                const data = yield* disposePrepared;
+                if (disposing && lifecycle !== undefined)
+                  yield* withFileSyncStorage(storage, lifecycle.completeDisposal(recordedApp));
+                // Keep the journal available for retry until the engine settles.
+                const forgetDisposal = lifecycle?.forgetDisposal;
+                if (forgetDisposal !== undefined && (disposing || phase === "completed"))
+                  yield* withFileSyncStorage(storage, forgetDisposal(recordedApp));
+                return { volumesRemoved: { data, cache: 0 }, skipped: [] };
+              }
+              // Owned and orphan cleanup can delete a target first. Skip only verified absence;
+              // removeVolume pins the generation if the target is still present.
+              let data = 0;
+              const skipped: Array<NonNullable<OwnedResourcesCleanupResult["skipped"]>[number]> = [];
+              for (const { target, volume } of targets) {
+                const located = yield* provider.locateVolume({
+                  app: AppId.make(record.appId),
+                  store: target.volumeName,
+                });
+                if (located.nativeName !== target.volumeName || located.presence === undefined)
+                  return yield* Effect.fail(
+                    failure(`The presence of file-sync target ${target.volumeName} cannot be verified.`),
+                  );
+                if (located.presence === "absent") continue;
+                if (volume?.identity === undefined)
+                  return yield* Effect.fail(
+                    failure(`File-sync target ${target.volumeName} appeared after its absence was verified.`),
+                  );
+                const candidate = { ref: volume.ref, identity: volume.identity };
+                yield* removeExactVolumes(provider, "destroy", [candidate], (entry, outcome) => {
+                  switch (outcome.outcome) {
+                    case "removed":
+                      return Effect.sync(() => {
+                        data += 1;
                       });
-                    });
-                  case "in-use":
-                    return Effect.fail(volumeInUseFailure(provider.id, entry.ref, outcome.holders));
-                  default:
-                    return outcome satisfies never;
-                }
-              });
-            }
-            const volumesRemoved: VolumeRemovalCounts = { data, cache: 0 };
-            return { volumesRemoved, skipped };
-          })
+                    case "absent":
+                      return Effect.void;
+                    case "changed":
+                      return Effect.sync(() => {
+                        skipped.push({
+                          appId: AppId.make(record.appId),
+                          kind: "volume",
+                          resource: entry.identity.nativeName,
+                          reason: "volume changed after enumeration",
+                        });
+                      });
+                    case "in-use":
+                      return Effect.fail(volumeInUseFailure(provider.id, entry.ref, outcome.holders));
+                    default:
+                      return outcome satisfies never;
+                  }
+                });
+              }
+              const volumesRemoved: VolumeRemovalCounts = { data, cache: 0 };
+              return { volumesRemoved, skipped };
+            }),
+          )
         : Effect.succeed({ volumesRemoved: noVolumesRemoved, skipped: [] }),
       complete:
-        !options.volumes && record.targets.length > 0
+        !removesTargets && record.targets.length > 0
           ? Effect.void
           : bucket
               .transition({
@@ -180,6 +274,7 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
               .pipe(
                 Effect.asVoid,
                 mapFailures(() => failure("Unable to settle the missing-root journal.")),
+                (clear) => (storage?.check ?? Effect.void).pipe(Effect.andThen(clear)),
               ),
     };
   },

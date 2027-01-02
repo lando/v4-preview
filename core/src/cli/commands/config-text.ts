@@ -28,7 +28,7 @@ export const resultPanel = (
 });
 
 /** The `value` of an encoded result. */
-export const resultValue = (result: unknown): unknown => (isPlainRecord(result) ? result.value : undefined);
+const resultValue = (result: unknown): unknown => (isPlainRecord(result) ? result.value : undefined);
 
 /** A selected value: scalars as text, lists and maps in the given serialization. */
 export const presentConfigValue = (

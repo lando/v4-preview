@@ -114,6 +114,8 @@ Lando normalizes the map before it reaches the build: package names and version 
 
 Names must be lowercase `vendor/name`, and constraints are ordinary Composer constraints such as `^13.0`, `13.0.0`, or `>=1.0,<2.0`. Anything else fails at plan time, before any container work, with the offending package named.
 
+If a package needs a PHP extension the service doesn't have, the image build stops. The end of its output names the extension and says how to add it. For most extensions, that means listing it under [`extensions:`](../services/php-customization.mdx#add-a-php-extension) and running `lando start`.
+
 A custom `image:` or `build.context` skips the Lando-managed Composer binary install but still installs your explicit `composer.packages`, so supply a working `composer` binary in that image. Additive `build.artifact` or `build.app` steps alone keep the stock Composer install.
 
 An authored `command:` or `entrypoint:` changes startup, not stock Composer

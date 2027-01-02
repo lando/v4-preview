@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { EventError } from "@lando/sdk/errors";
 import { EventService, type LandoEvent } from "@lando/sdk/services";
 import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
-import { observeTemplateAcquire } from "../../src/cli/templates/lifecycle";
+import { observeTemplateAcquire, observeTemplateRun } from "../../src/cli/templates/lifecycle";
 import { makeTestEventService } from "../../src/testing/test-runtime-events";
 
 test("failed acquisition settles without exposing source details", async () => {
@@ -20,48 +20,52 @@ test("failed acquisition settles without exposing source details", async () => {
   ]);
 });
 
-test("cancellation settles an observed acquisition while pre-publication is still pending", async () => {
-  const events: LandoEvent[] = [];
-  let loaderStarted = false;
-  const exit = await Effect.runPromise(
-    Effect.gen(function* () {
-      const observed = yield* Deferred.make<void>();
-      const service = makeTestEventService(events);
-      const fiber = yield* Effect.forkChild(
-        observeTemplateAcquire(
-          "git",
-          Effect.sync(() => {
-            loaderStarted = true;
-          }),
-        ).pipe(
-          Effect.provideService(EventService, {
-            ...service,
-            publish: (event) =>
-              service
-                .publish(event)
-                .pipe(
-                  Effect.andThen(
-                    event._tag === "pre-template-acquire"
-                      ? Deferred.succeed(observed, undefined).pipe(Effect.andThen(Effect.never))
-                      : Effect.void,
+test.each(["acquire", "run"] as const)(
+  "cancellation settles template %s while pre-publication is pending",
+  async (phase) => {
+    const observe = phase === "acquire" ? observeTemplateAcquire : observeTemplateRun;
+    const events: LandoEvent[] = [];
+    let operationStarted = false;
+    const exit = await Effect.runPromise(
+      Effect.gen(function* () {
+        const observed = yield* Deferred.make<void>();
+        const service = makeTestEventService(events);
+        const fiber = yield* Effect.forkChild(
+          observe(
+            "git",
+            Effect.sync(() => {
+              operationStarted = true;
+            }),
+          ).pipe(
+            Effect.provideService(EventService, {
+              ...service,
+              publish: (event) =>
+                service
+                  .publish(event)
+                  .pipe(
+                    Effect.andThen(
+                      event._tag === `pre-template-${phase}`
+                        ? Deferred.succeed(observed, undefined).pipe(Effect.andThen(Effect.never))
+                        : Effect.void,
+                    ),
                   ),
-                ),
-          }),
-        ),
-      );
-      yield* Deferred.await(observed);
-      yield* Fiber.interrupt(fiber);
-      return yield* Fiber.await(fiber);
-    }).pipe(Effect.timeout("2 seconds")),
-  );
+            }),
+          ),
+        );
+        yield* Deferred.await(observed);
+        yield* Fiber.interrupt(fiber);
+        return yield* Fiber.await(fiber);
+      }).pipe(Effect.timeout("2 seconds")),
+    );
 
-  expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
-  expect(loaderStarted).toBe(false);
-  expect(events.map(({ timestamp: _timestamp, ...event }) => event)).toEqual([
-    { _tag: "pre-template-acquire", scope: "template", sourceKind: "git" },
-    { _tag: "post-template-acquire", scope: "template", sourceKind: "git", outcome: "interrupted" },
-  ]);
-});
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+    expect(operationStarted).toBe(false);
+    expect(events.map(({ timestamp: _timestamp, ...event }) => event)).toEqual([
+      { _tag: `pre-template-${phase}`, scope: "template", sourceKind: "git" },
+      { _tag: `post-template-${phase}`, scope: "template", sourceKind: "git", outcome: "interrupted" },
+    ]);
+  },
+);
 
 test("a post-acquire subscriber can block continuation after successful acquisition", async () => {
   const events: LandoEvent[] = [];
@@ -123,6 +127,7 @@ test("a pre-acquire veto skips loading and survives a failing settlement", async
   expect(events.at(-1)).toMatchObject({ _tag: "post-template-acquire", outcome: "failure" });
 });
 
-test("acquisition needs no event service", async () => {
-  expect(await Effect.runPromise(observeTemplateAcquire("local", Effect.succeed("loaded")))).toBe("loaded");
+test.each(["acquire", "run"] as const)("template %s needs no event service", async (phase) => {
+  const observe = phase === "acquire" ? observeTemplateAcquire : observeTemplateRun;
+  expect(await Effect.runPromise(observe("local", Effect.succeed("completed")))).toBe("completed");
 });

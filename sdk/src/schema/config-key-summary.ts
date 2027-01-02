@@ -36,17 +36,36 @@ const alternatives = (summaries: readonly string[]): string => {
   return `${parts.slice(0, -1).join(", ")}, or ${parts.at(-1)}`;
 };
 
+const VALUE_KINDS = ["string", "integer", "number", "boolean", "null", "array", "object"] as const;
+type ValueKind = (typeof VALUE_KINDS)[number];
+
+const admitsKind = (types: readonly unknown[], kind: ValueKind): boolean =>
+  types.includes(kind) || (kind === "integer" && types.includes("number"));
+
+const valueKind = (value: unknown): ValueKind | undefined => {
+  if (typeof value === "string") return "string";
+  if (typeof value === "boolean") return "boolean";
+  if (typeof value === "number") return Number.isInteger(value) ? "integer" : "number";
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  if (Predicate.isObject(value)) return "object";
+};
+
 /** Summaries describe the projected value, not whole-document admission. */
-export const schemaSummary = (document: JsonSchema.JsonSchema, node: SchemaNode): string => {
+export const schemaSummary = (
+  document: JsonSchema.JsonSchema,
+  node: SchemaNode,
+): { readonly text: string; readonly kinds: ReadonlySet<ValueKind> } => {
   const active = new Set<unknown>();
-  const visit = (node: SchemaNode): readonly string[] => {
+  const kinds = new Set<ValueKind>();
+  const visit = (node: SchemaNode, atKey: boolean): readonly string[] => {
     if (active.has(node)) return ["any value"];
     active.add(node);
-    const summary = summarize(node);
+    const summary = summarize(node, atKey);
     active.delete(node);
     return summary;
   };
-  const summarize = (node: SchemaNode): readonly string[] => {
+  const summarize = (node: SchemaNode, atKey: boolean): readonly string[] => {
     const parts = conjuncts(document, node);
     if (parts.some(forbidden)) return ["not accepted"];
     const objects = parts.filter((part) => typeof part !== "boolean");
@@ -55,9 +74,7 @@ export const schemaSummary = (document: JsonSchema.JsonSchema, node: SchemaNode)
       typeof part.type === "string" ? [[part.type]] : Array.isArray(part.type) ? [part.type] : [],
     );
     if (typeSets.length > 0) {
-      const accepted = ["string", "integer", "number", "boolean", "null", "array", "object"].filter((type) =>
-        typeSets.every((types) => types.includes(type) || (type === "integer" && types.includes("number"))),
-      );
+      const accepted = VALUE_KINDS.filter((kind) => typeSets.every((types) => admitsKind(types, kind)));
       if (accepted.length === 0) return ["not accepted"];
       const types = accepted.includes("number") ? accepted.filter((type) => type !== "integer") : accepted;
       merged.type = types.length === 1 ? types[0] : types;
@@ -83,7 +100,7 @@ export const schemaSummary = (document: JsonSchema.JsonSchema, node: SchemaNode)
       });
       const summaries = branches.flatMap((branch) => {
         const member = schemaNode(branch);
-        return member === undefined ? [] : visit(conjoin([...siblings, member]));
+        return member === undefined ? [] : visit(conjoin([...siblings, member]), atKey);
       });
       active.delete(branches);
       const accepted = summaries.filter((summary) => summary !== "not accepted");
@@ -95,20 +112,35 @@ export const schemaSummary = (document: JsonSchema.JsonSchema, node: SchemaNode)
     );
     const firstChoices = choices[0];
     if (firstChoices !== undefined) {
-      const accepted = firstChoices.filter((value) =>
-        choices.every((values) =>
-          values.some((candidate) => JSON.stringify(candidate) === JSON.stringify(value)),
-        ),
-      );
+      const accepted = firstChoices.filter((value) => {
+        const kind = valueKind(value);
+        return (
+          kind !== undefined &&
+          typeSets.every((types) => admitsKind(types, kind)) &&
+          choices.every((values) =>
+            values.some((candidate) => JSON.stringify(candidate) === JSON.stringify(value)),
+          )
+        );
+      });
       if (accepted.length === 0) return ["not accepted"];
+      if (atKey) {
+        for (const value of accepted) {
+          const kind = valueKind(value);
+          if (kind !== undefined) kinds.add(kind);
+        }
+      }
       return [accepted.length === 1 ? literal(accepted[0]) : `one of ${accepted.map(literal).join(", ")}`];
     }
     if (Array.isArray(merged.type)) {
-      return [...new Set(merged.type.flatMap((type) => visit({ ...merged, type })))];
+      return [...new Set(merged.type.flatMap((type) => visit({ ...merged, type }, atKey)))];
     }
     const type =
       merged.type ??
       (merged.properties || merged.additionalProperties || merged.patternProperties ? "object" : undefined);
+    if (atKey) {
+      const kind = VALUE_KINDS.find((kind) => kind === type);
+      if (kind !== undefined) kinds.add(kind);
+    }
     let summary: string;
     switch (type) {
       case "integer":
@@ -137,7 +169,7 @@ export const schemaSummary = (document: JsonSchema.JsonSchema, node: SchemaNode)
           const item = schemaNode(part.items);
           return item === undefined ? [] : [item];
         });
-        summary = `a list of ${alternatives(visit(conjoin(items)).map(plural))}`;
+        summary = `a list of ${alternatives(visit(conjoin(items), false).map(plural))}`;
         break;
       }
       case "object": {
@@ -158,7 +190,9 @@ export const schemaSummary = (document: JsonSchema.JsonSchema, node: SchemaNode)
           fixed || values.length === 0
             ? "a mapping"
             : `a mapping of names to ${alternatives(
-                visit(conjoin(values)).map((value) => (value.startsWith("text") ? value : plural(value))),
+                visit(conjoin(values), false).map((value) =>
+                  value.startsWith("text") ? value : plural(value),
+                ),
               )}`;
         break;
       }
@@ -170,5 +204,5 @@ export const schemaSummary = (document: JsonSchema.JsonSchema, node: SchemaNode)
     const unit = type === "array" ? "item" : "entry";
     return [summary + quantityQualifier(minimum, maximum, unit)];
   };
-  return alternatives(visit(node));
+  return { text: alternatives(visit(node, true)), kinds };
 };

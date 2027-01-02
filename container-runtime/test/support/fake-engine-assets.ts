@@ -6,8 +6,19 @@ import type { FakeContainers } from "./fake-engine-containers.ts";
 import { matchesLabels } from "./fake-engine-routes.ts";
 import { type FakeImage, type FakeVolume, VolumeConfig, concat, json, missing } from "./fake-engine-state.ts";
 
+export const storageMarkerName = "lando-storage-identity-v1";
+export const fakeStorageUuid = "00000000-0000-4000-8000-000000000001";
+export const replacementStorageUuid = "00000000-0000-4000-8000-000000000002";
+export const storageMarker = (uuid: string) => ({
+  Name: storageMarkerName,
+  Driver: "local",
+  Options: {},
+  Labels: { "dev.lando.storage-identity-version": "1", "dev.lando.storage-identity": uuid },
+});
+
 export class FakeAssets {
   readonly volumes = new Map<string, FakeVolume>();
+  storageIdentity: FakeVolume | undefined = storageMarker(fakeStorageUuid);
   readonly images = new Map<string, FakeImage>();
   readonly registry = new Map<string, FakeImage>();
   readonly uploads: Uint8Array[] = [];
@@ -20,13 +31,18 @@ export class FakeAssets {
 
   createVolume(input: DataPlaneHttpRequest) {
     const volume = Schema.decodeUnknownSync(VolumeConfig)(input.body);
+    if (volume.Name === storageMarkerName) {
+      if (this.storageIdentity !== undefined) return json(409, { message: "Volume already exists" });
+      this.storageIdentity = { ...volume, Driver: "local", Options: {} };
+      return json(201, this.storageIdentity);
+    }
     if (this.volumes.has(volume.Name)) return json(409, { message: "Volume already exists" });
     this.volumes.set(volume.Name, volume);
     return json(201, volume);
   }
 
   inspectVolume(name: string) {
-    const volume = this.volumes.get(name);
+    const volume = name === storageMarkerName ? this.storageIdentity : this.volumes.get(name);
     return volume === undefined ? missing(name) : json(200, volume);
   }
 

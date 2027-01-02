@@ -1,6 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { finishInterruptedPublication } from "@lando/container-runtime/interrupted-publication";
-import { nativeEngineProvider, seededEngine } from "@lando/container-runtime/testing/seeded-engine";
+import {
+  nativeEngineProvider,
+  seededEngine,
+  switchableEngine,
+} from "@lando/container-runtime/testing/seeded-engine";
 import { classifyVolumeArchiveCommand } from "@lando/container-runtime/volume-archive";
 import { failureOutcomeFromCause, mergeFailure } from "@lando/sdk/command-result";
 import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
@@ -74,18 +78,11 @@ test.each(interruptions)(
       remediation:
         "Run `lando doctor` to check the container runtime, then retry the command. Run `lando setup` if the runtime is not installed or healthy.",
     });
-    const provider = nativeEngineProvider(
-      () => live,
-      Effect.suspend(() =>
-        live !== original && problem === "outage"
-          ? Effect.fail(down)
-          : Effect.succeed({
-              host: { hostname: live === original ? "original" : "replacement" },
-              store: { graphRoot: "/storage" },
-            }),
-      ),
-      `/test/${crypto.randomUUID()}.sock`,
-    );
+    const foreign = switchableEngine(replacement);
+    foreign.change();
+    if (problem === "outage")
+      replacement.observers.set("storage.identity", () => replacement.fail("storage.identity", down));
+    const provider = nativeEngineProvider(() => live, foreign.info, `/test/${crypto.randomUUID()}.sock`);
     const { harness, snapshot, mover, deps, stateStore } = await makeRetentionTestDeps(
       { password: "lando" },
       provider,
@@ -152,17 +149,16 @@ test.each(interruptions)(
       remediation: expect.stringMatching(
         problem === "outage"
           ? /do not repeat.*lando doctor.*lando setup.*lando start/iu
-          : /do not repeat.*graphRoot.*lando start/iu,
+          : /do not repeat.*storage marker.*lando start/iu,
       ),
     });
     if (problem === "outage") {
       expect(error).toMatchObject({ cause: { cause: down } });
-      expect(error).not.toMatchObject({ remediation: expect.stringMatching(/graphRoot|retry|try again/iu) });
+      expect(error).not.toMatchObject({ remediation: expect.stringMatching(/retry|try again/iu) });
     }
     expect(harness.lifecycle()).toEqual(["suspend"]);
     const notices = harness.events().flatMap((event) => (event._tag === "message.info" ? [event.body] : []));
     expect(notices.join(" ")).not.toMatch(/volume was removed|empty database/u);
-    if (problem === "outage") expect(notices.join(" ")).not.toContain("graphRoot");
     const interrupted = await record();
     expect(interrupted).toMatchObject({ operation: "restore-native", snapshotId: point.id });
     expect(await settle()).toMatchObject(

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { chmod, mkdir, rm } from "node:fs/promises";
+import { chmod, mkdir } from "node:fs/promises";
 import { privateMountsContainerDir, privateMountsDir, privateMountsEphemeralDir } from "@lando/paths";
 import { sha256Hex } from "@lando/sdk/digest";
 import { ServiceStartError } from "@lando/sdk/errors";
@@ -19,7 +19,8 @@ import { ContainerPlanError } from "./container-plan-error.ts";
 import type { EngineDialect } from "./dialect.ts";
 import type { ProviderErrorContext } from "./engine-api.ts";
 import { inlineSeccompProfile } from "./podman/seccomp.ts";
-import { pruneContainerPrivateCopies, publishPrivateCopy } from "./private-copy-store.ts";
+import { pruneContainerPrivateCopies } from "./private-copy-retirement.ts";
+import { publishPrivateCopy } from "./private-copy-store.ts";
 import { ServiceLoweringError } from "./service-lowering-error.ts";
 
 type FileIdentity = { readonly source: string; readonly digest: string };
@@ -180,13 +181,6 @@ const ensurePrivateMountsRoot = async (root: string): Promise<void> => {
   await mkdir(base, { recursive: true, mode: 0o700 });
   await chmod(base, 0o700);
 };
-
-/** Windows refuses to unlink read-only copies, so pruning clears that attribute on each one first. */
-const removeDirectoryBestEffort = (directory: string): Effect.Effect<void> =>
-  Effect.promise(async () => {
-    await pruneContainerPrivateCopies(directory, new Set());
-    await rm(directory, { recursive: true, force: true }).catch(() => undefined);
-  });
 
 const configuredUserDataRoot = Effect.fnUntraced(function* (
   ctx: ProviderErrorContext,
@@ -349,7 +343,7 @@ export const prepareEphemeralPrivateFileMounts = Effect.fn(
         crypto.randomUUID().replaceAll("-", "").slice(0, 16),
       ),
     ),
-    removeDirectoryBestEffort,
+    (directory) => Effect.promise(() => pruneContainerPrivateCopies(directory)),
   );
   const published = yield* publishServiceCopies(ctx, service, directory, engine);
   return { ...plan, services: { ...plan.services, [serviceName]: published.service } };

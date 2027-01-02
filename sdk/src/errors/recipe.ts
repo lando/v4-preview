@@ -84,6 +84,13 @@ export class RecipeSourceError extends Schema.TaggedError<RecipeSourceError>()("
     "missing-executable",
   ]),
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+  retryAfterMs: Schema.optional(
+    Schema.Number.annotate({
+      description:
+        "Server-requested Retry-After wait in milliseconds from a 429/503 response; absent when no valid hint was sent.",
+    }),
+  ),
+  cause: Schema.optional(Schema.Unknown),
 }) {}
 
 export class RecipeManifestParseError extends Schema.TaggedError<RecipeManifestParseError>()(

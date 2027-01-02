@@ -16,6 +16,8 @@ import {
 } from "@lando/sdk/services";
 import { type Context, Effect, Layer } from "effect";
 
+import { ExecutionAdmission, authorizeHost } from "../execution/admission.ts";
+import { admittedShell, requireUnmanagedShell } from "../execution/shell-receiver.ts";
 import { validateHostShellSteps } from "./host-shell-validation.ts";
 import { ShellRedactionTokens } from "./shell-runner.ts";
 import { streamArgvCommand } from "./shell-script-stream.ts";
@@ -86,8 +88,17 @@ const hostRun = Effect.fn("ToolingEngine.run")(function* (
   _provider: RuntimeProviderShape,
 ) {
   const steps = resolveHostSteps(invocation);
+  const receiver = admittedShell(shell);
   // The shell runner refuses one bad step; checking them all first keeps an invocation all-or-nothing.
   yield* validateHostShellSteps(invocation.tool, steps);
+  const admission = yield* ExecutionAdmission;
+  // Direct host tooling may mix argv and shell steps. Check the known
+  // operations before resolving values or dispatching any part of the task.
+  if (admission !== undefined) {
+    for (const kind of new Set(steps.map((step) => step.kind))) {
+      yield* authorizeHost(kind === "shell" ? "host-shell" : "host-argv", invocation.cwd ?? "");
+    }
+  }
   const session = yield* (yield* EnvironmentValueResolver).openSession();
   const env = invocation.env === undefined ? undefined : yield* session.resolveEnvironment(invocation.env);
   if (steps.length === 0) return yield* Effect.fail(missingHostStepsError(invocation.tool));
@@ -109,7 +120,7 @@ const hostRun = Effect.fn("ToolingEngine.run")(function* (
           tool: invocation.tool,
           redaction: yield* ShellRedactionTokens,
         })
-      : shell
+      : receiver
           .exec(command.source, options)
           .pipe(
             recoverToolingShellResult<ShellExecError, ToolingExecError>((cause) =>
@@ -225,6 +236,7 @@ export const runHostScript = Effect.fn("ShellRunner.runHostScript")(function* (
   permittedRoots: ReadonlyArray<string>,
   options?: ShellScriptOptions,
 ) {
+  yield* requireUnmanagedShell(options?.cwd);
   const resolved = yield* resolveScriptPath(scriptPath, permittedRoots);
   if (options?.signal?.aborted) return yield* Effect.interrupt;
   return yield* (yield* ShellRunner).runScript(resolved, options);

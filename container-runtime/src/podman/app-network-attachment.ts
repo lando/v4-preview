@@ -7,7 +7,7 @@ import {
   landoServiceNetworkAttachments,
 } from "@lando/sdk/schema";
 import type { AppNetworkReconcile, ProviderError } from "@lando/sdk/services";
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option, Result, Schema } from "effect";
 
 import { serviceContainerName } from "../container-name.ts";
 import type {
@@ -93,6 +93,7 @@ const NetworkLabels = Schema.Struct({
 });
 
 const OPERATION = "reconcileAppNetworks";
+const OWNERSHIP_INSPECT_CONCURRENCY = 4;
 
 /** The container's network endpoints. An unreadable inspect fails rather than reading as "on no network". */
 const observeEndpoints = Effect.fnUntraced(function* (deps: AttachmentDeps, containerId: string) {
@@ -230,43 +231,58 @@ export const reconcileAppNetworks = Effect.fn("RuntimeProvider.reconcileAppNetwo
         }),
       ),
     );
-  const desired: Array<{ readonly name: string; readonly networkId: string }> = [];
-  // A wanted network whose ownership could not be read keeps whatever attachment it has.
-  const unresolved = new Set<string>();
-  for (const app of apps) {
+  const candidates = apps.flatMap((app) => {
     const name = landoAppNetworkName(app);
-    if (name === undefined || own.has(name)) continue;
-    const owned = yield* step(
-      name,
-      inspectOwnedNativeId(
-        deps.api,
-        {
-          kind: "network",
-          name,
-          labels: networkOwnershipLabels(app),
-          legacy: app.identity?.dataRoot === undefined ? "accept" : "reject",
-        },
-        deps.ctx,
-      ),
-    );
-    if (!owned.ok) unresolved.add(name);
-    else if (owned.value !== undefined) desired.push({ name, networkId: owned.value });
+    return name === undefined || own.has(name) ? [] : [{ app, name }];
+  });
+  // Inspect concurrently, then consume results in input order. Writes on the router stay serial.
+  const inspected = yield* Effect.forEach(
+    candidates,
+    ({ app, name }) =>
+      Effect.result(
+        inspectOwnedNativeId(
+          deps.api,
+          {
+            kind: "network",
+            name,
+            labels: networkOwnershipLabels(app),
+            legacy: app.identity?.dataRoot === undefined ? "accept" : "reject",
+          },
+          deps.ctx,
+        ),
+      ).pipe(Effect.map((owned) => ({ name, owned }))),
+    { concurrency: OWNERSHIP_INSPECT_CONCURRENCY },
+  );
+  const desired = new Map<string, string>();
+  const protectedNames = new Set(own);
+  const ownIds = new Set(
+    endpoints.flatMap(({ name, networkId }) => (own.has(name) && networkId !== undefined ? [networkId] : [])),
+  );
+  for (const { name, owned } of inspected) {
+    if (Result.isFailure(owned)) {
+      failed.push({ network: name, reason: owned.failure.message });
+      // An unreadable bridge keeps its attachment.
+      protectedNames.add(name);
+    } else if (owned.success !== undefined) {
+      protectedNames.add(name);
+      if (!ownIds.has(owned.success) && !desired.has(owned.success)) desired.set(owned.success, name);
+    }
   }
-  const matches = (endpoint: Endpoint, network: (typeof desired)[number]) =>
-    endpoint.name === network.name || endpoint.networkId === network.networkId;
+  const byName = new Map(endpoints.map((endpoint) => [endpoint.name, endpoint]));
+  const byId = new Map(endpoints.map((endpoint) => [endpoint.networkId, endpoint]));
   const engineAliases = new Set([serviceContainerName(plan, service), containerId.slice(0, 12)]);
   const wanted = new Set(aliases);
-  const changed: Array<(typeof desired)[number]> = [];
+  const changed: Array<{ name: string; networkId: string }> = [];
   // Join missing networks first: they have no gap, so a starting app's own bridge is ready soonest.
-  for (const network of desired) {
-    const endpoint = endpoints.find((candidate) => matches(candidate, network));
+  for (const [networkId, name] of desired) {
+    const endpoint = byId.get(networkId) ?? byName.get(name);
     if (endpoint === undefined) {
-      yield* step(network.name, connect(deps, network.networkId, containerId, aliases));
+      yield* step(name, connect(deps, networkId, containerId, aliases));
       continue;
     }
     const current = new Set(endpoint.aliases);
     const drift = endpoint.aliases.some((alias) => !wanted.has(alias) && !engineAliases.has(alias));
-    if (drift || !aliases.every((alias) => current.has(alias))) changed.push(network);
+    if (drift || !aliases.every((alias) => current.has(alias))) changed.push({ name, networkId });
   }
   for (const network of changed) {
     const left = yield* step(network.name, disconnect(deps, OPERATION, network.networkId, containerId));
@@ -274,9 +290,9 @@ export const reconcileAppNetworks = Effect.fn("RuntimeProvider.reconcileAppNetwo
   }
   for (const endpoint of endpoints) {
     if (
-      own.has(endpoint.name) ||
-      unresolved.has(endpoint.name) ||
-      desired.some((network) => matches(endpoint, network))
+      protectedNames.has(endpoint.name) ||
+      (endpoint.networkId !== undefined &&
+        (ownIds.has(endpoint.networkId) || desired.has(endpoint.networkId)))
     )
       continue;
     const reference = endpoint.networkId ?? endpoint.name;

@@ -493,10 +493,7 @@ const withDrupalSettings = (
                 },
               }
             : {}),
-          // The Lando 4 Drupal recipe replaces a task of an earlier file, like every recipe does.
-          ...(index === 0 && (naming === 0 || recipe !== "drupal11") && chance(0.4)
-            ? { tooling: { ...mapping(tooling), drush } }
-            : {}),
+          ...(index === 0 && chance(0.4) ? { tooling: { ...mapping(tooling), drush } } : {}),
         },
       ];
     }),
@@ -723,3 +720,76 @@ export const appsOfEverything = (
     ],
   ];
 };
+
+/** Reduced cases keep exercising the same layers when the generator's random choices change. */
+export const layeredApps = [
+  [
+    "a probe before a service user",
+    {
+      ".lando.yml": { name: "app", services: { web: { type: "php:8.3", healthcheck: "id -u" } } },
+      ".lando.local.yml": { services: { web: { meUser: "www-data" } } },
+    },
+  ],
+  [
+    "a mail sender removed and restored as PHP",
+    {
+      ".lando.yml": {
+        name: "app",
+        services: { worker: { type: "node:22" }, mail: { type: "mailpit", mailFrom: ["worker"] } },
+      },
+      ".lando.local.yml": { services: { worker: null } },
+      ".lando.user.yml": { services: { worker: { type: "php:8.3" } } },
+    },
+  ],
+  [
+    "an explicit database port before portforward",
+    {
+      ".lando.yml": {
+        name: "app",
+        recipe: "lamp",
+        services: { database: { overrides: { ports: ["3306"] } } },
+      },
+      ".lando.local.yml": { services: { database: { portforward: 3307 } } },
+    },
+  ],
+  [
+    "a proxy before its MEAN service",
+    {
+      ".lando.base.yml": { proxy: { appserver: ["app.lndo.site:3000"] } },
+      ".lando.yml": { name: "app", recipe: "mean" },
+    },
+  ],
+  [
+    "a server after Varnish is removed",
+    {
+      ".lando.base.yml": { services: { one: { type: "node" }, two: { type: "varnish", backends: ["one"] } } },
+      ".lando.yml": { name: "app", services: { two: null } },
+    },
+  ],
+  [
+    "a Laravel image before nginx",
+    {
+      ".lando.yml": { name: "app", recipe: "laravel" },
+      ".lando.local.yml": { services: { appserver: { overrides: { image: "my/php:1" } } } },
+      ".lando.user.yml": { services: { appserver: { via: "nginx" } } },
+    },
+  ],
+  [
+    "an appserver image before WordPress",
+    {
+      ".lando.base.yml": { services: { appserver: { overrides: { image: "php:8.3-apache" } } } },
+      ".lando.yml": { name: "app", recipe: "wordpress" },
+    },
+  ],
+  [
+    "WordPress returning to PHP",
+    {
+      ".lando.yml": { name: "app", recipe: "wordpress" },
+      ".lando.local.yml": {
+        services: { appserver: { type: "node:24" } },
+        proxy: { appserver: ["app.lndo.site:3000"] },
+      },
+      ".lando.user.yml": { config: { via: "nginx" }, services: { appserver: { type: "php:8.3" } } },
+    },
+  ],
+] as const;

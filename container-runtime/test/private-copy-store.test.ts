@@ -9,12 +9,8 @@ import {
   privateMountsEphemeralDir,
 } from "@lando/paths";
 import { appIdentityKey } from "@lando/sdk/schema";
-import {
-  type PrivateCopyFs,
-  nodePrivateCopyFs,
-  pruneContainerPrivateCopies,
-  publishPrivateCopy,
-} from "../src/private-copy-store.ts";
+import { pruneContainerPrivateCopies } from "../src/private-copy-retirement.ts";
+import { type PrivateCopyFs, nodePrivateCopyFs, publishPrivateCopy } from "../src/private-copy-store.ts";
 
 const wanted = { contents: new TextEncoder().encode("memory_limit = 1G\n"), mode: 0o444 };
 const TEXT = "memory_limit = 1G\n";
@@ -34,7 +30,7 @@ const barrier = (parties: number) => {
 
 const fixture = async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-private-copy-"));
-  const dir = join(root, "service-dir");
+  const dir = join(root, "owner", "provider", "service-dir");
   return {
     root,
     dir,
@@ -82,7 +78,6 @@ describe("private copy publication", () => {
     const fs: PrivateCopyFs = {
       stat: checked("stat", nodePrivateCopyFs.stat),
       readFile: checked("readFile", nodePrivateCopyFs.readFile),
-      readdir: checked("readdir", nodePrivateCopyFs.readdir),
       writeSynced: checked("writeSynced", nodePrivateCopyFs.writeSynced),
       mkdir: checked("mkdir", nodePrivateCopyFs.mkdir),
       chmod: checked("chmod", nodePrivateCopyFs.chmod),
@@ -215,15 +210,7 @@ describe("private copy publication", () => {
     expect(existsSync(first.source)).toBe(false);
     expect(existsSync(second.source)).toBe(true);
     // Pruning failure never throws.
-    await expect(
-      pruneContainerPrivateCopies(f.dir, new Set(), {
-        readdir: async () => {
-          throw Object.assign(new Error("denied"), { code: "EACCES" });
-        },
-        chmod: nodePrivateCopyFs.chmod,
-        rm: nodePrivateCopyFs.rm,
-      }),
-    ).resolves.toBeUndefined();
+    await expect(pruneContainerPrivateCopies(second.source, new Set())).resolves.toBeUndefined();
   });
 
   test("layout separates case-variant services and bounds paths within Windows MAX_PATH", () => {

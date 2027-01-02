@@ -1,14 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { ProcessTimeoutError } from "@lando/sdk/errors";
+import { ExecutionPolicyError, ProcessTimeoutError } from "@lando/sdk/errors";
 import { ProcessRunner } from "@lando/sdk/services";
 import { Cause, Effect, Exit, Layer, Option, Result, Stream } from "effect";
 
+import { ExecutionAdmission } from "../../src/execution/admission.ts";
 import {
   HostProxyOpenerError,
   canOpenHost,
   openHostTarget,
   openUrl,
   openerArgvFor,
+  revealHostPath,
 } from "../../src/services/host-opener";
 
 test("keeps the process failure as the host opener cause", async () => {
@@ -99,4 +101,22 @@ describe("openUrl", () => {
     }
     expect(record.commands).toEqual([]);
   });
+});
+
+test("a host argv grant cannot launch a desktop opener or reveal a path", async () => {
+  const record: { commands: (readonly string[])[] } = { commands: [] };
+  for (const operation of [openUrl("https://fixture.invalid"), revealHostPath("/fixture", false)]) {
+    const failure = await Effect.runPromise(
+      operation.pipe(
+        Effect.provide(fakeProcess(record)),
+        Effect.provideService(ExecutionAdmission, {
+          authorizeSecret: () => Effect.die("Unexpected secret"),
+          authorizeHost: () => Effect.succeed("/fixture"),
+        }),
+        Effect.flip,
+      ),
+    );
+    expect(failure).toBeInstanceOf(ExecutionPolicyError);
+  }
+  expect(record.commands).toEqual([]);
 });

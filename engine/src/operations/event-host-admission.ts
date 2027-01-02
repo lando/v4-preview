@@ -2,10 +2,9 @@ import { HostFileScope } from "@lando/data-mover/host-file";
 import { type EventHostSite, eventHostPaths, eventStepHostSites } from "@lando/landofile/host-code";
 import type { AppPlan, LandofileEventName } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { requireApprovals } from "../project-approval/authorize.ts";
-import { projectRequest } from "../project-approval/host-code.ts";
 import { coveredEventFiles } from "../project-approval/outside-files.ts";
-import { planHostCode } from "../project-approval/plan-exposure.ts";
+import { planHostCode, requirePlanGrants } from "../project-approval/plan-exposure.ts";
+import { scratchProjectRoot } from "../scratch-app/identity.ts";
 import type { ResolvedToolingCommandStepLeaf, ResolvedToolingTaskStepLeaf } from "../tooling/step-runner.ts";
 
 /**
@@ -31,8 +30,9 @@ export const withHostStepApproval = Effect.fnUntraced(function* <
   const code = yield* planHostCode(plan, step);
   const { outsideFiles } = code.targets;
   const authored = code.authored(event, leaf.authoredIndex);
+  const appRoot = scratchProjectRoot(plan);
   const files = yield* coveredEventFiles({
-    appRoot: String(plan.root),
+    appRoot,
     writable: Object.values(plan.services).flatMap(({ mounts }) =>
       mounts.flatMap((mount) => (mount.type === "bind" && !mount.readOnly ? [mount.source] : [])),
     ),
@@ -52,7 +52,7 @@ export const withHostStepApproval = Effect.fnUntraced(function* <
   const scopedRun = taken.some(({ kind }) => kind === "file")
     ? approvedRun.pipe(
         Effect.provideService(HostFileScope, {
-          root: String(plan.root),
+          root: appRoot,
           ...(file?.kind === "file" ? { approved: file.target } : {}),
         }),
       )
@@ -70,7 +70,7 @@ const requireStep = Effect.fnUntraced(function* (
   sites: readonly EventHostSite[],
 ) {
   const grant = yield* stepGrant(event, index, sites);
-  yield* requireApprovals(yield* projectRequest(String(plan.root), [grant]), "check");
+  yield* requirePlanGrants(plan, [grant], "check");
 });
 
 /** Approve a project step whose own command runs on the host, whatever planning made of it. */

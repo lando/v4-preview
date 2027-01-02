@@ -8,6 +8,8 @@ import type { AppPlan } from "@lando/sdk/schema";
 import { createRedactor, isSecretInputName } from "@lando/sdk/secrets";
 import { type RuntimeProvider, RuntimeProviderRegistry, StreamFrameSink } from "@lando/sdk/services";
 import { Deferred, Effect } from "effect";
+import { isAdmissionError } from "../execution/admission.ts";
+import { authorizeToolingService } from "../execution/tooling-service.ts";
 import { checkToolingService, toolingServiceSelection } from "../tooling/service-target.ts";
 import type { DynamicToolingVarResolver } from "../tooling/step-runner.ts";
 import { type CompileToolingInput, executeToolingInvocations, stepInvocation } from "./tooling-compile.ts";
@@ -90,6 +92,8 @@ export const makeDynamicToolingVarResolver = (input: {
           ? "in the primary service"
           : `in service ${invocation.service}`;
     const needsProvider = invocation.service !== ":host";
+    if (needsProvider)
+      yield* authorizeToolingService(input.plan, invocation.tool, invocation.service, invocation.user);
     if (needsProvider && input.authorizeContainer !== undefined) yield* input.authorizeContainer;
     if (needsProvider && provider === undefined)
       provider = yield* (yield* RuntimeProviderRegistry).select(input.plan);
@@ -134,7 +138,7 @@ export const makeDynamicToolingVarResolver = (input: {
         }),
       }),
       mapFailures((error) => {
-        if (error._tag === "HostApprovalRequiredError") return error;
+        if (isAdmissionError(error) || error._tag === "HostApprovalRequiredError") return error;
         return error._tag === "ToolingCompileError"
           ? new ToolingCompileError({
               issues: error.issues,

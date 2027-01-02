@@ -10,6 +10,7 @@ import * as DiskStateStore from "@lando/state-store/service";
 import { Effect } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { destroyApp } from "../../src/operations/destroy.ts";
+import { podmanStorage } from "../support/podman-storage.ts";
 import { makeHarness, plan } from "./destroy-progress-topology-support.ts";
 
 test.each([
@@ -17,11 +18,12 @@ test.each([
   ["idle", {}, 1],
   ["idle with --provider=docker", { providerId: ProviderId.make("docker") }, 1],
 ] as const)(
-  "destroy --purge shares readiness across legacy snapshots when their managed owner is %s",
+  "destroy --purge shares readiness across marked snapshots when their managed owner is %s",
   async (initial, options, expected) => {
     const harness = makeHarness();
     const paths = await Effect.runPromise(PathsService.pipe(Effect.provide(harness.layer)));
     const owner = planAppIdentity(plan);
+    const { identity: engine } = podmanStorage("/run/managed.sock");
     const store = { app: plan.id, store: "database" };
     const dir = join(paths.ownerSnapshotsDir(owner.ownerKey), store.store);
     await mkdir(dir, { recursive: true });
@@ -32,11 +34,10 @@ test.each([
         owner,
         store,
         createdAt: "2026-05-15T00:00:00Z",
-        native: { ...image, provider: "lando", format: "native" },
+        native: { ...image, provider: "lando", format: "native", engine },
       };
       await writeFile(join(dir, `${id}.json`), JSON.stringify({ version: 4, data }));
     }
-    const engine = { endpoint: "/run/managed.sock", fingerprint: "recording-engine" };
     let running = initial === "running";
     let preparations = 0;
     const removed: string[] = [];
@@ -49,6 +50,7 @@ test.each([
       id: "lando",
       getStatus: Effect.sync(() => ({ state: running ? ("running" as const) : ("idle" as const) })),
       ensureReady,
+      readEngineIdentity: Effect.sync(() => (running ? engine : undefined)),
       inspectVolumeSnapshot: () =>
         running ? Effect.succeed({ engine, status: "present" }) : Effect.die("inspected an idle owner"),
       removeVolumeSnapshot: (ref, options) =>

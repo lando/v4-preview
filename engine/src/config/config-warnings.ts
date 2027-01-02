@@ -4,6 +4,7 @@ import { type LandoCommandWarning, type ValidationIssue, formatValidationIssuePa
 export const preexistingConfigIssuesWarning = (
   file: string,
   issues: readonly ValidationIssue[],
+  indexedSelectors = false,
 ): LandoCommandWarning => {
   const issueFile = ({ source }: ValidationIssue) =>
     source && "file" in source ? (source.file ?? file) : file;
@@ -20,7 +21,9 @@ export const preexistingConfigIssuesWarning = (
         const path = issue.displayPath ?? formatValidationIssuePath(issue.source?.path ?? issue.path);
         return { ...issue, suggestion: path ? `Edit ${target} to fix ${path}.` : `Edit ${target}.` };
       }
-      const path = issue.displayPath ?? formatValidationIssuePath(issue.path);
+      const path =
+        issue.displayPath ??
+        formatValidationIssuePath(indexedSelectors ? (issue.source?.path ?? issue.path) : issue.path);
       return { ...issue, suggestion: `Fix or unset ${path} in ${file}.` };
     }),
     remediation: otherFile

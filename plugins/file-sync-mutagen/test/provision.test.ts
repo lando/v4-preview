@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { ToolExtractError, ToolManifestError } from "@lando/sdk/errors";
 import type { ToolArtifactEntry } from "@lando/sdk/schema";
 import { Cause, Effect, Exit } from "effect";
+import pin from "../mutagen-pin.json" with { type: "json" };
 
 import {
   MUTAGEN_TOOL_MANIFEST,
@@ -148,7 +149,7 @@ const writeFingerprint = async (path: string, bytes: Uint8Array): Promise<void> 
 describe("MUTAGEN_TOOL_MANIFEST", () => {
   test("decodes the canonical ToolManifest with the expected host and agent keys", () => {
     expect(MUTAGEN_TOOL_MANIFEST.schemaVersion).toBe(1);
-    expect(MUTAGEN_TOOL_VERSION).toBe("v0.18.1");
+    expect(MUTAGEN_TOOL_VERSION).toBe(pin.version);
     expect(Object.keys(MUTAGEN_TOOL_MANIFEST.artifacts).sort()).toEqual([
       "darwin-arm64/agent-bundle",
       "darwin-arm64/agent/linux-amd64",

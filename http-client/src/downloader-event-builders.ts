@@ -10,6 +10,7 @@ import {
 } from "@lando/sdk/events";
 import type { LandoEvent } from "@lando/sdk/services";
 import type { DateTime } from "effect";
+import { formatRetryAfterWait } from "./downloader-retry-after.ts";
 
 interface DownloadEventContext {
   readonly origin: string;
@@ -36,6 +37,8 @@ interface RetryNoticeInput {
   readonly nextAttempt: number;
   readonly maxAttempts: number;
   readonly timestamp: DateTime.Utc;
+  /** Server-requested wait longer than the normal backoff, when one applies. */
+  readonly waitMs?: number | undefined;
 }
 
 export const makeDownloadEventBuilders = (context: DownloadEventContext) => {
@@ -76,7 +79,9 @@ export const makeDownloadEventBuilders = (context: DownloadEventContext) => {
     retryNotice: (input: RetryNoticeInput): MessageInfoEvent =>
       MessageInfoEvent.make({
         body: redact(
-          `Retrying ${context.filename ?? "download"} from ${origin} (attempt ${input.nextAttempt} of ${input.maxAttempts}): ${input.reason}.`,
+          input.waitMs === undefined
+            ? `Retrying ${context.filename ?? "download"} from ${origin} (attempt ${input.nextAttempt} of ${input.maxAttempts}): ${input.reason}.`
+            : `Waiting ${formatRetryAfterWait(input.waitMs)} before retrying ${context.filename ?? "download"} from ${origin} (attempt ${input.nextAttempt} of ${input.maxAttempts}): ${input.reason}.`,
         ),
         timestamp: input.timestamp,
       }),

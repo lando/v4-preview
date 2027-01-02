@@ -169,7 +169,12 @@ test("default reviewed index admits only pinned files and preserves source prece
     assert.deepEqual(completionRecords, [
       { event: "template-completion", data: { sourceKind: "git", stepKinds: ["files"], outcome: "success" } },
     ]);
-    assertLifecycle([directStart, directEnd]);
+    assertLifecycle([
+      directStart,
+      directEnd,
+      { ...directStart, _tag: "pre-template-run" },
+      { ...directEnd, _tag: "post-template-run" },
+    ]);
     for (const file of ["README.md", "index.html", "styles.css"]) {
       assert.deepEqual(
         await readFile(join(root, "direct-approved", file)),
@@ -317,7 +322,12 @@ test("default reviewed index admits only pinned files and preserves source prece
         data: { sourceKind: "index", stepKinds: ["files"], outcome: "success" },
       },
     ]);
-    assertLifecycle([acquisition, acquired]);
+    assertLifecycle([
+      acquisition,
+      acquired,
+      { ...acquisition, _tag: "pre-template-run" },
+      { ...acquired, _tag: "post-template-run" },
+    ]);
     assert.equal(applied.result.source.kind, "index");
     responseText = "{";
     const malformedWithCache = await run(1, "create", "index:static-site", "--describe");
@@ -623,6 +633,7 @@ test("default reviewed index admits only pinned files and preserves source prece
                   }),
                 ),
             })),
+            Effect.provideService(EventService, makeTestEventService(events)),
             Effect.provide(makeLandoRuntime({ bootstrap: "minimal" }) as Layer.Layer<unknown, unknown>),
             Effect.provideService(CliInvocation, {
               cwd: root,
@@ -634,14 +645,23 @@ test("default reviewed index admits only pinned files and preserves source prece
           ),
       );
 
+    events.length = 0;
     const failedWrite = await runWithReceiptFault("failed-receipt", "write", "--trust", "--yes");
+    assertLifecycle([directStart, directEnd]);
     assert.equal(failedWrite._tag, "Failure");
     assert.equal((failedWrite.failure as { _tag: string })._tag, "StateStoreError");
     await assert.rejects(access(join(root, "failed-receipt")), { code: "ENOENT" });
     assert.deepEqual((await run(0, "templates:trust")).result.receipts, []);
 
     // A new empty leaf appears after the receipt commits. Publication must refuse the changed target.
+    events.length = 0;
     const failedPublication = await runWithReceiptFault("failed-publication", "publish", "--trust");
+    assertLifecycle([
+      directStart,
+      directEnd,
+      { ...directStart, _tag: "pre-template-run" },
+      { ...directEnd, _tag: "post-template-run", outcome: "failure" },
+    ]);
     assert.equal(failedPublication._tag, "Failure");
     assert.equal((failedPublication.failure as { _tag: string })._tag, "TemplateTargetError");
     assert.deepEqual(await readdir(join(root, "failed-publication")), []);

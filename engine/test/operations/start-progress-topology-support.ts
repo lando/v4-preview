@@ -12,6 +12,7 @@ import {
   AppId,
   type AppPlan,
   type AppPlanBase,
+  type AppRouteOwner,
   LoadScopedLandofile,
   type ProviderCapabilities,
   ProviderId,
@@ -51,6 +52,7 @@ import {
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
+import type { AdmissionError } from "../../src/execution/admission.ts";
 import { startApp } from "../../src/operations/start.ts";
 import { applyTreeId } from "../../src/operations/start-progress.ts";
 import * as EnvironmentValueResolverLayer from "../../src/services/environment-value-resolver.ts";
@@ -167,7 +169,7 @@ export const makeHarness = (
     readonly onApply?: (
       plan: AppPlan,
       options?: ApplyOptions,
-    ) => void | number | Effect.Effect<void, import("@lando/sdk/services").ProviderError>;
+    ) => void | number | Effect.Effect<void, ProviderError | AdmissionError>;
     readonly onStop?: (observed: ServiceRuntimeInfo) => void;
     readonly inspect?: RuntimeProviderShape["inspect"];
     readonly exec?: RuntimeProviderShape["exec"];
@@ -180,6 +182,8 @@ export const makeHarness = (
     readonly disposeFileSyncTargets?: RuntimeProviderShape["disposeFileSyncTargets"];
   } = {},
 ) => {
+  const removeRoutes = (owner: AppRouteOwner) =>
+    Effect.sync(() => options.onRemoveRoutes?.()).pipe(Effect.andThen(TestRouterService.removeRoutes(owner)));
   const redaction = makeRedactionService();
   const plannedApp = options.plannedApp ?? plan;
   const stateStore = options.stateStore ?? makeTestStateStore();
@@ -508,10 +512,8 @@ export const makeHarness = (
           TestRouterService.applyRoutes(routes, owner).pipe(
             Effect.tap(() => options.afterApplyRoutes ?? Effect.void),
           ),
-        removeRoutes: (owner) =>
-          Effect.sync(() => options.onRemoveRoutes?.()).pipe(
-            Effect.andThen(TestRouterService.removeRoutes(owner)),
-          ),
+        removeRoutes,
+        removeRouteFiles: removeRoutes,
       }),
     ),
     BunShellRunner.layer(() => {

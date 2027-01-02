@@ -79,7 +79,7 @@ const makePlan = (logSources?: ReadonlyArray<FileLogSource>): AppPlan => {
 const makeFakeApi = (...chunks: ReadonlyArray<Uint8Array>) => {
   const calls: DockerHttpRequest[] = [];
   const api: DockerApiClient = {
-    info: Effect.succeed({}),
+    info: Effect.succeed({ ID: "fixture-docker" }),
     stream: (request) => {
       calls.push(request);
       return Stream.fromIterable(chunks);
@@ -107,7 +107,10 @@ describe("provider-docker log followers", () => {
           DockerProvider.layer({
             platform: "linux",
             env: {},
-            dockerApi: { ...fake.api, info: Effect.succeed({ Architecture: "amd64", OSType: "linux" }) },
+            dockerApi: {
+              ...fake.api,
+              info: Effect.succeed({ ID: "fixture-docker", Architecture: "amd64", OSType: "linux" }),
+            },
             logFileAccess: fs.access,
             resolveContainerHelper: () => Effect.die("injected access must bypass helper resolution"),
           }),
@@ -135,7 +138,9 @@ describe("provider-docker log followers", () => {
           DockerProvider.layer({
             platform: "linux",
             env: {},
-            dockerApi: { info: Effect.succeed({ Architecture: "amd64", OSType: "linux" }) },
+            dockerApi: {
+              info: Effect.succeed({ ID: "fixture-docker", Architecture: "amd64", OSType: "linux" }),
+            },
             resolveContainerHelper: () => Effect.die("missing services must not resolve helpers"),
           }),
         ),

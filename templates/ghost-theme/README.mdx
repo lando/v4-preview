@@ -1,0 +1,73 @@
+---
+id: ghost-theme-template
+provider: test
+timeout: 60000
+tags: [template, ghost-theme, ghost, theme]
+---
+
+# Create a Ghost theme
+
+Create a starter Ghost theme in a new folder. Run these commands from the
+directory where you want that folder. Lando bundles the starter, so they work
+before you run `lando setup` and without Node or npm on your host.
+
+<Guide>
+  <Scenario id="create-theme" render>
+    Add `--dry-run` to list the files first. A preview writes nothing.
+
+    <Step name="preview">
+      <Run command="lando create ghost-theme ghost-starter --yes --dry-run" />
+    </Step>
+    <Hidden reason="The preview names the files it would write, including the page template">
+      <Step name="preview-lists-page-template">
+        <Verify command="lando create ghost-theme ghost-starter --yes --dry-run --format=json" expect={{ stdout: { regex: "\"path\":\\s*\"page[.]hbs\"" } }} />
+      </Step>
+    </Hidden>
+
+    Leave off `--dry-run` to write the theme.
+
+    <Step name="write-theme">
+      <Run command="lando create ghost-theme ghost-starter --yes" />
+      <Verify file="ghost-starter/package.json" expect={{ regex: "\"name\":\\s*\"ghost-starter\"" }} />
+      <Verify file="ghost-starter/.lando.yml" expect={{ regex: "recipe:\\s*\\n\\s+id: ghost-theme" }} />
+    </Step>
+    <Hidden reason="Create fills in the theme name but must leave Handlebars expressions unrendered">
+      <Step name="templates-stay-handlebars">
+        <Verify file="ghost-starter/default.hbs" expect={{ regex: "\\{\\{\\{body\\}\\}\\}" }} />
+        <Verify file="ghost-starter/post.hbs" expect={{ regex: "\\{\\{#post\\}\\}" }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+  <Scenario id="normalized-name" render={false} reason="Normalize the folder name or --name for Ghost and reject invalid package names before writing">
+    <Step name="normalize-destination">
+      <Run command="lando create ghost-theme 'My Theme.v2_HTML' --yes" />
+      <Verify file="My Theme.v2_HTML/package.json" expect={{ regex: "\"name\":\\s*\"my-theme-v2-html\"" }} />
+    </Step>
+    <Step name="reject-invalid-name">
+      <Verify command="lando create ghost-theme portfolio --name=Theme__One --yes --format=json" expectExit={1} expect={{ stdout: { regex: "TemplateRequirementError[\\s\\S]*--name=my-theme" } }} />
+      <Run command="lando create ghost-theme portfolio --name=My_Theme --yes" />
+      <Verify file="portfolio/package.json" expect={{ regex: "\"name\":\\s*\"my-theme\"" }} />
+    </Step>
+    <Step name="reject-invalid-destination">
+      <Verify command="lando create ghost-theme 'Theme  One' --yes --format=json" expectExit={1} expect={{ stdout: { regex: "TemplateRequirementError[\\s\\S]*--name=my-theme" } }} />
+    </Step>
+  </Scenario>
+</Guide>
+
+The starter has a layout (`default.hbs`), a home page (`index.hbs`), a post
+template (`post.hbs`), a page template (`page.hbs`), a stylesheet, and the
+`.lando.yml` that runs Ghost.
+
+Ghost Admin shows the `name` from `package.json`. Lando lowercases the folder
+name and replaces spaces, dots, and underscores with hyphens. For example,
+`My Theme.v2_HTML` becomes `my-theme-v2-html`.
+
+If the result isn't a valid Ghost theme name, Lando stops before writing
+files. Pass `--name=my-theme` to choose a project name instead. Unlike a folder
+name, `--name` must start with a letter or digit and can contain only letters,
+digits, hyphens, and underscores. `--name=My_Theme` also gives you `my-theme`.
+
+Next, [start Ghost and activate the theme](../../recipes/ghost-theme/README.mdx#open-the-site-and-the-inbox).
+
+Already have a theme? Run `lando init . --recipe ghost-theme --yes` from its
+root instead. See [Start from your theme](../../recipes/ghost-theme/README.mdx#start-from-your-theme).

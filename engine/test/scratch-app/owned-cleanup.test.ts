@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
 import {
   makeOwnedResourcesCleanup,
   makeResourceOwnershipStore,
@@ -39,6 +38,7 @@ import {
 import { Effect } from "effect";
 import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { cleanupScratchOwnedState } from "../../src/scratch-app/owned-cleanup.ts";
+import { podmanStorage } from "../support/podman-storage.ts";
 
 const root = AbsolutePath.make("/data/scratch/scratch-cwd-111111/root");
 
@@ -130,8 +130,7 @@ test.each([
   const daemon = switchableEngine();
   const endpoint = "/test.sock";
   const provider = nativeEngineProvider(() => daemon.engine, daemon.info, endpoint);
-  const engine = podmanEngineIdentity(await Effect.runPromise(daemon.info), endpoint);
-  if (!engine) throw new TypeError("Expected a Podman identity.");
+  const { identity: engine } = podmanStorage(endpoint);
   const shared = { name: "lando-cache-composer", kind: "cache", scope: "global" } as const;
   const local = { name: "scratch-cache", kind: "cache", scope: "app" } as const;
   const plan = makeAppPlanFixture({

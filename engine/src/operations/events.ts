@@ -30,12 +30,14 @@ import {
   ShellRunner,
 } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect, Option } from "effect";
+import { DateTime, Effect, Option, Result } from "effect";
 import { resolvePlanAgentEnvAllowlist } from "../config/agent-env-policy.ts";
-import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
+import { isAdmissionError } from "../execution/admission.ts";
+import { mapFailureErrors, settleOrdinaryFailure } from "../lifecycle/failure-compensation.ts";
 import { effectiveToolingForPlan } from "../planner/effective-tooling.ts";
 import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
+import { scratchProjectRoot } from "../scratch-app/identity.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { diagnosticRedactionOptions } from "../services/diagnostic-redaction.ts";
 import { EventCommandExecutor } from "../services/event-command-executor.ts";
@@ -495,7 +497,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
                 flags: leaf.flags,
                 args: leaf.args,
                 argv: leaf.raw,
-                cwd: String(plan.root),
+                cwd: scratchProjectRoot(plan),
                 silent: leaf.silent,
                 plan,
               }).pipe(
@@ -583,63 +585,78 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
 
 type FailedPostEvent = Extract<LandofileEventsOutcome, { status: "failed" }>;
 
+export const warnAppEventFailure = Effect.fnUntraced(function* (
+  plan: AppPlan,
+  event: LandofileEventName,
+  error: EventRuntimeError,
+) {
+  if (isAdmissionError(error)) return yield* error;
+  const service = yield* Effect.serviceOption(RedactionService);
+  const tokens = yield* registerPlanRedaction(plan);
+  const options = {
+    ...(yield* diagnosticRedactionOptions(tokens.substring)),
+    wholeTokenValues: tokens.wholeToken,
+  };
+  const redactor = Option.isSome(service)
+    ? yield* service.value.forProfile("secrets", options)
+    : createStandaloneRedactor("secrets", options);
+  const stepFailure = {
+    _tag: error._tag,
+    message: redactor.redactString(error.message),
+    remediation: redactor.redactString(error.remediation),
+    ...(error instanceof LandofileEventStepFailedError && error.issues !== undefined
+      ? { issues: error.issues }
+      : {}),
+  };
+  const tail = error instanceof LandofileEventStepFailedError ? error.outputTail.trim() : "";
+  const warning: LandoCommandWarning =
+    error._tag === "HostApprovalRequiredError"
+      ? {
+          code: "LANDO_EVENT_STEP_FAILED",
+          message: stepFailure.message,
+          remediation: stepFailure.remediation,
+          context: { app: String(plan.id), event, error: error._tag },
+        }
+      : isEventBoundaryError(error)
+        ? {
+            code: "LANDO_EVENT_STEP_FAILED",
+            message: stepFailure.message,
+            remediation: stepFailure.remediation,
+            context: {
+              app: String(plan.id),
+              event,
+              error: error._tag,
+              chain: JSON.stringify(error.chain),
+            },
+          }
+        : {
+            code: "LANDO_EVENT_STEP_FAILED",
+            message: [stepFailure.message, ...(tail.length > 0 ? [tail] : [])].join(" "),
+            remediation: stepFailure.remediation,
+            ...(stepFailure.issues === undefined ? {} : { issues: stepFailure.issues }),
+            context: {
+              app: String(plan.id),
+              event: error.event,
+              error: "LandofileEventStepFailedError",
+              source: eventStepFailureSource(error),
+              index: String(error.index),
+            },
+          };
+  yield* publishCommandWarnings([warning]);
+  return stepFailure;
+});
+
 export const runPostAppEvent = Effect.fn("AppOperation.runPostEvent")(function* (
   plan: AppPlan,
   event: FailedPostEvent["event"],
   payload?: ExpressionContext["event"],
 ) {
-  return yield* runAppEvent(plan, event, payload).pipe(
-    Effect.catch((error) =>
-      Effect.gen(function* () {
-        if (error._tag === "HostApprovalRequiredError") return yield* Effect.fail(error);
-        const service = yield* Effect.serviceOption(RedactionService);
-        const tokens = yield* registerPlanRedaction(plan);
-        const options = {
-          ...(yield* diagnosticRedactionOptions(tokens.substring)),
-          wholeTokenValues: tokens.wholeToken,
-        };
-        const redactor = Option.isSome(service)
-          ? yield* service.value.forProfile("secrets", options)
-          : createStandaloneRedactor("secrets", options);
-        const stepFailure = {
-          _tag: error._tag,
-          message: redactor.redactString(error.message),
-          remediation: redactor.redactString(error.remediation),
-          ...(error instanceof LandofileEventStepFailedError && error.issues !== undefined
-            ? { issues: error.issues }
-            : {}),
-        };
-        const tail = error instanceof LandofileEventStepFailedError ? error.outputTail.trim() : "";
-        const warning: LandoCommandWarning = isEventBoundaryError(error)
-          ? {
-              code: "LANDO_EVENT_STEP_FAILED",
-              message: stepFailure.message,
-              remediation: stepFailure.remediation,
-              context: {
-                app: String(plan.id),
-                event: error.event,
-                error: error._tag,
-                chain: JSON.stringify(error.chain),
-              },
-            }
-          : {
-              code: "LANDO_EVENT_STEP_FAILED",
-              message: [stepFailure.message, ...(tail.length > 0 ? [tail] : [])].join(" "),
-              remediation: stepFailure.remediation,
-              ...(stepFailure.issues === undefined ? {} : { issues: stepFailure.issues }),
-              context: {
-                app: String(plan.id),
-                event: error.event,
-                error: "LandofileEventStepFailedError",
-                source: eventStepFailureSource(error),
-                index: String(error.index),
-              },
-            };
-        yield* publishCommandWarnings([warning]);
-        return { status: "failed", event, stepFailure } satisfies FailedPostEvent;
-      }),
-    ),
-  );
+  const outcome = yield* settleOrdinaryFailure(runAppEvent(plan, event, payload));
+  if (Result.isSuccess(outcome)) return;
+  const error = outcome.failure;
+  if (error._tag === "HostApprovalRequiredError") return yield* error;
+  const stepFailure = yield* warnAppEventFailure(plan, event, error);
+  return { status: "failed", event, stepFailure } satisfies FailedPostEvent;
 });
 
 export const publishAndRunAppEvent = Effect.fnUntraced(function* (

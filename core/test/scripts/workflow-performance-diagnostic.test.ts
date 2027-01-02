@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 
-import { setupFileSyncStatusFromStdout } from "../../../scripts/workflow-performance-diagnostic.ts";
+import {
+  commandFailureFromStdout,
+  setupFileSyncStatusFromStdout,
+} from "../../../scripts/workflow-performance-diagnostic.ts";
 
 const setupStdout = (input: { readonly ok: boolean; readonly fileSyncStatus?: string }): string =>
   JSON.stringify({
@@ -37,4 +40,60 @@ describe("workflow performance setup diagnostics", () => {
       expect(setupFileSyncStatusFromStdout(stdout)).toBeUndefined();
     },
   );
+});
+
+describe("workflow performance command failures", () => {
+  const failed = (error: object) =>
+    JSON.stringify({
+      apiVersion: "v4",
+      command: "app:start",
+      ok: false,
+      warnings: [],
+      deprecations: [],
+      error: { message: "private message", remediation: "private remediation", ...error },
+    });
+
+  test("retains only known identities and enum values", () => {
+    const unknown = "private-token";
+    expect(commandFailureFromStdout(failed({ _tag: unknown }))).toBeUndefined();
+    expect(
+      commandFailureFromStdout(
+        failed({
+          _tag: "ProviderUnavailableError",
+          cause: { _tag: unknown },
+          status: 600,
+          reason: unknown,
+          smokeOperation: unknown,
+        }),
+      ),
+    ).toEqual({ _tag: "ProviderUnavailableError" });
+    expect(
+      commandFailureFromStdout(
+        failed({
+          _tag: "ProviderUnavailableError",
+          smokeOperation: "base-image",
+          status: 504.5,
+        }),
+      ),
+    ).toEqual({ _tag: "ProviderUnavailableError", smokeOperation: "base-image" });
+  });
+
+  test("reads the first build step failure without exposing its transcript", () => {
+    expect(
+      commandFailureFromStdout(
+        failed({
+          _tag: "BuildPhaseFailedError",
+          failures: [{ _tag: "BuildStepFailedError", transcriptPath: "/private/path", outputTail: "secret" }],
+        }),
+      ),
+    ).toEqual({ _tag: "BuildPhaseFailedError", cause: "BuildStepFailedError" });
+  });
+
+  test("ignores earlier failures if the terminal line is missing, malformed or successful", () => {
+    const failure = failed({ _tag: "CaError" });
+    for (const last of ["broken", "{}", setupStdout({ ok: true, fileSyncStatus: "satisfied" })]) {
+      expect(commandFailureFromStdout(`${failure}\n${last}\n`)).toBeUndefined();
+    }
+    expect(commandFailureFromStdout(`noise\n${failure}\n[truncated]`)).toEqual({ _tag: "CaError" });
+  });
 });

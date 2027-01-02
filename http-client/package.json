@@ -25,6 +25,7 @@
     "./downloader": "./src/downloader.ts",
     "./downloader-errors": "./src/downloader-errors.ts",
     "./downloader-failure": "./src/downloader-failure.ts",
+    "./downloader-retry-after": "./src/downloader-retry-after.ts",
     "./downloader-transient": "./src/downloader-transient.ts",
     "./tls-peer": "./src/tls-peer.ts",
     "./transport-failure": "./src/transport-failure.ts"
