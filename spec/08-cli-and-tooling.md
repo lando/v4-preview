@@ -1674,7 +1674,7 @@ If the pre-routing leading selection check fails, choose the diagnostic output m
 
 `--jq <expr>` implies JSON, evaluates an embedded jq 1.8-compatible subset against the redacted envelope, replaces the machine result output (stderr when a granted payload owns stdout), preserves exit status, and renders scalars raw. It is bounded, has no environment or module loading, and never spawns system jq. For streaming commands, both `--jq` and `--json=<keys>` select from the terminal result envelope; no event or data frames are written. `--jq` writes only the evaluated output, and `--json=<keys>` writes one projected envelope without a result frame wrapper. Both use the renderer's envelope event rules. MCP returns the full redacted envelope and accepts neither projection nor jq; Effect-native library APIs retain typed results and Causes (§16).
 
-The ordered path is schema encode → optional projection → envelope → redaction → optional jq → stdout, or stderr when a granted data payload owns stdout.
+The ordered path is schema encode → envelope → redaction → optional projection → optional jq → stdout, or stderr when a granted data payload owns stdout. Projection picks its keys out of the redacted envelope and the picked result is not redacted a second time, so `--json=<keys>` shows what the full envelope shows for those keys; a key path into a field redaction masked whole returns the redaction mask at that field, and a path naming a key redaction renamed answers with the mask under the masked name, never echoing the original.
 
 - Help/no-command JSON remains catalog output.
 - Domain `--path` flags are unrelated.

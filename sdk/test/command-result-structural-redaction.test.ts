@@ -3,6 +3,7 @@
 // still reject the [redacted] value the policy produced.
 import { describe, expect, test } from "bun:test";
 import {
+  buildCommandResultEnvelope,
   commandResultEnvelopePolicy,
   encodeCommandResult,
   encodeStreamEventFrame,
@@ -130,6 +131,131 @@ describe("encoded transforms and classes", () => {
 });
 
 describe("projection and frames", () => {
+  test("projects out of the masked envelope, keeping what the full envelope shows", () => {
+    // The union is told apart by `source`; projecting `document` away from it
+    // must not lose the branch that proves `kind` is a literal.
+    const resultSchema = Schema.Union([
+      Schema.Struct({
+        source: Schema.Literal("merged"),
+        document: Schema.Struct({ kind: Schema.Literal("auth-token"), password: Schema.String }),
+      }),
+      Schema.Struct({
+        source: Schema.Literal("raw"),
+        document: Schema.Struct({ kind: Schema.String, password: Schema.String }),
+      }),
+    ]);
+    const input = resultOptions(
+      { source: "merged", document: { kind: "auth-token", password: "literalsecret77" } },
+      resultSchema,
+      ["auth-token", "literalsecret77"],
+    );
+    const whole = envelope(Effect.runSync(encodeCommandResult(input)));
+    expect(whole.result).toEqual({
+      source: "merged",
+      document: { kind: "auth-token", password: REDACTED },
+    });
+    const projected = envelope(
+      Effect.runSync(encodeCommandResult({ ...input, projectResultKeys: ["document"] })),
+    );
+    expect(projected.result).toEqual({ document: { kind: "auth-token", password: REDACTED } });
+    const leaf = envelope(
+      Effect.runSync(encodeCommandResult({ ...input, projectResultKeys: ["document.password"] })),
+    );
+    expect(leaf.result).toEqual({ document: { password: REDACTED } });
+    const terminal = frame(
+      Effect.runSync(encodeStreamResultFrame({ ...input, projectResultKeys: ["document"] })),
+    );
+    expect(terminal).toMatchObject({
+      _tag: "result",
+      envelope: { result: { document: { kind: "auth-token", password: REDACTED } } },
+    });
+  });
+
+  test("a projection path into a masked field answers with the mask", () => {
+    const resultSchema = Schema.Struct({
+      document: Schema.Struct({ credentials: Schema.Struct({ password: Schema.String }) }),
+    });
+    const input = resultOptions(
+      { document: { credentials: { password: "literalsecret77" } } },
+      resultSchema,
+      ["literalsecret77"],
+    );
+    const line = Effect.runSync(
+      encodeCommandResult({ ...input, projectResultKeys: ["document.credentials.password.deeper"] }),
+    );
+    expect(envelope(line).result).toEqual({ document: { credentials: { password: REDACTED } } });
+  });
+
+  test("projecting a secret-named dynamic key answers with the mask, unknown keys still fail", () => {
+    const resultSchema = Schema.Struct({
+      document: Schema.Record(Schema.String, Schema.String),
+    });
+    const input = resultOptions(
+      { document: { "api-token": "literalsecret77", name: "demo" } },
+      resultSchema,
+      ["literalsecret77"],
+    );
+    const line = Effect.runSync(encodeCommandResult({ ...input, projectResultKeys: ["document.api-token"] }));
+    expect(envelope(line).result).toEqual({ document: { "api-token": REDACTED } });
+    let failure: unknown;
+    try {
+      Effect.runSync(encodeCommandResult({ ...input, projectResultKeys: ["document.nme"] }));
+    } catch (error) {
+      failure = error;
+    }
+    expect(String(failure)).toContain("Unknown projection key");
+    expect(String(failure)).not.toContain("api-token");
+  });
+
+  test("projecting a key masking renamed answers with the mask, never the original name", () => {
+    const resultSchema = Schema.Struct({
+      document: Schema.Record(Schema.String, Schema.Struct({ image: Schema.String })),
+    });
+    const input = resultOptions(
+      { document: { "svc-literal-secret77": { image: "nginx" }, web: { image: "node" } } },
+      resultSchema,
+      ["literal-secret77"],
+    );
+    for (const keys of [["document.svc-literal-secret77"], ["document.svc-literal-secret77.image"]]) {
+      const line = Effect.runSync(encodeCommandResult({ ...input, projectResultKeys: keys }));
+      expect(line).not.toContain("literal-secret77");
+      expect(envelope(line).result).toEqual({ document: { [REDACTED]: REDACTED } });
+      const terminal = Effect.runSync(encodeStreamResultFrame({ ...input, projectResultKeys: keys }));
+      expect(terminal).not.toContain("literal-secret77");
+    }
+  });
+
+  test("json, yaml, stream frame, and built envelope agree on a projection", () => {
+    const resultSchema = Schema.Union([
+      Schema.Struct({
+        source: Schema.Literal("merged"),
+        document: Schema.Struct({ kind: Schema.Literal("auth-token"), password: Schema.String }),
+      }),
+      Schema.Struct({
+        source: Schema.Literal("raw"),
+        document: Schema.Struct({ kind: Schema.String, password: Schema.String }),
+      }),
+    ]);
+    const input = {
+      ...resultOptions(
+        { source: "merged", document: { kind: "auth-token", password: "literalsecret77" } },
+        resultSchema,
+        ["auth-token", "literalsecret77"],
+      ),
+      projectResultKeys: ["document"],
+    };
+    const expected = { document: { kind: "auth-token", password: REDACTED } };
+    expect(envelope(Effect.runSync(encodeCommandResult(input))).result).toEqual(expected);
+    expect(Bun.YAML.parse(Effect.runSync(encodeCommandResult({ ...input, format: "yaml" })))).toMatchObject({
+      result: expected,
+    });
+    expect(frame(Effect.runSync(encodeStreamResultFrame(input)))).toMatchObject({
+      _tag: "result",
+      envelope: { result: expected },
+    });
+    expect(Effect.runSync(buildCommandResultEnvelope(input)).result).toEqual(expected);
+  });
+
   test("keeps literal projection keys", () => {
     const resultSchema = Schema.Struct({ kind: Schema.Literal("tooling"), message: Schema.String });
     const line = Effect.runSync(

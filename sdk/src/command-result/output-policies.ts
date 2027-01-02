@@ -30,9 +30,11 @@ const envelopeSchema = (resultSchema: Schema.Top) =>
 /**
  * The redaction policy for a command result envelope. `result` carries the
  * command's own encoded result schema, so a result literal or declared result
- * key survives even when it equals a registered redaction token. Projected
- * (`--json` dotted) results keep the same schema path and need no separate
- * policy because the policy only constrains present values.
+ * key survives even when it equals a registered redaction token. Apply it to
+ * the whole envelope before picking any projected (`--json`) keys: a
+ * projection drops fields the schema needs to judge what remains (a union
+ * discriminant, for one), so masking a projected result hides definitions
+ * the full envelope shows.
  */
 export const commandResultEnvelopePolicy = policyPerSchema(envelopeSchema);
 

@@ -523,7 +523,13 @@ for a single key.
 ## Project a key
 
 `--json=app` still emits the envelope. `ok` stays `true` and `result`
-contains only that key.
+contains only that key. Projection shows exactly what the full envelope
+shows for those keys, redaction included, so a service named `auth-token`
+stays visible under `--json=landofile` while the secrets inside it stay
+masked. A key path into a redacted field, such as
+`--json=landofile.services.db.creds.password`, returns `[redacted]` at that
+field instead of erroring. Combined with `--jq`, jq evaluates against the
+projected envelope.
 
 ## Select with `--jq`
 
