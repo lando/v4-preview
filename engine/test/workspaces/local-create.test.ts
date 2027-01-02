@@ -11,7 +11,6 @@ import {
   ProviderUnavailableError,
   StateStoreError,
   WorkspaceSourceError,
-  WorkspaceUncertainError,
 } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, ProviderId, ServiceName, WorkspaceReceipt } from "@lando/sdk/schema";
 import { ProcessRunner, StateStore } from "@lando/sdk/services";
@@ -439,15 +438,16 @@ test("a mutation observes the provider once after the step and once for the rece
   }));
 
 test.each(["absent", "running"] as const)(
-  "a create interrupted during activate retries as outcome-unknown with the app %s",
+  "a create interrupted during activate resumes the original checkout with the app %s",
   (state) => {
     const reached = Deferred.makeUnsafe<void>();
+    let interrupted = false;
     return withLocalFixture(
       {
         services,
         routes: true,
         onApply: (phase) =>
-          phase === (state === "absent" ? "before" : "after")
+          !interrupted && phase === (state === "absent" ? "before" : "after")
             ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never))
             : Effect.void,
       },
@@ -463,28 +463,16 @@ test.each(["absent", "running"] as const)(
         } finally {
           await Effect.runPromise(Fiber.interrupt(fiber));
         }
+        interrupted = true;
         const requestId = await clientRequestId(fixture);
-        const result = await Effect.runPromise(
-          Effect.exit(fixture.provide(workspaces.create({ requestId }))),
-        );
-        if (!Exit.isFailure(result)) throw new Error("Retry reported a proven activation.");
-        const { error: retried, workspaceReceipt } = failureOutcomeFromCause(result.cause);
-        if (!(retried instanceof WorkspaceUncertainError)) throw retried;
-        expect(retried).toMatchObject({
-          reason: "outcome-unknown",
-          context: {
-            receipt: {
-              delivery: "unfinished",
-              workspace: { state: "partial" },
-            },
-          },
+        const { receipt } = await Effect.runPromise(fixture.provide(workspaces.create({ requestId })));
+        const folder = workspaceFolder(fixture.projectRoot, fixture.workspaceName, receipt.workspaceId);
+        expect(receipt).toMatchObject({
+          requestId,
+          delivery: "settled",
+          completed: ["checkout", "activate"],
+          workspace: { state: "running", generation: 1, directory: folder },
         });
-        const folder = workspaceFolder(
-          fixture.projectRoot,
-          fixture.workspaceName,
-          retried.context?.receipt?.workspaceId ?? "",
-        );
-        expect(workspaceReceipt?.workspace?.directory).toBe(folder);
         await access(folder);
         expect(await readdir(`${fixture.projectRoot}.workspaces`)).toHaveLength(1);
       },

@@ -26,6 +26,7 @@ export type WorkContext = {
   readonly bucket: TargetBucket;
   readonly lifecycle: WorkspaceLifecycleCapability;
   readonly input: AdmissionInput;
+  readonly explicitResume: boolean;
   readonly requireWorkspaceTrust: boolean;
   readonly agentAllowed: boolean;
   readonly preparation?: CreatePreparation;
@@ -63,7 +64,11 @@ const executeStep = Effect.fnUntraced(function* (context: WorkContext, cursor: C
         return { kind: "complete", completed: evidence.completed } as const;
       if (
         evidence.outcome !== "not-applied" &&
-        !(evidence.outcome === "incomplete" && evidence.step === selected)
+        !(
+          evidence.outcome === "incomplete" &&
+          evidence.step === selected &&
+          (selected !== "activate" || context.explicitResume)
+        )
       )
         return yield* uncertainStep();
     }

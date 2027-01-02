@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { GitRepositoryError } from "@lando/git/repository-error";
+import { inspectWorkspaceFolder } from "@lando/git/workspace-repository";
 import { recheckGitWorktreePin } from "@lando/git/worktree-pin";
 import { presentLandofileLayers } from "@lando/landofile/layers";
 import { isProviderError } from "@lando/redaction/provider-error";
@@ -23,9 +24,11 @@ import {
   StateStore,
   type UserLandofileError,
 } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { withTargetPlan } from "../../landofile/app-resolution.ts";
 import type { StartExecution } from "../../operations/app-activation.ts";
+import { withAppMutationLock } from "../../operations/app-mutation-lock.ts";
+import { PinnedAppRoot } from "../../operations/app-root-identity.ts";
 import {
   planWorktreeStart,
   resolveWorktreeStart,
@@ -47,6 +50,7 @@ import { hostProxyEligibleServices } from "../../subsystems/host-proxy/worker-se
 import type {
   CompletedStep,
   StepCommand,
+  StepEvidence,
   WorkspaceActivationError,
   WorkspaceCapabilityError,
 } from "../capabilities.ts";
@@ -237,6 +241,27 @@ const activationFailure = (
     ? new LandoCommandError(worktreeFailure(error, workspace.name))
     : error;
 };
+
+export const activateEvidence = Effect.fnUntraced(
+  function* ({ workspace }: StepCommand<"activate">) {
+    const unknown = { outcome: "unknown" } as const;
+    const checkout = workspace.checkout;
+    if (checkout === undefined) return unknown;
+    const { root } = checkout;
+    return yield* withAppMutationLock(
+      { kind: "user", id: root, root },
+      Effect.gen(function* (): Effect.fn.Return<StepEvidence, GitRepositoryError> {
+        const pinned = yield* Effect.serviceOption(PinnedAppRoot);
+        if (Option.isNone(pinned) || pinned.value.canonicalRoot !== root) return unknown;
+        const checked = yield* recheckGitWorktreePin(checkout);
+        return (yield* inspectWorkspaceFolder(checked, workspace.id)) === "present"
+          ? { outcome: "incomplete", step: "activate" }
+          : unknown;
+      }),
+    );
+  },
+  Effect.orElseSucceed(() => ({ outcome: "unknown" }) as const),
+);
 
 export const performActivate = Effect.fnUntraced(function* <R>(
   command: StepCommand<"activate">,
