@@ -21,7 +21,7 @@ import {
   appliedPlanRecord,
   planAppIdentity,
 } from "@lando/sdk/schema";
-import type { StateBucket, StateMutation } from "@lando/sdk/services";
+import type { StateBucket, StateWrite } from "@lando/sdk/services";
 import { AppPlanSanitizer } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
@@ -749,14 +749,11 @@ describe("applied plan records", () => {
             written.push(value);
           }),
         update: () => Effect.die("not used"),
-        mutate: <B, E>(f: (cur: A | null) => Effect.Effect<StateMutation<A, B>, E>) =>
-          f(null).pipe(
-            Effect.flatMap((write) => (write._tag === "Commit" ? write.write : Effect.succeed(write))),
-            Effect.map((write) => {
-              if (write._tag === "Set") written.push(write.value);
-              return write.result;
-            }),
-          ),
+        mutate: <B, E>(f: (cur: A | null) => Effect.Effect<StateWrite<A, B>, E>) =>
+          Effect.map(f(null), (write) => {
+            if (write._tag === "Set") written.push(write.value);
+            return write.result;
+          }),
         transition: () => Effect.die("this fixture does not support transition"),
         modify: () => Effect.die("not used"),
         remove: Effect.void,

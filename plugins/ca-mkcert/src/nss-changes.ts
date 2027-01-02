@@ -1,8 +1,8 @@
 import type { StateStoreError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import type { TrustStoreChange } from "@lando/sdk/schema";
-import { type StateMutation, browserTrustClockMs } from "@lando/sdk/services";
-import { Effect, Ref, Scope } from "effect";
+import type { StateWrite } from "@lando/sdk/services";
+import { Clock, Effect, Ref } from "effect";
 import {
   type BrowserTrustRecord,
   browserTrustKey,
@@ -26,29 +26,28 @@ export type NssTarget = {
   readonly timeoutMs: number;
 };
 
-// A single certutil attempt must not consume the whole start budget.
 const REFRESH_COMMAND_MS = 1_500;
-// Setup can give NSS longer but still has to settle before releasing the lock.
 const SETUP_COMMAND_MS = 5_000;
-// Two 1.5 s commands (import and possible cleanup), watchdog margins, then verification and receipt IO.
-const REFRESH_SETTLE_MS = 4_000;
+// Leave time in activation for import, possible cleanup, and the receipt.
+const REFRESH_START_MS = 5_000;
+const browserTrustClock = Clock.monotonicTimeNanos.pipe(Effect.map((ns) => Number(ns / 1_000_000n)));
+export const browserTrustDeadline = browserTrustClock.pipe(Effect.map((now) => now + REFRESH_START_MS));
 
 interface NssChangesOptions {
   readonly stateStore: PluginStateStore;
   readonly findCertutil: () => string | null;
   readonly setupToolRemediation: Effect.Effect<string>;
-  readonly prepareInstall: (
+  readonly installInto: (
     binary: string,
     input: NssImport,
     target: NssTarget,
-  ) => Effect.Effect<Effect.Effect<NssInstallResult>, never, Scope.Scope>;
+  ) => Effect.Effect<NssInstallResult>;
 }
 
-const keep = (result: NssInspection) =>
-  ({
-    _tag: "Keep",
-    result,
-  }) as const;
+const keep = (result: NssInspection): StateWrite<BrowserTrustRecord, NssInspection> => ({
+  _tag: "Keep",
+  result,
+});
 const failed = (entry: NssInspection, reason: string, detail: string): NssInspection => ({
   ...entry,
   action: "leave",
@@ -66,7 +65,7 @@ export const makeNssChanges = ({
   stateStore,
   findCertutil,
   setupToolRemediation,
-  prepareInstall,
+  installInto,
 }: NssChangesOptions) => {
   const change = Effect.fnUntraced(function* (
     mode: "setup" | "refresh",
@@ -93,10 +92,8 @@ export const makeNssChanges = ({
       if (store.kind === "unreadable" || (mode === "refresh" && store.kind !== "absent")) return undefined;
       return { store, key: browserTrustKey(database, store, sha) };
     };
-    const recorded = (
-      current: BrowserTrustRecord | null,
-      key: NonNullable<ReturnType<typeof browserTrustKey>>,
-    ) => current?.additions.some((row) => sameBrowserTrustKey(row, key)) ?? false;
+    const recorded = (current: BrowserTrustRecord | null, key: ReturnType<typeof browserTrustKey>) =>
+      current?.additions.some((row) => sameBrowserTrustKey(row, key)) ?? false;
     const recordFailure = (error: StateStoreError) =>
       error.lockFailure === "timeout"
         ? entry
@@ -121,70 +118,70 @@ export const makeNssChanges = ({
         Effect.catch((error) => Effect.succeed(recordFailure(error))),
       );
     }
-    const outOfTime = () =>
-      failed(entry, "refresh-time-limit", "There was not enough time to update this database safely.");
-    const scope = yield* Scope.Scope;
-    const plan = Effect.fnUntraced(function* (
-      current: BrowserTrustRecord | null,
-      remember: (result: NssInspection) => Effect.Effect<void>,
-    ): Effect.fn.Return<StateMutation<BrowserTrustRecord, NssInspection>> {
+    const install = Effect.fnUntraced(function* (current: BrowserTrustRecord | null) {
       const target = locate();
       if (target === undefined || (mode === "refresh" && recorded(current, target.key))) {
-        return keep(entry);
+        return { result: entry };
+      }
+      if (input.deadlineMs !== undefined && (yield* browserTrustClock) >= input.deadlineMs) {
+        return {
+          result: failed(
+            entry,
+            "refresh-time-limit",
+            "There was not enough time to update this database safely.",
+          ),
+        };
       }
       const { store } = target;
-      const run = yield* prepareInstall(binary, input, {
+      const { addition, ...installed } = yield* installInto(binary, input, {
         entry,
         store,
         matches: (seen) => sameNssStoreIdentity(store, seen),
         timeoutMs: mode === "setup" ? SETUP_COMMAND_MS : REFRESH_COMMAND_MS,
-      }).pipe(Effect.provideService(Scope.Scope, scope));
+      });
       return {
-        _tag: "Commit",
-        write: Effect.gen(function* () {
-          if (
-            input.deadlineMs !== undefined &&
-            input.deadlineMs - (yield* browserTrustClockMs) < REFRESH_SETTLE_MS
-          ) {
-            return keep(outOfTime());
-          }
-          const { addition, ...installed } = yield* run;
-          const result =
-            !installed.changed && mode === "refresh" && installed.status.reason === "missing"
-              ? failed(installed, "install-failed", "The database still does not include the local CA.")
-              : installed;
-          yield* remember(result);
-          if (addition?.ownsNickname !== true) return keep(result);
-          const value = yield* recordBrowserTrustAddition(
-            current,
-            browserTrustKey(database, addition.store, sha),
-          );
-          return value === undefined ? keep(result) : { _tag: "Set", value, result };
-        }),
+        result:
+          !installed.changed && mode === "refresh" && installed.status.reason === "missing"
+            ? failed(installed, "install-failed", "The database still does not include the local CA.")
+            : installed,
+        addition,
       };
     });
     const completed = yield* Ref.make<NssInspection | undefined>(undefined);
-    return yield* openBrowserTrust(stateStore).pipe(
-      Effect.flatMap((bucket) =>
-        bucket.mutate((current) => plan(current, (result) => Ref.set(completed, result))),
-      ),
-      Effect.catch((error) =>
-        Effect.gen(function* () {
-          const result = yield* Ref.get(completed);
-          if (result !== undefined) return result;
-          if (mode === "refresh") return recordFailure(error);
-          // The explicit setup request authorizes the change even without a receipt.
-          const action = yield* plan(null, () => Effect.void);
-          return action._tag === "Commit"
-            ? (yield* Effect.uninterruptible(action.write)).result
-            : action.result;
-        }),
+    // The lock wait can finish before honoring an interrupt; the import and receipt must finish together.
+    return yield* Effect.uninterruptibleMask((restore) =>
+      restore(openBrowserTrust(stateStore)).pipe(
+        Effect.flatMap((bucket) =>
+          bucket.mutate((current) =>
+            Effect.gen(function* () {
+              yield* restore(Effect.yieldNow);
+              const { result, addition } = yield* install(current);
+              yield* Ref.set(completed, result);
+              if (addition?.ownsNickname !== true) return keep(result);
+              const value = yield* recordBrowserTrustAddition(
+                current,
+                browserTrustKey(database, addition.store, sha),
+              );
+              return value === undefined ? keep(result) : ({ _tag: "Set", value, result } as const);
+            }),
+          ),
+        ),
+        Effect.catch((error) =>
+          Effect.gen(function* () {
+            const result = yield* Ref.get(completed);
+            if (result !== undefined) return result;
+            if (mode === "refresh") return recordFailure(error);
+            // The explicit setup request authorizes the change even without a receipt.
+            yield* restore(Effect.yieldNow);
+            return (yield* install(null)).result;
+          }),
+        ),
       ),
     );
   });
 
   const run = (mode: "setup" | "refresh", input: NssImport, rows: readonly NssInspection[]) =>
-    Effect.forEach(rows, (row) => Effect.scoped(change(mode, input, row)));
+    Effect.forEach(rows, (row) => change(mode, input, row));
 
   return {
     install: (input: NssImport, rows: readonly NssInspection[]) => run("setup", input, rows),

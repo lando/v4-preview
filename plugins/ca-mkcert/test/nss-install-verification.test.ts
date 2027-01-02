@@ -5,10 +5,10 @@ import { copyFileSync, renameSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { browserTrustClockMs } from "@lando/sdk/services";
 import { TEST_CERTIFICATES } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { openBrowserTrust } from "../src/browser-trust-record.ts";
+import { browserTrustDeadline } from "../src/nss-changes.ts";
 import { inventoryNssDatabases } from "../src/nss-databases.ts";
 import { inspectNssStore } from "../src/nss-store.ts";
 import { makeNssTrust } from "../src/nss-trust.ts";
@@ -45,7 +45,7 @@ const fixture = (options: Parameters<typeof makeFakeCertutil>[1]) => {
 
 const refreshWithin = (trust: ReturnType<typeof makeNssTrust>) =>
   Effect.gen(function* () {
-    const deadlineMs = (yield* browserTrustClockMs) + 5_000;
+    const deadlineMs = yield* browserTrustDeadline;
     return yield* trust.refresh({ caroot: home, root: rootA, deadlineMs });
   });
 
@@ -82,12 +82,12 @@ test.each([
   expect(store.kind === "absent" ? store.identity.saltSha256 : undefined).toBe(digest);
 });
 
-test("setup does not claim a successful import into a database pair whose key file was replaced", async () => {
-  const { trust } = fixture({
+test("setup does not claim a successful import when the certificate database file is replaced", async () => {
+  const { trust, receipt } = fixture({
     afterAdd: (dir) => {
-      const key = join(dir, "key4.db");
-      copyFileSync(key, `${key}.new`);
-      renameSync(`${key}.new`, key);
+      const cert = join(dir, "cert9.db");
+      copyFileSync(cert, `${cert}.new`);
+      renameSync(`${cert}.new`, cert);
     },
   });
   const before = await Effect.runPromise(trust.inspect(rootA));
@@ -95,6 +95,7 @@ test("setup does not claim a successful import into a database pair whose key fi
   const after = await Effect.runPromise(trust.install(home, rootA, before));
 
   expect(after).toMatchObject([{ changed: false, status: { reason: "database-replaced" } }]);
+  expect((await receipt())?.additions ?? []).toEqual([]);
 });
 
 test("a failed writer does not claim independently present trust under a different nickname", async () => {

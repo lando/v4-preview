@@ -25,14 +25,9 @@ type NssContents =
       readonly modern: TrustRecord;
     };
 
-type NssFileIdentity = {
-  readonly cert9Identity: string;
-  readonly key4Identity: string;
-};
-
 export type ReadableNssStore = NssContents & {
   readonly files: DatabaseFiles;
-  readonly identity: NssFileIdentity & { readonly saltSha256?: string };
+  readonly identity: { readonly cert9Identity: string; readonly saltSha256?: string };
 };
 
 export type NssStore = ReadableNssStore | { readonly kind: "unreadable"; readonly reason: string };
@@ -195,8 +190,7 @@ const fileIdentity = (path: string): string => {
 export const sameNssStoreIdentity = (a: ReadableNssStore, b: ReadableNssStore): boolean =>
   a.files.cert9 === b.files.cert9 &&
   a.files.key4 === b.files.key4 &&
-  a.identity.cert9Identity === b.identity.cert9Identity &&
-  a.identity.key4Identity === b.identity.key4Identity;
+  a.identity.cert9Identity === b.identity.cert9Identity;
 
 export const inspectNssStore = (database: NssDatabase, pem: string): NssStore => {
   try {
@@ -207,7 +201,6 @@ export const inspectNssStore = (database: NssDatabase, pem: string): NssStore =>
       key4: scopedDatabaseFile(join(database.dir, "key4.db"), database.allowed),
     };
     const cert9Identity = fileIdentity(files.cert9);
-    const key4Identity = fileIdentity(files.key4);
     const root = certificateFields(pem);
     const { contents, saltSha256 } = readBrowserSqlite(files.cert9, (cert) =>
       readBrowserSqlite(files.key4, (keys) => ({
@@ -215,19 +208,10 @@ export const inspectNssStore = (database: NssDatabase, pem: string): NssStore =>
         saltSha256: passwordSalt(keys),
       })),
     );
-    if (
-      realpathSync(database.dir) !== directory ||
-      realpathSync(join(database.dir, "cert9.db")) !== files.cert9 ||
-      realpathSync(join(database.dir, "key4.db")) !== files.key4 ||
-      fileIdentity(files.cert9) !== cert9Identity ||
-      fileIdentity(files.key4) !== key4Identity
-    ) {
-      throw new BrowserDatabaseError("NSS database moved during inspection");
-    }
     return {
       ...contents,
       files,
-      identity: { cert9Identity, key4Identity, ...(saltSha256 === undefined ? {} : { saltSha256 }) },
+      identity: { cert9Identity, ...(saltSha256 === undefined ? {} : { saltSha256 }) },
     };
   } catch (cause) {
     return { kind: "unreadable", reason: causeMessage(cause) };

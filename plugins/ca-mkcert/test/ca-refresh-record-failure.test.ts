@@ -62,7 +62,6 @@ const withFault = async (
               if (fault !== "unwritable") return bucket.mutate(f);
               return bucket.mutate((current) =>
                 f(current).pipe(
-                  Effect.flatMap((write) => (write._tag === "Commit" ? write.write : Effect.succeed(write))),
                   Effect.flatMap((write) =>
                     write._tag === "Set" ? Effect.fail(failure) : Effect.succeed(write),
                   ),

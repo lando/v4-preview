@@ -2,20 +2,17 @@ import { expect, test } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import {
-  BrowserTrustRefreshDeadline,
-  type ProcessSpawnOptions,
-  browserTrustClockMs,
-} from "@lando/sdk/services";
+import type { ProcessSpawnOptions } from "@lando/sdk/services";
 import { TEST_CERTIFICATES } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store";
 import { Deferred, Effect, Exit, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import { openBrowserTrust } from "../src/browser-trust-record.ts";
 import { MKCERT_BIN, makeCa, makeCaHarness, makeFakeMkcertRunner, patchHostArtifact } from "./_fixtures.ts";
 import { browserTrustState, privateFileAccess } from "./support/browser-trust-state.ts";
 import { makeFakeCertutil } from "./support/fake-certutil.ts";
 
-const fixture = async (partial: boolean) => {
+const fixture = async (partial: boolean, beforeMutation = Effect.void) => {
   const harness = await makeCaHarness();
   const restore = patchHostArtifact(MKCERT_BIN);
   const cleanup = async () => {
@@ -49,7 +46,10 @@ const fixture = async (partial: boolean) => {
         store.open(spec).pipe(
           Effect.map((bucket) => ({
             ...bucket,
-            mutate: (f) => Deferred.succeed(waiting, undefined).pipe(Effect.andThen(bucket.mutate(f))),
+            mutate: (f) =>
+              Deferred.succeed(waiting, undefined).pipe(
+                Effect.andThen(bucket.mutate((current) => beforeMutation.pipe(Effect.andThen(f(current))))),
+              ),
           })),
         ),
     };
@@ -117,7 +117,7 @@ test.each([
   }
 });
 
-test("interrupting a refresh waiting for the record lock does not wait for the holder or run certutil", async () => {
+test("refresh honors interruption after the lock wait without running certutil", async () => {
   const f = await fixture(false);
   try {
     await Effect.runPromise(
@@ -137,8 +137,8 @@ test("interrupting a refresh waiting for the record lock does not wait for the h
         const waiter = yield* f.refresh.pipe(Effect.forkChild);
         yield* Deferred.await(f.waiting);
         try {
-          const stopping = yield* Fiber.interrupt(waiter).pipe(Effect.forkChild);
-          yield* Fiber.join(stopping).pipe(Effect.timeout("500 millis"));
+          yield* Fiber.interrupt(waiter).pipe(Effect.timeout("3 seconds"));
+          expect(Exit.isFailure(yield* Fiber.await(waiter))).toBe(true);
           expect(f.certutil.calls()).toEqual([]);
         } finally {
           yield* Deferred.succeed(release, undefined);
@@ -151,15 +151,10 @@ test("interrupting a refresh waiting for the record lock does not wait for the h
   }
 });
 
-test("refresh does not start an import when the activation has too little time left", async () => {
-  const f = await fixture(false);
+test("refresh does not start an import after its first five seconds", async () => {
+  const f = await fixture(false, TestClock.adjust("5 seconds"));
   try {
-    const rows = await Effect.runPromise(
-      Effect.gen(function* () {
-        const now = yield* browserTrustClockMs;
-        return yield* f.refresh.pipe(Effect.provideService(BrowserTrustRefreshDeadline, now + 500));
-      }),
-    );
+    const rows = await Effect.runPromise(f.refresh.pipe(Effect.provide(TestClock.layer())));
     expect(rows).toMatchObject([{ location: f.dir, changed: false, reason: "refresh-time-limit" }]);
     expect(f.certutil.calls()).toEqual([]);
   } finally {

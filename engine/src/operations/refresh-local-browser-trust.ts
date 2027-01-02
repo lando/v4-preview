@@ -1,12 +1,7 @@
 import { LocalCaTrustSource, isLocalProbeHost } from "@lando/http-client/local-ca-trust";
 import type { StartedService, TrustStoreState } from "@lando/sdk/schema";
-import {
-  BROWSER_TRUST_REFRESH_MS,
-  BrowserTrustRefreshDeadline,
-  type EventServiceShape,
-  browserTrustClockMs,
-} from "@lando/sdk/services";
-import { Cause, Effect, Option } from "effect";
+import type { EventServiceShape } from "@lando/sdk/services";
+import { Cause, Duration, Effect, Option } from "effect";
 import { resolveRouterDefaultDomain } from "../config/router-default-domain.ts";
 import {
   LOCAL_CA_TRUST_REMEDIATION,
@@ -17,6 +12,8 @@ import { CertificateAuthorityResolver } from "../plugins/certificate-authority-r
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { resolveScanRedactor } from "../subsystems/scanner/redactor.ts";
 import { activeHostHttpAddresses } from "./service-connections.ts";
+
+const REFRESH_SECONDS = 9;
 
 /** Run the authority's optional upkeep alongside the scan, never as an activation prerequisite. */
 export const refreshLocalBrowserTrust = Effect.fnUntraced(function* (
@@ -39,13 +36,7 @@ export const refreshLocalBrowserTrust = Effect.fnUntraced(function* (
     const authority = yield* resolver.value.resolve;
     return yield* authority.refreshTrust ?? Effect.succeed([]);
   });
-  const deadline = (yield* browserTrustClockMs) + BROWSER_TRUST_REFRESH_MS;
-  const settled = yield* Effect.exit(
-    refresh.pipe(
-      Effect.provideService(BrowserTrustRefreshDeadline, deadline),
-      Effect.timeout(BROWSER_TRUST_REFRESH_MS),
-    ),
-  );
+  const settled = yield* Effect.exit(refresh.pipe(Effect.timeout(Duration.seconds(REFRESH_SECONDS))));
   const warn = Effect.fnUntraced(function* (
     message: string,
     state: Exclude<TrustStoreState, "trusted">,
@@ -70,7 +61,7 @@ export const refreshLocalBrowserTrust = Effect.fnUntraced(function* (
     const reason = Option.isNone(failure)
       ? "the certificate authority failed."
       : failure.value._tag === "TimeoutError"
-        ? `the ${BROWSER_TRUST_REFRESH_MS / 1_000}-second time limit expired.`
+        ? `the ${REFRESH_SECONDS}-second time limit expired.`
         : failure.value.message;
     return yield* warn(`Lando could not check whether browsers trust the local CA: ${reason}`, "unknown");
   }

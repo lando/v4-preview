@@ -33,13 +33,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { CaError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import type { CaSetupOptions, CertificateAuthorityShape, ProcessRunner } from "@lando/sdk/services";
-import {
-  BROWSER_TRUST_REFRESH_MS,
-  BrowserTrustRefreshDeadline,
-  CertificateAuthority,
-  Downloader,
-  browserTrustClockMs,
-} from "@lando/sdk/services";
+import { CertificateAuthority, Downloader } from "@lando/sdk/services";
 import { type ToolError, resolveHostKey } from "@lando/sdk/tool-provisioning";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { type Context, Effect } from "effect";
@@ -49,6 +43,7 @@ import type { HostEnv } from "./homebrew-trust.ts";
 import { hostTrustsPem } from "./host-trust.ts";
 import { makeIssueCert, makeIssueInto } from "./issuance.ts";
 import { CA_ID, type MkcertContext, SETUP_REMEDIATION, caError, makeRunMkcert } from "./mkcert-command.ts";
+import { browserTrustDeadline } from "./nss-changes.ts";
 import { INSTALL_NSS_CERTUTIL } from "./nss-tool-change.ts";
 import { MKCERT_TOOL_VERSION, mkcertInstallPath, provisionMkcert } from "./provision.ts";
 import { makeMkcertRoot } from "./root.ts";
@@ -238,8 +233,7 @@ export const makeMkcertCertificateAuthority = (
     ...(platform === "linux"
       ? {
           refreshTrust: Effect.gen(function* () {
-            const deadlineMs =
-              (yield* BrowserTrustRefreshDeadline) ?? (yield* browserTrustClockMs) + BROWSER_TRUST_REFRESH_MS;
+            const deadlineMs = yield* browserTrustDeadline;
             const caroot = yield* linuxCaRoot;
             if (caroot === undefined) return [];
             const root = yield* readRoot(caroot);

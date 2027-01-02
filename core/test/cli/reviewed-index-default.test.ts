@@ -33,8 +33,8 @@ import {
   Renderer,
   type SelectSpec,
   type StateBucketSpec,
-  type StateMutation,
   StateStore,
+  type StateWrite,
 } from "@lando/sdk/services";
 import { layerAt } from "@lando/state-store";
 import { type TelemetryRecord, TelemetrySinks, layer as telemetryLayer } from "@lando/telemetry/service";
@@ -625,7 +625,7 @@ test("default reviewed index admits only pinned files and preserves source prece
                       };
                     return {
                       ...bucket,
-                      mutate: <B, E>(update: (current: A | null) => Effect.Effect<StateMutation<A, B>, E>) =>
+                      mutate: <B, E>(update: (current: A | null) => Effect.Effect<StateWrite<A, B>, E>) =>
                         bucket
                           .mutate(update)
                           .pipe(Effect.tap(() => Effect.promise(() => mkdir(join(root, destination))))),
