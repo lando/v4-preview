@@ -2242,6 +2242,7 @@
       "ScheduleConfig",
       "ScheduleJob",
       "ScheduleJobName",
+      "SchemaCallerTextAnnotationId",
       "SchemaDeprecationAnnotationId",
       "SchemaExecutionSiteAnnotationId",
       "SchemaIssueLeaf",

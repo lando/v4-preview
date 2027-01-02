@@ -115,7 +115,7 @@ Next:
 
 `SELF` is the time spent in the function itself. `WALL` also counts everything it called. A recursive function such as `fib` is one row, and its nested calls are not counted twice. `main()` is the script itself, outside any function.
 
-Most slow pages wait for something else, and then a PHP function comes out on top. Save this as `orders.php`, then open it with `lando open --service app --path /orders.php`:
+Most slow pages wait for something else, and then a PHP function comes out on top. Save this as `orders.php`, then open it with `lando open --service app --path orders.php`:
 
 ```php fixture="xhprof-demo/orders.php"
 <?php

@@ -272,7 +272,7 @@ services:
       server: .lando-locations.conf
 ```
 
-Run `lando start`, then `lando open --path /ready`. You should see `ready`. Run `lando start` again after an edit.
+Run `lando start`, then `lando open --path ready`. You should see `ready`. Run `lando start` again after an edit.
 
 Lando mounts the file read-only and includes it inside the generated `server` block. Leave out the surrounding `server { }`, the listener and the existing `location /`. You can add a `rewrite` here too. An exact location or a `^~` prefix can take precedence over the rules that protect hidden files and PHP source. If you set your own `command` or `entrypoint`, load the file from your own configuration instead.
 

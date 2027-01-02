@@ -396,22 +396,24 @@ matches exits 1 with the route hostnames the app declares.
 Add `--path` to open one page instead of the front page:
 
 ```sh
-lando open --path /user/login
-lando open --service api --path /users
-lando open docs.route-order.lndo.site --path '/search?q=lando#results'
+lando open --path user/login
+lando open --service api --path users
+lando open docs.route-order.lndo.site --path 'search?q=lando#results'
 ```
 
 Lando puts the path after the route's own path prefix. The `api` service above is
 routed at `app.route-order.lndo.site/api`, so the second command opens
 `https://app.route-order.lndo.site/api/users`.
 
-Start the path with one `/`. Quote it when it has `?`, `#`, or `&`, so your shell
-leaves it alone. Lando rejects a backslash and `.` or `..` segments, because they can
-lead out of the route.
+Quote the path when it has `?`, `#`, or `&`, so your shell leaves it alone. You can start
+it with a `/`, but leave that off in Git Bash on Windows, which turns `/user/login` into a
+Windows path.
 
-The browser always gets the full URL. In printed output, Lando masks a query value that
-looks like a secret, such as the one in `?token=abc`. A masked link doesn't work as shown,
-so Lando warns you, and `--qr` draws no code for it.
+`--print` shows the URL as you typed it, so a link with a one-time token works when you
+copy it. The exception is a secret Lando knows, such as the value of `API_TOKEN` in your
+shell. Lando hides those in everything it prints, so it stops with an error instead of
+printing a broken link. Run `lando open` without `--print`, and your browser gets the full
+URL.
 
 ## Add filters
 
@@ -593,12 +595,12 @@ Skip lint and `lando start` reports the same entries, at the same paths, in one 
       <Verify command={`lando open foo-app.lndo.site --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^\\s*https://foo-app\\.lndo\\.site:38443\\s*$" } }} />
       <Verify command={`lando open lets.combine.x.lndo.site --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^\\s*http://lets\\.combine\\.x\\.lndo\\.site:38080/everything/for-real\\s*$" } }} />
       <Verify command={`lando open app.lndo.site --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^\\s*https://app\\.lndo\\.site:38443\\s*$" } }} />
-      <Verify command={`lando open app.lndo.site --path /user/login --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^\\s*https://app\\.lndo\\.site:38443/user/login\\s*$" } }} />
+      <Verify command={`lando open app.lndo.site --path user/login --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^\\s*https://app\\.lndo\\.site:38443/user/login\\s*$" } }} />
       <Verify command={`lando open lets.combine.x.lndo.site --path /user/login --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^\\s*http://lets\\.combine\\.x\\.lndo\\.site:38080/everything/for-real/user/login\\s*$" } }} />
       <Verify command="lando open a.b.app.lndo.site --print --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"OpenTargetUnresolvedError\"" } }} />
       <Verify command={`lando open "*.app.lndo.site" --print --format=json`} expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandInputValidationError\"" } }} />
-      <Verify command={`lando open app.lndo.site --path '/reset?token=canary' --print --jq '.result.targets[0].url + " " + .warnings[0].code'`} expect={{ stdout: { regex: "^\\s*https://app\\.lndo\\.site:38443/reset\\?token=\\[redacted\\] LANDO_OPEN_URL_MASKED\\s*$" } }} />
-      <Verify command="lando open app.lndo.site --path /../admin --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandInputValidationError\"" } }} />
+      <Verify command={`lando open app.lndo.site --path 'reset?token=canary' --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^\\s*https://app\\.lndo\\.site:38443/reset\\?token=canary\\s*$" } }} />
+      <Verify command="lando open app.lndo.site --path https://app.lndo.site/admin --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandInputValidationError\"" } }} />
     </Step>
     <Step name="inspect-info">
       <Verify command={`lando info --jq '[.result.services[] | select(.service == "app") | .routes[] | select(.host == "*.app.lndo.site" and .protocol == "https") | .hostMatch][0]'`} expect={{ stdout: { regex: "^\\s*pattern\\s*$" } }} />
@@ -621,7 +623,7 @@ Skip lint and `lando start` reports the same entries, at the same paths, in one 
     <Step name="open-page">
       <UseFixture name="open-page-path" />
       <Run command="lando start" />
-      <Run command="lando open --path '/user/login page.html' --print --format=json" capture={{ name: "page", json: "targets.0.url" }} />
+      <Run command="lando open --path 'user/login page.html' --print --format=json" capture={{ name: "page", json: "targets.0.url" }} />
       <Verify command="lando exec web -- curl -fsS {{capture:page}}" expect={{ stdout: { regex: "<h1>Log in</h1>" } }} />
     </Step>
     <Step name="cleanup">

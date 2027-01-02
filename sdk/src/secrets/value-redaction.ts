@@ -16,6 +16,8 @@ export interface ValueRedactionScope {
   readonly child: (key: string, value: object) => ValueRedactionScope | undefined;
   readonly element: (index: number, length: number) => ValueRedactionScope | undefined;
   readonly stringIsExempt: (value: string) => boolean;
+  /** True when every live string candidate marks this position as caller text. */
+  readonly isCallerText?: (() => boolean) | undefined;
   /**
    * True when `key` is a name the user chose (a service, a task, a package) and
    * not a field name, so the secret-name rule does not judge it. False for a
@@ -194,7 +196,7 @@ export const redactNumber = (
  * structure `redactSecretField` proved harmless, so the same object visited
  * under a public key and then a secret key cannot reuse the public result.
  */
-type TraversalMode = "ordinary" | "secret";
+type TraversalMode = "ordinary" | "secret" | "under-secret";
 
 /** Read one string part of an exotic value; a throwing or non-string read fails closed. */
 const readStringPart = (read: () => unknown): string => {
@@ -275,6 +277,7 @@ export const redactValueWith = (
   isSecretKey: (key: string) => boolean,
   value: unknown,
   scope?: ValueRedactionScope,
+  redactKnown?: (text: string) => string,
 ): unknown => {
   const stack = new WeakSet<object>();
   const memo = new WeakMap<object, Map<ValueRedactionScope | undefined, Map<TraversalMode, unknown>>>();
@@ -284,10 +287,10 @@ export const redactValueWith = (
     currentScope: ValueRedactionScope | undefined,
     mode: TraversalMode,
   ): unknown => {
-    if (mode === "ordinary") return walk(current, currentScope, mode);
+    if (mode !== "secret") return walk(current, currentScope, mode);
     const decision = redactSecretField(redactString, current, currentScope);
     if (decision.kind === "replace") return decision.text;
-    return walk(current, currentScope, decision.kind);
+    return walk(current, currentScope, decision.kind === "ordinary" ? "under-secret" : "secret");
   };
 
   const walk = (
@@ -296,8 +299,11 @@ export const redactValueWith = (
     mode: TraversalMode,
   ): unknown => {
     if (current === null || current === undefined) return current;
-    if (typeof current === "string")
+    if (typeof current === "string") {
+      if (mode === "ordinary" && currentScope?.isCallerText?.() === true)
+        return (redactKnown ?? redactString)(current);
       return currentScope?.stringIsExempt(current) === true ? current : redactString(current);
+    }
     if (typeof current === "number") return redactNumber(redactString, current, currentScope);
     if (typeof current !== "object") return current;
     // A revoked proxy throws from `Array.isArray` and `instanceof`, and a proxy
@@ -410,7 +416,7 @@ export const redactValueWith = (
             ((isSecretKey(key) || isSecretKey(outputKey)) &&
               !isExemptSecretName(redactString, key, field, current, currentScope))
               ? "secret"
-              : "ordinary";
+              : mode;
           output[outputKey] = visit(field, childScope, fieldMode);
         } catch {
           output[outputKey] = REDACTED;

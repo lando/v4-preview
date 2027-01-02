@@ -5,44 +5,49 @@ import type { OpenAppOptions } from "./open";
 
 const isDomainName = Schema.is(DomainName);
 const isRouteHostname = Schema.is(RouteHostname);
-/** A control character or backslash, which URL parsers drop or read as `/`. */
-const UNSAFE_CHARACTER = /[\p{Cc}\\]/u;
-const ENCODED_UNSAFE_CHARACTER = /%(?:[01][0-9a-f]|7f|5c)/iu;
-/**
- * A `.` or `..` segment as browsers, the router, and servers read one: the dots may be
- * percent-encoded, Traefik ignores a `;` suffix, and nginx decodes `%2f` to a separator.
- */
-const DOT_SEGMENT = /(?:\/|%2f)(?:\.|%2e){1,2}(?=\/|%2f|;|$)/iu;
+const FULL_URL = /^[a-z][a-z\d+.-]*:\/\//iu;
+/** Git Bash rewrites `/user/login` to `C:/Program Files/Git/user/login`, and `#/inbox` to `#C:/...`. */
+const WINDOWS_PATH = /^#?[a-z]:[/\\]/iu;
 
-const isOpenPath = (path: string): boolean => {
-  const [pathname = ""] = path.split(/[?#]/u, 1);
-  return (
-    /^\/(?!\/)/u.test(path) &&
-    !UNSAFE_CHARACTER.test(path) &&
-    !ENCODED_UNSAFE_CHARACTER.test(pathname) &&
-    !DOT_SEGMENT.test(pathname)
-  );
-};
-
-/** Append a validated `--path` to a resolved URL. `new URL(path, url)` would drop the route prefix. */
+/** Put `--path` under a resolved URL. `new URL(path, url)` would drop the route prefix. */
 export const joinOpenPath = (url: string, path: string): string => {
   const { origin, pathname } = new URL(url);
-  // The parser trims trailing spaces, which would turn `/.. ` into a parent hop.
-  const suffix = path.replaceAll(" ", "%20");
-  return new URL(`${origin}${pathname.replace(/\/+$/u, "")}${suffix}`).href;
+  return new URL(`${origin}${pathname.replace(/\/+$/u, "")}/${path.replace(/^[/\\]+/u, "")}`).href;
 };
+
+const invalidPath = (reason: string, message: string, remediation: string): CommandInputValidationError =>
+  new CommandInputValidationError({
+    target: "app:open",
+    field: "path",
+    kind: "flag",
+    reason,
+    message,
+    remediation,
+  });
+
+/** Output masks a secret Lando knows wherever it appears, and a masked link opens nothing. */
+export const maskedOpenPath = (): CommandInputValidationError =>
+  invalidPath(
+    "masked",
+    "lando open can't print this URL, because --path contains a secret that Lando hides in its output.",
+    "Let `lando open` launch your browser, which gets the full URL, or run `lando open --print` and add the path yourself.",
+  );
 
 export const validateOpenSelection = (options: OpenAppOptions): CommandInputValidationError | undefined => {
   const { hostname, path } = options;
-  if (path !== undefined && !isOpenPath(path)) {
-    return new CommandInputValidationError({
-      target: "app:open",
-      field: "path",
-      kind: "flag",
-      reason: "invalid",
-      message: "lando open --path must start with a single / and stay under the resolved URL.",
-      remediation: "Pass a path such as /user/login, without `.` or `..` segments or a backslash.",
-    });
+  if (path !== undefined && WINDOWS_PATH.test(path)) {
+    return invalidPath(
+      "invalid",
+      "lando open --path takes a page of the app, such as user/login, but received a Windows path.",
+      "Leave off the leading slash. Git Bash rewrites a value that starts with / into a Windows path.",
+    );
+  }
+  if (path !== undefined && FULL_URL.test(path)) {
+    return invalidPath(
+      "invalid",
+      "lando open --path takes a page of the app, such as user/login, not a full URL.",
+      "Pass only the part after the hostname.",
+    );
   }
   if (hostname === undefined) return undefined;
   const conflict = options.service !== undefined ? "service" : options.all === true ? "all" : undefined;
@@ -74,7 +79,8 @@ export const validateOpenSelection = (options: OpenAppOptions): CommandInputVali
       kind: "arg",
       reason: "invalid",
       message: "lando open takes a hostname such as docs.app.lndo.site, without a scheme, port, or path.",
-      remediation: "Pass only the hostname; Lando adds the scheme, router port, and path prefix.",
+      remediation:
+        "Pass only the hostname; Lando adds the scheme, router port, and path prefix. Use --path to open a page.",
     });
   }
 };

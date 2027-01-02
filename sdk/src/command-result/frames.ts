@@ -77,7 +77,7 @@ type EncodeFailure = ReturnType<typeof encodeFailure>;
 
 const projectFrame = (
   frame: typeof StreamFrame.Encoded,
-  redactor: Redactor,
+  redactor: Pick<Redactor, "redactString" | "redactKnown">,
   failure: EncodeFailure,
   policy: StructuralRedactionNode = streamFramePolicy,
 ): Effect.Effect<typeof StreamFrame.Encoded> =>
@@ -114,7 +114,14 @@ export const projectStreamFrame = (
   frame: typeof StreamFrame.Encoded,
   redactor: Redactor,
   policy?: StructuralRedactionNode,
-) => projectFrame(frame, redactor, FRAME_ENCODE_FAILURE, policy);
+) =>
+  projectFrame(
+    frame,
+    // Event frames are not caller results, even when they reuse a result schema.
+    { redactString: (text) => redactor.redactString(text) },
+    FRAME_ENCODE_FAILURE,
+    policy,
+  );
 
 /**
  * Projects the terminal result frame. Its failure reports the stream-ending event, so a reader can

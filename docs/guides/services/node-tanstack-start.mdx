@@ -230,7 +230,7 @@ The query should succeed and return no rows until you insert one. Commit the mig
 
 Commit the Landofile, app source, `package.json`, and `package-lock.json`. In a fresh clone, run `lando start`. The launcher installs packages into Lando's `node_modules` volume, and the dev server generates the route tree.
 
-Run `lando open --path /ready` to check that the server answers. Before opening the home page with an empty database, apply the project's schema: [run `db:push` for this disposable app](#create-the-table-and-add-a-row), or [apply your committed migrations](#use-migration-files-instead).
+Run `lando open --path ready` to check that the server answers. Before opening the home page with an empty database, apply the project's schema: [run `db:push` for this disposable app](#create-the-table-and-add-a-row), or [apply your committed migrations](#use-migration-files-instead).
 
 ## Check file ownership
 

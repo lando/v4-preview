@@ -110,7 +110,7 @@ If `lando start` stops with `dependency gate keycloak:healthy was not satisfied`
 
 ## Open the admin console
 
-Run `lando open --service keycloak --path /admin/` to open the console, for example at `https://keycloak.keycloak-demo.lndo.site/admin/`. Sign in as `admin` with the password from the Landofile, then switch to the `demo` realm to manage clients and users. If the browser warns about the certificate, see [Trust local HTTPS certificates](../subsystems/certificates-mkcert.mdx).
+Run `lando open --service keycloak --path admin/` to open the console, for example at `https://keycloak.keycloak-demo.lndo.site/admin/`. Sign in as `admin` with the password from the Landofile, then switch to the `demo` realm to manage clients and users. If the browser warns about the certificate, see [Trust local HTTPS certificates](../subsystems/certificates-mkcert.mdx).
 
 Keycloak keeps its database inside the container. `lando stop` and `lando restart` keep the container, so users and clients you add in the console are still there after the next start. `--import-realm` skips a realm that already exists, so an edit to `realm/demo-realm.json` takes effect only in a fresh database: run `lando rebuild -y` to load it. Rebuild and `lando destroy` replace the container and discard what you added in the console, so put anything you want to keep in the realm file.
 

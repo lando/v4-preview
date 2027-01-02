@@ -15,7 +15,6 @@ import {
   appIdentityKey,
   isWildcardHostname,
 } from "@lando/sdk/schema";
-import { REDACTED } from "@lando/sdk/secrets";
 import {
   AppPlanner,
   EventService,
@@ -540,7 +539,7 @@ describe("openForPlan", () => {
     );
     const urls = async (options: OpenAppOptions) => {
       const result = await Effect.runPromise(
-        openForPlan(plan, { ...options, path: "/status" }, observed(plan)).pipe(
+        openForPlan(plan, { ...options, path: "status" }, observed(plan)).pipe(
           Effect.provide(layers(record())),
         ),
       );
@@ -561,7 +560,7 @@ describe("openForPlan", () => {
       connections: [...row.connections, ...connections(["http://localhost"])],
     }));
     const result = await Effect.runPromise(
-      openForPlan(wildcardOnly, { print: true, path: "/user/login" }, rows).pipe(
+      openForPlan(wildcardOnly, { print: true, path: "user/login" }, rows).pipe(
         Effect.provide(layers(record())),
       ),
     );
@@ -668,12 +667,6 @@ describe("renderOpenAppResult", () => {
     expect(withoutFlag).not.toContain(qrFor("https://web.myapp.lndo.site").trimEnd());
     expect(withFlag.startsWith(withoutFlag)).toBe(true);
     expect(withFlag).toContain(qrFor("https://web.myapp.lndo.site").trimEnd());
-  });
-
-  test("--qr draws no code for a URL output redaction masked", () => {
-    const url = `https://web.myapp.lndo.site/reset?token=${REDACTED}`;
-    const masked = { ...printed, targets: printed.targets.map((target) => ({ ...target, url })) };
-    expect(renderOpenAppResult(masked, tty, { qr: true })).toBe(renderOpenAppResult(masked, tty));
   });
 
   test("explicit --qr still renders a configured-domain URL", () => {

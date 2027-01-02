@@ -18,6 +18,9 @@ import { admitsSecretReference } from "./secret-site-annotation.ts";
  */
 export const SchemaNotCredentialAnnotationId = "lando/schema/NotCredential" as const;
 
+/** Marks caller-supplied result text to skip pattern redaction, not masking of known secrets. */
+export const SchemaCallerTextAnnotationId = "lando/schema/CallerText" as const;
+
 export const SecretReference = Schema.String.check(
   Schema.makeFilter((value) => Result.isSuccess(parseSecretReference(value)), {
     message: "Expected a valid bare secret id or store URI.",

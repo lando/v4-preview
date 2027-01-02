@@ -4,11 +4,36 @@ import { MAX_OUTBOUND_QUEUED_BYTES } from "@lando/mcp/stdio-limits";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { McpTransportError } from "@lando/sdk/errors";
-import { BoundText, LandofileSourceTree, SecretRef, TaggedErrorJson } from "@lando/sdk/schema";
+import {
+  BoundText,
+  LandofileSourceTree,
+  SchemaCallerTextAnnotationId,
+  SecretRef,
+  TaggedErrorJson,
+} from "@lando/sdk/schema";
 import { REDACTED, createRedactor } from "@lando/sdk/secrets";
 import { Cause, Effect, Option, Schema } from "effect";
 
 describe("bounded MCP JSON", () => {
+  test("projects caller text by value without relaxing normal or secret-named fields", async () => {
+    const callerText = Schema.String.annotate({ [SchemaCallerTextAnnotationId]: true });
+    const policy = structuralRedaction(
+      Schema.Struct({
+        targets: Schema.Array(Schema.Struct({ url: callerText })),
+        note: Schema.String,
+        secrets: Schema.Array(callerText),
+      }),
+    );
+    const redactor = createStandaloneRedactor("secrets", { redactionTokens: ["registered-value"] });
+    const text = "/search?token=abc&input=registered-value";
+    const value = { targets: [{ url: text }], note: text, secrets: [text] };
+    expect(await Effect.runPromise(redactBoundedJsonValue(value, redactor, "result", policy))).toEqual({
+      targets: [{ url: `/search?token=abc&input=${REDACTED}` }],
+      note: `/search?token=${REDACTED}&input=${REDACTED}`,
+      secrets: [REDACTED],
+    });
+  });
+
   test("masks inline mount content exactly as value redaction does", async () => {
     // Given
     const redactor = createRedactor("secrets", { values: [] });
@@ -273,7 +298,7 @@ describe("bounded MCP JSON", () => {
     }
   });
 
-  test("uses bounded canonical redaction instead of retaining expanded legacy output", async () => {
+  test.each([false, true])("bounds canonical redaction expansion (caller text: %s)", async (callerText) => {
     // Given
     const canonical = createRedactor("secrets", { values: ["a"] });
     let legacyCalls = 0;
@@ -283,11 +308,18 @@ describe("bounded MCP JSON", () => {
         legacyCalls += 1;
         return canonical.redactString(text);
       },
+      redactKnown: (text: string) => {
+        legacyCalls += 1;
+        return canonical.redactKnown?.(text) ?? canonical.redactString(text);
+      },
     };
+    const policy = callerText
+      ? structuralRedaction(Schema.String.annotate({ [SchemaCallerTextAnnotationId]: true }))
+      : undefined;
 
     // When
     const exit = await Effect.runPromiseExit(
-      stringifyBoundedJson("a".repeat(900_000), "expanded secret payload", redactor),
+      stringifyBoundedJson("a".repeat(900_000), "expanded secret payload", redactor, policy),
     );
 
     // Then

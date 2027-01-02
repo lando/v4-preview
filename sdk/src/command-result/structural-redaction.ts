@@ -35,7 +35,10 @@ import {
   redactValueWith,
 } from "@lando/sdk/secrets";
 import { SchemaAST as AST, type Schema } from "effect";
-import { SchemaNotCredentialAnnotationId } from "../schema/environment-value.ts";
+import {
+  SchemaCallerTextAnnotationId,
+  SchemaNotCredentialAnnotationId,
+} from "../schema/environment-value.ts";
 import { SchemaExpressionSlotAnnotationId } from "../schema/expression-slot.ts";
 import { LANDOFILE_MERGE_DIRECTIVE, isMergeDirectiveMemberAst } from "../schema/landofile-directive.ts";
 import { SchemaMaskedSelectionsAnnotationId } from "../schema/masked-value.ts";
@@ -251,6 +254,7 @@ const makeNode = (
   let objectCandidates: readonly AST.AST[] | undefined;
   let arrayCandidates: readonly AST.AST[] | undefined;
   let strings: ReadonlySet<string> | "opaque" | undefined;
+  let callerText: boolean | undefined;
   let objectIndex: ObjectDiscriminatorIndex | undefined;
   let byObject: WeakMap<object, readonly AST.AST[]> | undefined;
   let childNodes: WeakMap<readonly AST.AST[], Map<string, ChildEntry>> | undefined;
@@ -366,6 +370,26 @@ const makeNode = (
     return live.length > 0 && live.every((candidate) => isNotCredentialAst(candidate, value));
   };
 
+  const isCallerText = (): boolean => {
+    if (callerText === undefined) {
+      const live = candidates().filter((candidate) => acceptsKind(candidate, "string"));
+      callerText =
+        live.length > 0 &&
+        live.every(
+          (candidate) =>
+            (AST.isString(candidate) ||
+              AST.isTemplateLiteral(candidate) ||
+              AST.isLiteral(candidate) ||
+              AST.isEnum(candidate)) &&
+            !isExpressionSlotAst(candidate) &&
+            [candidate.annotations, AST.resolve(candidate), candidate.context?.annotations].some(
+              (annotations) => annotations?.[SchemaCallerTextAnnotationId] === true,
+            ),
+        );
+    }
+    return callerText;
+  };
+
   const element = (index: number, length: number): StructuralRedactionNode | undefined => {
     const live = arrays();
     if (live.length === 0) return undefined;
@@ -431,6 +455,7 @@ const makeNode = (
     keyIsDeclared: (key, value) => childEntry(key, value).declared,
     child: (key, value) => childEntry(key, value).child,
     holdsNoCredential,
+    isCallerText,
     numberIsExempt,
     takesText,
     element,
@@ -465,7 +490,7 @@ export const structuralRedaction = (
  * guarantees as `Redactor.redactValue`, keeping schema-fixed literals.
  */
 export const redactValueWithPolicy = (
-  redactor: Pick<Redactor, "redactString">,
+  redactor: Pick<Redactor, "redactString" | "redactKnown">,
   policy: StructuralRedactionNode | undefined,
   value: unknown,
-): unknown => redactValueWith(redactor.redactString, isSecretFieldName, value, policy);
+): unknown => redactValueWith(redactor.redactString, isSecretFieldName, value, policy, redactor.redactKnown);

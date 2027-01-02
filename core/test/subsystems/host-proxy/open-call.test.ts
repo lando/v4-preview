@@ -38,7 +38,7 @@ test.each([
     path: "/docs",
   },
   {
-    argv: ["open", "docs.demo.lndo.site", "--path", "/user/login", "--print", "--format=json"],
+    argv: ["open", "docs.demo.lndo.site", "--path", "user/login", "--print", "--format=json"],
     host: "docs.demo.lndo.site",
     path: "/docs/user/login",
   },

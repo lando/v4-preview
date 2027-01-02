@@ -34,7 +34,7 @@ import {
   openApp,
   openOptionsFromInput,
   renderOpenAppResult,
-  warnMaskedUrl,
+  requirePrintablePath,
 } from "../commands/open";
 import { validateOpenSelection } from "../commands/open-input";
 import { renderPreviewAppResult } from "../commands/preview-changes";
@@ -260,8 +260,15 @@ export const openSpec: LandoCommandSpec<OpenAppResult> = {
   ...builtInMeta("app:open"),
   resultSchema: OpenAppResultSchema,
   validateInput: (input) => validateOpenSelection(openOptionsFromInput(input)),
-  run: (input) => openApp(openOptionsFromInput(input)).pipe(Effect.tap(warnMaskedUrl)),
-  render: (result, input, ctx) => renderOpenAppResult(result, ctx, openOptionsFromInput(input)),
+  run: (input) => {
+    const options = openOptionsFromInput(input);
+    return openApp(options).pipe(Effect.tap((result) => requirePrintablePath(result, options)));
+  },
+  render: (_result, input, ctx) =>
+    maskedResultText(
+      (result: OpenAppResult, paint) => renderOpenAppResult(result, paint, openOptionsFromInput(input)),
+      ctx,
+    ),
 };
 
 export const appCacheRefreshSpec: LandoCommandSpec<AppCacheRefreshResult> = {

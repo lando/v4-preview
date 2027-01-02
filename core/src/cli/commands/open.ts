@@ -1,7 +1,6 @@
 import { type ResolvedAppTarget, loadUserLandofile } from "@lando/engine/landofile/app-resolution";
 import { resolveAppliedStateTarget } from "@lando/engine/operations/applied-state-target";
 import { observedAppPlan, requireOwningEngine } from "@lando/engine/providers/app-placement";
-import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import {
   type HostProxyOpenerError,
   canOpenHost,
@@ -22,7 +21,6 @@ import type {
 import { HostProxyOpenUrlSchemeError } from "@lando/sdk/errors";
 import { PostOpenUrlEvent, PreOpenUrlEvent } from "@lando/sdk/events";
 import type { AppPlanBase, AppRef, StartedService } from "@lando/sdk/schema";
-import { REDACTED } from "@lando/sdk/secrets";
 import type { ProcessRunner } from "@lando/sdk/services";
 import {
   AppPlanner,
@@ -41,7 +39,7 @@ import { appendTerminalQr } from "../terminal-qr";
 import { collectOpenConnections } from "./open-connections";
 import { diagnoseBrowserRoute, diagnoseUnresolvedOpenTarget } from "./open-diagnosis";
 import { resolveHostnameTarget } from "./open-hostname";
-import { joinOpenPath, validateOpenSelection } from "./open-input";
+import { joinOpenPath, maskedOpenPath, validateOpenSelection } from "./open-input";
 import { type OpenTarget, OpenTargetSchema, resolveOpenTargets } from "./open-targets";
 import { countFooter } from "./panel-counts";
 
@@ -228,33 +226,19 @@ export const openApp = Effect.fn("OpenApp.open")(function* (
   return yield* openForPlan(plan, options, connections);
 });
 
-/** Output redaction can hide part of a printed URL, such as `?token=`, and leave a link that fails. */
-export const warnMaskedUrl = Effect.fnUntraced(function* ({ launch, targets }: OpenAppResult) {
-  if (launch === "opened") return;
+/** Refuse to print a link that output masking would break; a launched browser already has the full URL. */
+export const requirePrintablePath = Effect.fnUntraced(function* (
+  { launch }: OpenAppResult,
+  { path }: OpenAppOptions,
+) {
+  if (launch === "opened" || path === undefined) return;
   const redaction = yield* RedactionService;
   const redactor = yield* redaction.forProfile("secrets", { hostEnv: (yield* CliInvocation).env });
-  if (targets.every(({ url }) => redactor.redactString(url) === url)) return;
-  yield* publishCommandWarnings([
-    {
-      code: "LANDO_OPEN_URL_MASKED",
-      message: "The printed URL hides a value that looks like a secret, so the link does not work as shown.",
-      remediation:
-        "Let `lando open` launch your browser, which gets the full URL, or put the hidden value back after you copy the link.",
-    },
-  ]);
+  const { pathname, search, hash } = new URL(joinOpenPath("http://localhost", path));
+  const page = `${pathname}${search}${hash}`;
+  if ((redactor.redactKnown ?? redactor.redactString)(page) !== page)
+    return yield* Effect.fail(maskedOpenPath());
 });
-
-const appendQrCodes = (text: string, { targets }: OpenAppResult, ctx?: RenderContext): string =>
-  targets.reduce(
-    (output, { url }) =>
-      appendTerminalQr(output, {
-        url: url.includes(REDACTED) ? undefined : url,
-        isTTY: ctx?.isTTY === true,
-        ...(ctx?.format === undefined ? {} : { format: ctx.format }),
-        force: true,
-      }),
-    text,
-  );
 
 export const renderOpenAppResult = (
   result: OpenAppResult,
@@ -287,7 +271,17 @@ export const renderOpenAppResult = (
       ctx,
     );
     const text = `${rendered}\n`;
-    return options.qr === true ? appendQrCodes(text, result, ctx) : text;
+    if (options.qr !== true) return text;
+    return result.targets.reduce(
+      (output, target) =>
+        appendTerminalQr(output, {
+          url: target.url,
+          isTTY: ctx?.isTTY === true,
+          ...(ctx?.format === undefined ? {} : { format: ctx.format }),
+          force: true,
+        }),
+      text,
+    );
   }
   if (result.targets.length === 0) return `${result.app}\n(no openable targets)\n`;
   const heading =
@@ -298,5 +292,15 @@ export const renderOpenAppResult = (
         : "Resolved:";
   const lines = result.targets.map((target) => `${target.service}\t${target.url}`);
   const text = `${[heading, ...lines].join("\n")}\n`;
-  return options.qr === true ? appendQrCodes(text, result, ctx) : text;
+  if (options.qr !== true) return text;
+  return result.targets.reduce(
+    (output, target) =>
+      appendTerminalQr(output, {
+        url: target.url,
+        isTTY: ctx?.isTTY === true,
+        ...(ctx?.format === undefined ? {} : { format: ctx.format }),
+        force: true,
+      }),
+    text,
+  );
 };
