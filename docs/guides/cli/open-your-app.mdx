@@ -152,6 +152,8 @@ You can't combine a page with `--path`, `--service`, or `--all`, because the pag
       <Step name="edit-pages">
         <Run command="lando app:config:set pages.docs docs/" />
         <Verify command={`lando open docs --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^https://open-demo\\.lndo\\.site(:[0-9]+)?/docs/\\s*$" } }} />
+        <Run command={`lando app:config:set pages.named '{{ app.name }}/docs'`} />
+        <Verify command={`lando open named --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^https://open-demo\\.lndo\\.site(:[0-9]+)?/open-demo/docs\\s*$" } }} />
         <Run command="lando app:config:set pages.outbox.service mial" />
         <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "landofile.page") | .severity + " " + .suggestion] | join("|")'`} expect={{ stdout: { regex: "^warning Did you mean \"mail\"\\?" } }} />
         <Verify command="lando open outbox --print --format=json" expectExit={1} expect={{ stdout: { regex: "service mial[\\s\\S]*pages\\.outbox\\.service" } }} />
@@ -162,6 +164,7 @@ You can't combine a page with `--path`, `--service`, or `--all`, because the pag
       <Step name="stopped-service">
         <Run command="lando stop --service mail" />
         <Verify command="lando open inbox --print --format=json" expectExit={1} expect={{ stdout: { regex: "page inbox of open-demo[\\s\\S]*Start the app" } }} />
+        <Verify command={`lando info --jq '[.result.pages[] | select(.url == null) | .name] | join(",")'`} expect={{ stdout: { regex: "(^|,)inbox(,|\\s*$)" } }} />
       </Step>
     </Hidden>
     <Step name="cleanup">
