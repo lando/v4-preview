@@ -222,6 +222,7 @@ test("setup rolls back only the certificate left by a failed primary-password wr
   const after = await Effect.runPromise(trust.install(home, rootA, before));
   expect(after[0]?.status).toMatchObject({
     reason: "install-failed",
+    detail: expect.stringContaining("primary password"),
     remediation: expect.stringContaining(join(home, "rootCA.pem")),
   });
   const second = await Effect.runPromise(trust.inspect(rootA));

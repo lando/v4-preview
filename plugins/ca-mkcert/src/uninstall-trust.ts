@@ -98,11 +98,7 @@ const nssRemoval = async ({ platform, access }: Host, pem: string): Promise<Read
       case "unreadable":
         return [`Lando could not inspect ${displayDir}: ${nssDisplayText(store.reason)}.`];
       case "present": {
-        if (
-          !usableNssLabel(store) ||
-          displayDir !== database.dir ||
-          [store.files.cert9, store.files.key4].some((file) => nssDisplayText(file) !== file)
-        ) {
+        if (!usableNssLabel(store) || displayDir !== database.dir) {
           return [
             `Remove the local CA from ${displayDir} in your browser's certificate settings; Lando cannot safely name the entry in a command.`,
           ];
@@ -110,8 +106,9 @@ const nssRemoval = async ({ platform, access }: Host, pem: string): Promise<Read
         const nickname = quote(store.label);
         if (database.dir === SYSTEM_NSS_DATABASE)
           return [run(`sudo certutil -D -d sql:${database.dir} -n ${nickname}`)];
-        const cert = quote(store.files.cert9);
-        const key = quote(store.files.key4);
+        // Keep Snap's `current` link: the user may run this after a refresh moved it to a new revision.
+        const cert = quote(posix.join(database.dir, "cert9.db"));
+        const key = quote(posix.join(database.dir, "key4.db"));
         return [
           run(
             `(db=$(mktemp -d) && trap 'rm -r "$db"' EXIT && ln -s ${cert} "$db/cert9.db" && ln -s ${key} "$db/key4.db" && certutil -D -d "sql:$db" -n ${nickname})`,

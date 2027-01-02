@@ -143,8 +143,9 @@ export const makeNssTrust = ({ processRunner, env, platform, exists = existsSync
     const after = inspectNssStore(database, input.root);
     if (added.exitCode !== 0) {
       let detail = failureDetail(added);
-      const lockedToken =
-        detail.includes("SEC_ERROR_TOKEN_NOT_LOGGED_IN") || detail.includes("SEC_ERROR_BAD_PASSWORD");
+      const lockedToken = /SEC_ERROR_(?:TOKEN_NOT_LOGGED_IN|BAD_PASSWORD)/u.test(detail);
+      if (lockedToken)
+        detail = "A primary password protects this certificate store, so Lando could not update it.";
       if (
         before.kind === "absent" &&
         after.kind === "present" &&

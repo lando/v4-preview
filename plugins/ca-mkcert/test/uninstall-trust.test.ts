@@ -291,6 +291,23 @@ describe("local CA uninstall step", () => {
   });
 
   test.skipIf(process.platform === "win32")(
+    "linux uninstall commands follow Snap's current revision, not the one in use when they were printed",
+    async () => {
+      await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);
+      const snap = join(dir, "home", "snap", "chromium");
+      holder(join(snap, "41", ".pki", "nssdb"));
+      await symlink("41", join(snap, "current"));
+
+      const step = await plan("linux", {
+        env: { CAROOT: caroot, HOME: join(dir, "home"), PATH: "" },
+      });
+
+      expect(step.detail).toContain(databaseFile(join(snap, "current", ".pki", "nssdb")));
+      expect(step.detail).not.toContain(join(snap, "41"));
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
     "linux uninstall skips a sandboxed database whose files link outside the sandbox",
     async () => {
       await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);
@@ -418,7 +435,7 @@ describe("local CA uninstall step", () => {
 
       const step = await plan("linux", { env: { CAROOT: caroot, HOME: home, PATH: "" } });
       expect(step.detail).toContain(databaseFile(first));
-      expect(step.detail).toContain(databaseFile(storage));
+      expect(step.detail).toContain(databaseFile(second));
     },
   );
 

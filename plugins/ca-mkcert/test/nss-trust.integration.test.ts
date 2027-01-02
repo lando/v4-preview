@@ -216,10 +216,9 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
               const [after] = await install(home);
               expect(after?.status).toMatchObject({
                 reason: "install-failed",
-                detail: expect.stringMatching(/SEC_ERROR_(?:TOKEN_NOT_LOGGED_IN|BAD_PASSWORD)/u),
+                detail: expect.stringContaining("primary password"),
                 remediation: expect.stringContaining(pem),
               });
-              expect(after?.status.detail).not.toMatch(/enter password|password or pin/iu);
               expect(await list(dir)).not.toContain("mkcert development CA");
               const [again] = await Effect.runPromise(trustFor(home).inspect(ROOT));
               expect(again?.status.reason).toBe("missing");
