@@ -278,6 +278,26 @@ describe("time-bounded followed-log holds", () => {
     expect(io.stderr()).toBe("app stderr [logs]: password=[redacted]\n");
   });
 
+  test("a text byte prompt ending in a possible secret prefix shows in full after the hold", async () => {
+    const io = createBufferedRendererIO();
+    await runTimed(
+      "text",
+      io,
+      ["dH-secret-value"],
+      Effect.gen(function* () {
+        const sink = yield* StreamFrameSink;
+        yield* sink.emit({ kind: "bytes", _tag: "stdout", chunk: "started" });
+        expect(io.stdout()).toBe("starte");
+        yield* TestClock.adjust(499);
+        expect(io.stdout()).toBe("starte");
+        yield* TestClock.adjust(1);
+        expect(io.stdout()).toBe("started");
+        yield* sink.emit({ kind: "bytes", _tag: "stdout", chunk: "H-secret-value\n" });
+        expect(io.stdout()).toBe(`started${REDACTED}\n`);
+      }),
+    );
+  });
+
   const at = (second: number) => `2026-05-15T09:30:0${second}.250Z`;
   const stamped = (chunk: string, second: number) =>
     ({ kind: "record", _tag: "stdout", chunk, service: "app", timestamp: Date.parse(at(second)) }) as const;

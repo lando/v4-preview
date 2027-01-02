@@ -14,6 +14,8 @@ type QueueEntry =
 interface Reservation {
   readonly cancel: Effect.Effect<boolean>;
   readonly measure: () => number;
+  /** Expiry entries are Lando's own bookkeeping, not producer output. */
+  readonly exemptFromLeaseCap: boolean;
   bytes: number | undefined;
 }
 
@@ -75,7 +77,9 @@ export const makeRunOutputQueue = Effect.fnUntraced(function* (
     ),
   );
   const sizeWhileLeased = (measure: () => number): number | OverflowLimit => {
-    if (pending.size >= maxEntries) return "entries";
+    let entries = 0;
+    for (const reservation of pending) if (!reservation.exemptFromLeaseCap) entries += 1;
+    if (entries >= maxEntries) return "entries";
     // Writes already queued when the lease opened were not sized on the normal delivery path.
     if (hasUnmeasured) {
       for (const reservation of pending) {
@@ -93,18 +97,25 @@ export const makeRunOutputQueue = Effect.fnUntraced(function* (
   const submit = Effect.fnUntraced(function* <E>(
     measure: () => number,
     write: () => Effect.Effect<void, E>,
+    options?: { readonly exemptFromLeaseCap?: boolean },
   ): Effect.fn.Return<void, E> {
     const receipt = yield* Deferred.make<void, E>();
     const admission = yield* Effect.sync(() => {
       if (truncated) return "completed";
       const leased = gate.isLeased();
-      const size = leased ? sizeWhileLeased(measure) : undefined;
+      const exempt = options?.exemptFromLeaseCap === true;
+      const size = leased && !exempt ? sizeWhileLeased(measure) : undefined;
       if (typeof size === "string") {
         truncated = true;
         Queue.offerUnsafe(queue, { kind: "truncated", limit: size });
         return "completed";
       }
-      const reservation: Reservation = { measure, bytes: size, cancel: Deferred.interrupt(receipt) };
+      const reservation: Reservation = {
+        measure,
+        bytes: size,
+        exemptFromLeaseCap: exempt,
+        cancel: Deferred.interrupt(receipt),
+      };
       const delivery = Effect.exit(write()).pipe(
         Effect.flatMap((exit) => Deferred.done(receipt, exit)),
         Effect.andThen(
@@ -115,7 +126,8 @@ export const makeRunOutputQueue = Effect.fnUntraced(function* (
         ),
       );
       if (!Queue.offerUnsafe(queue, { kind: "write", deliver: delivery })) return "closed";
-      if (size === undefined) hasUnmeasured = true;
+      if (exempt) reservation.bytes = 0;
+      else if (size === undefined) hasUnmeasured = true;
       else bytes += size;
       pending.add(reservation);
       if (!leased) return "await";

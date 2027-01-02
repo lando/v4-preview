@@ -13,6 +13,8 @@ export interface RunOutputDestination {
   readonly payload: (
     source: { readonly channel: Channel; readonly kind: "text" | "bytes" },
     bytes: Uint8Array,
+    /** When these bytes first arrived, if an earlier masking layer held them. */
+    heldSince?: number,
   ) => Effect.Effect<void>;
   readonly barrier: (channel: Channel) => Effect.Effect<void>;
   readonly document: Render["output"]["document"];

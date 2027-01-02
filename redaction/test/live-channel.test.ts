@@ -753,3 +753,70 @@ describe("live channel payload hold expiry key context (#3011)", () => {
     }
   });
 });
+
+describe("raw live channel time bound", () => {
+  const rawChannel = (values: ReadonlyArray<string>, clock = liveClock()) =>
+    createLiveChannel({
+      kind: "bytes",
+      raw: true,
+      redactor: createRedactor("secrets", { values }),
+      payloadValues: () => values,
+      timeBound: clock.timeBound,
+    });
+
+  test("expires a short held prompt tail as written at the deadline", () => {
+    const clock = liveClock();
+    const channel = rawChannel(["dH-secret-value"], clock);
+    expect(new TextDecoder().decode(channel.feed(encoder.encode("started")))).toBe("starte");
+    expect(channel.deadline()).toBe(1_500);
+    clock.advance(499);
+    expect(channel.expire()).toEqual(new Uint8Array(0));
+    clock.advance(1);
+    expect(new TextDecoder().decode(channel.expire())).toBe("d");
+    expect(channel.deadline()).toBeUndefined();
+    // A completion after the raw release is masked from the completion on.
+    expect(new TextDecoder().decode(channel.feed(encoder.encode("H-secret-value\n")))).toBe("[redacted]\n");
+  });
+
+  test("expires a longer held prefix masked, and a short value split near its end masked", () => {
+    const clock = liveClock();
+    const long = rawChannel(["split-secret"], clock);
+    long.feed(encoder.encode("value: split-"));
+    clock.advance(500);
+    expect(new TextDecoder().decode(long.expire())).toBe("[redacted]");
+
+    const shortClock = liveClock();
+    const short = rawChannel(["abcdef"], shortClock);
+    short.feed(encoder.encode("abcd"));
+    shortClock.advance(500);
+    expect(new TextDecoder().decode(short.expire())).toBe("[redacted]");
+  });
+
+  test("keeps binary bytes and a split UTF-8 sequence byte exact across expiry", () => {
+    const clock = liveClock();
+    const channel = rawChannel(["\u00e9-secret-value"], clock);
+    // Invalid bytes flow through; the first byte of the value's UTF-8
+    // spelling is held as a possible prefix.
+    expect(channel.feed(new Uint8Array([0xff, 0x00, 0xc3]))).toEqual(new Uint8Array([0xff, 0x00]));
+    clock.advance(500);
+    expect(channel.expire()).toEqual(new Uint8Array([0xc3]));
+    // The rest of the value completes after the release and stays masked.
+    expect(
+      new TextDecoder().decode(channel.feed(new Uint8Array([0xa9, ...encoder.encode("-secret-value\n")]))),
+    ).toBe("[redacted]\n");
+  });
+
+  test("without a time bound nothing expires", () => {
+    const values = ["dH-secret-value"];
+    const channel = createLiveChannel({
+      kind: "bytes",
+      raw: true,
+      redactor: createRedactor("secrets", { values }),
+      payloadValues: () => values,
+    });
+    channel.feed(encoder.encode("started"));
+    expect(channel.deadline()).toBeUndefined();
+    expect(channel.expire()).toEqual(new Uint8Array(0));
+    expect(new TextDecoder().decode(channel.end())).toBe("d");
+  });
+});

@@ -6,10 +6,11 @@ import { REDACTED } from "@lando/sdk/secrets";
 import { Renderer } from "@lando/sdk/services";
 import { uiDocument } from "@lando/sdk/ui";
 import { Context, Deferred, Effect, Fiber, Schema } from "effect";
+import { TestClock } from "effect/testing";
 import { builtInEntryForSpec } from "../../src/cli/built-in-command-registry";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary";
-import { withRunOutput } from "../../src/cli/run-output";
+import { withPromptOutput, withRunOutput, withRunOutputOwner } from "../../src/cli/run-output";
 import { pluginOwnedCommandEffect } from "../../src/cli/run-plugin-owned-command";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec";
 import { recordingRenderer } from "./run-output-fixture";
@@ -253,4 +254,248 @@ test("sibling event steps under a built-in share the invocation stream without a
 
   expect(io.stdout()).toBe(REDACTED);
   expect(io.stderr()).toBe("");
+});
+
+test.each([
+  { mode: "same terminal", stdoutIsTTY: true },
+  { mode: "separate fds", stdoutIsTTY: false },
+] as const)(
+  "a prompt ending in a possible secret prefix shows in full after the hold ($mode)",
+  async ({ stdoutIsTTY }) => {
+    const fixture = recordingRenderer({ stdoutIsTTY });
+    const outcome = await Effect.runPromise(
+      Effect.gen(function* () {
+        const written = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const writes = Effect.gen(function* () {
+          const { output } = yield* Renderer;
+          yield* output.stdout("started");
+          yield* Deferred.succeed(written, undefined);
+          yield* Deferred.await(release);
+        });
+        const running = yield* Effect.forkChild(
+          fixture.provide(withRunOutput(writes, { redactionTokens: ["dH-secret-value"] })),
+        );
+        yield* Deferred.await(written);
+        const beforeExpiry = fixture.transcript.map(({ chunk }) => String(chunk)).join("");
+        yield* TestClock.adjust("500 millis");
+        yield* Effect.yieldNow;
+        const afterExpiry = fixture.transcript.map(({ chunk }) => String(chunk)).join("");
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(running);
+        return { beforeExpiry, afterExpiry };
+      }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("2 seconds")),
+    );
+
+    expect(outcome.beforeExpiry).toBe("starte");
+    expect(outcome.afterExpiry).toBe("started");
+  },
+);
+
+test("a secret completing after the hold expires stays masked in run output", async () => {
+  const fixture = recordingRenderer();
+  const outcome = await Effect.runPromise(
+    Effect.gen(function* () {
+      const written = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const writes = Effect.gen(function* () {
+        const { output } = yield* Renderer;
+        yield* output.stdout("started");
+        yield* Deferred.succeed(written, undefined);
+        yield* Deferred.await(release);
+        yield* output.stdout("H-secret-value\n");
+      });
+      const running = yield* Effect.forkChild(
+        fixture.provide(withRunOutput(writes, { redactionTokens: ["dH-secret-value"] })),
+      );
+      yield* Deferred.await(written);
+      yield* TestClock.adjust("500 millis");
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(running);
+      return fixture.transcript.map(({ chunk }) => String(chunk)).join("");
+    }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("2 seconds")),
+  );
+
+  expect(outcome).toBe(`started${REDACTED}\n`);
+});
+
+test("a prompt lease delays expiry without flooding the output queue", async () => {
+  const fixture = recordingRenderer();
+  const outcome = await Effect.runPromise(
+    Effect.gen(function* () {
+      const leaseEntered = yield* Deferred.make<void>();
+      const releaseLease = yield* Deferred.make<void>();
+      const writes = Effect.gen(function* () {
+        const { output } = yield* Renderer;
+        yield* output.stdout("started");
+        yield* withPromptOutput(() =>
+          Deferred.succeed(leaseEntered, undefined).pipe(Effect.andThen(Deferred.await(releaseLease))),
+        );
+        yield* output.stdout(" after\n");
+      });
+      const running = yield* Effect.forkChild(
+        fixture.provide(withRunOutput(writes, { redactionTokens: ["dH-secret-value"] })),
+      );
+      yield* Deferred.await(leaseEntered);
+      yield* TestClock.adjust("500 millis");
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("10 seconds");
+      yield* Effect.yieldNow;
+      const duringLease = fixture.transcript.map(({ chunk }) => String(chunk)).join("");
+      yield* Deferred.succeed(releaseLease, undefined);
+      yield* Fiber.join(running);
+      return { duringLease, after: fixture.transcript.map(({ chunk }) => String(chunk)).join("") };
+    }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("2 seconds")),
+  );
+
+  // The held tail waits out the lease, then shows; later output is not
+  // dropped as queue overflow.
+  expect(outcome.duringLease).toBe("starte");
+  expect(outcome.after).toBe("started after\n");
+});
+
+test.each(["envelope", "frames", "report"] as const)(
+  "the %s route never expires a held prefix into its capture",
+  async (kind) => {
+    const fixture = recordingRenderer();
+    const captured: string[] = [];
+    const route =
+      kind === "envelope"
+        ? {
+            kind,
+            collect: (_fd: "stdout" | "stderr", chunk: string) => captured.push(chunk),
+            markTruncated: () => {},
+          }
+        : kind === "frames"
+          ? {
+              kind,
+              sinks: {
+                payload: {
+                  emit: (frame: { readonly chunk: string | Uint8Array }) =>
+                    Effect.sync(() => {
+                      captured.push(
+                        typeof frame.chunk === "string" ? frame.chunk : new TextDecoder().decode(frame.chunk),
+                      );
+                    }),
+                  barrier: () => Effect.void,
+                },
+                document: { emit: () => Effect.void },
+              },
+            }
+          : { kind };
+    const outcome = await Effect.runPromise(
+      Effect.gen(function* () {
+        const written = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const writes = Effect.gen(function* () {
+          yield* (yield* RedactionService).registerValues(["split-secret-value"]);
+          const { output } = yield* Renderer;
+          yield* output.stdout("split-");
+          yield* Deferred.succeed(written, undefined);
+          yield* Deferred.await(release);
+          yield* output.stdout("decision\n");
+        });
+        const running = yield* Effect.forkChild(
+          fixture.provide(withRunOutputOwner(withRunOutput(writes), route)),
+        );
+        yield* Deferred.await(written);
+        yield* TestClock.adjust("5 seconds");
+        yield* Effect.yieldNow;
+        const duringPause = captured.join("");
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(running);
+        return { duringPause, captured: captured.join("") };
+      }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("2 seconds")),
+    );
+
+    expect(outcome.duringPause).toBe("");
+    // The divergent completion captures exactly, with no expiry sentinel
+    // spliced in; the report route discards payload entirely.
+    expect(outcome.captured).toBe(kind === "report" ? "" : "split-decision\n");
+  },
+);
+
+test("a throwing delivery still arms expiry for the held tail", async () => {
+  let refuse = true;
+  const fixture = recordingRenderer({
+    waitForWrite: (chunk) => {
+      if (refuse && chunk === "starte") {
+        refuse = false;
+        return Effect.die(new Error("terminal refused"));
+      }
+      return Effect.void;
+    },
+  });
+  const outcome = await Effect.runPromise(
+    Effect.gen(function* () {
+      const written = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const writes = Effect.gen(function* () {
+        const { output } = yield* Renderer;
+        yield* Effect.exit(output.stdout("started"));
+        yield* Deferred.succeed(written, undefined);
+        yield* Deferred.await(release);
+      });
+      const running = yield* Effect.forkChild(
+        fixture.provide(withRunOutput(writes, { redactionTokens: ["dH-secret-value"] })),
+      );
+      yield* Deferred.await(written);
+      yield* TestClock.adjust("500 millis");
+      yield* Effect.yieldNow;
+      const afterExpiry = fixture.transcript.map(({ chunk }) => String(chunk)).join("");
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(running);
+      return afterExpiry;
+    }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("2 seconds")),
+  );
+
+  expect(outcome).toBe("started");
+});
+
+test("a fresh prompt tail on separate fds gets its own quiet period", async () => {
+  const fixture = recordingRenderer({ stdoutIsTTY: false });
+  const outcome = await Effect.runPromise(
+    Effect.gen(function* () {
+      const firstWritten = yield* Deferred.make<void>();
+      const firstRelease = yield* Deferred.make<void>();
+      const secondWritten = yield* Deferred.make<void>();
+      const secondRelease = yield* Deferred.make<void>();
+      const writes = Effect.gen(function* () {
+        const { output } = yield* Renderer;
+        yield* output.stdout("started");
+        yield* Deferred.succeed(firstWritten, undefined);
+        yield* Deferred.await(firstRelease);
+        yield* output.stdout("H-secret-value\n");
+        yield* output.stdout("started");
+        yield* Deferred.succeed(secondWritten, undefined);
+        yield* Deferred.await(secondRelease);
+      });
+      const running = yield* Effect.forkChild(
+        fixture.provide(withRunOutput(writes, { redactionTokens: ["dH-secret-value"] })),
+      );
+      const text = () => fixture.transcript.map(({ chunk }) => String(chunk)).join("");
+      yield* Deferred.await(firstWritten);
+      yield* TestClock.adjust("500 millis");
+      yield* Effect.yieldNow;
+      const first = text();
+      yield* Deferred.succeed(firstRelease, undefined);
+      yield* Deferred.await(secondWritten);
+      const secondHeld = text();
+      yield* TestClock.adjust("499 millis");
+      yield* Effect.yieldNow;
+      const secondStillHeld = text();
+      yield* TestClock.adjust("1 millis");
+      yield* Effect.yieldNow;
+      const secondReleased = text();
+      yield* Deferred.succeed(secondRelease, undefined);
+      yield* Fiber.join(running);
+      return { first, secondHeld, secondStillHeld, secondReleased };
+    }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("2 seconds")),
+  );
+
+  expect(outcome.first).toBe("started");
+  expect(outcome.secondHeld).toBe(`started${REDACTED}\nstarte`);
+  expect(outcome.secondStillHeld).toBe(outcome.secondHeld);
+  expect(outcome.secondReleased).toBe(`started${REDACTED}\nstarted`);
 });

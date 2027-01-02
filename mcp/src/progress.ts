@@ -8,13 +8,13 @@
  * single in-flight request.
  */
 
-import { makeLiveHoldTimer } from "@lando/redaction/live-hold-timer";
+import { makeLiveHoldClock, makeLiveHoldTimer } from "@lando/redaction/live-hold-timer";
 import { structuralRedaction } from "@lando/sdk/command-result";
 import { McpTransportError } from "@lando/sdk/errors";
 import { StreamFrame } from "@lando/sdk/schema";
 import type { Redactor, TieredRedactionValues } from "@lando/sdk/secrets";
 import { StreamFrameSink, type StreamFrameSinkFrame } from "@lando/sdk/services";
-import { Clock, Effect, type Fiber, Scope, Semaphore } from "effect";
+import { Effect, type Fiber, Scope, Semaphore } from "effect";
 import { redactBoundedJsonValue } from "./bounded-json";
 import type { McpNotify } from "./dispatch";
 import { LiveProgress } from "./live-progress";
@@ -79,13 +79,8 @@ export const makeStreamFrameSink = (
   const lock = Semaphore.makeUnsafe(1);
   const capture = new OutputCapture(payloadValues, bodyRedactorForFrame);
   const timerScope = Scope.makeUnsafe("sequential");
-  let clock: { readonly currentTimeMillisUnsafe: () => number } | undefined;
-  let nowMs = 0;
+  const { refreshNow, now } = makeLiveHoldClock();
   let finished = false;
-  const refreshNow = Effect.gen(function* () {
-    if (clock === undefined) clock = yield* Clock.clockWith(Effect.succeed);
-    nowMs = clock.currentTimeMillisUnsafe();
-  });
   const live = new LiveProgress(
     payloadValues,
     (frame, profileChanged) =>
@@ -93,14 +88,14 @@ export const makeStreamFrameSink = (
         Effect.flatMap(notify),
         Effect.orDie,
       ),
-    { redactor: bodyRedactorForFrame, now: () => nowMs },
+    { redactor: bodyRedactorForFrame, now },
   );
 
   const delay = makeLiveHoldTimer({
     lock,
     scope: timerScope,
     refreshNow,
-    now: () => nowMs,
+    now,
     deadline: live.deadline,
     expire: Effect.suspend(() => live.expireDue()),
     isFinished: () => finished,
@@ -110,11 +105,19 @@ export const makeStreamFrameSink = (
   const serialized = <A, E, R>(body: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
     const state: { stale: Fiber.Fiber<void> | undefined } = { stale: undefined };
     const effect = lock.withPermits(1)(
-      Effect.gen(function* () {
-        const value = yield* body;
-        state.stale = yield* delay.schedule();
-        return value;
-      }),
+      body.pipe(
+        Effect.ensuring(
+          Effect.suspend(() =>
+            delay.schedule().pipe(
+              Effect.tap((stale) =>
+                Effect.sync(() => {
+                  state.stale = stale;
+                }),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
     return effect.pipe(Effect.ensuring(Effect.suspend(() => delay.interrupt(state.stale))));
   };

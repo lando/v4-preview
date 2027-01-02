@@ -9,8 +9,9 @@
  * suppression.
  */
 import { REDACTED, createPayloadRedactor } from "@lando/sdk/secrets";
+import { LIVE_PAYLOAD_RAW_MIN_REMAINING_BYTES, LIVE_PAYLOAD_RAW_PREFIX_BYTES } from "./attributed-payload.ts";
 import { type LineStreamRedactor, createLineStreamRedactor } from "./line-hold.ts";
-import type { DeliveredChunk, LiveBytesChannel, LiveChannelOptions } from "./live-channel.ts";
+import type { DeliveredChunk, LiveBytesChannel, LiveBytesChannelOptions } from "./live-channel.ts";
 import {
   applyExpiryOverrideToLineHold,
   createPayloadExpiryGuard,
@@ -177,25 +178,56 @@ const addedOutput = (masked: string, emitted: string, context: string, fresh: st
 const encoder = new TextEncoder();
 const statelessUtf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
-const createRawBytesChannel = (options: LiveChannelOptions): Omit<LiveBytesChannel, "queue" | "shift"> => {
+const createRawBytesChannel = (
+  options: LiveBytesChannelOptions,
+): Omit<LiveBytesChannel, "queue" | "shift"> => {
+  const { timeBound } = options;
   const payload = createPayloadRedactor(options.payloadValues);
+  // Set by the write that first left a possible prefix held, cleared when
+  // it resolves or commits, so trickling extensions cannot extend the hold.
+  let holdStart: number | undefined;
+  const deadline = (): number | undefined =>
+    holdStart === undefined || timeBound === undefined ? undefined : holdStart + timeBound.maxHeldMillis;
+  const refreshHold = (): void => {
+    if (!payload.holdsPending()) holdStart = undefined;
+    else holdStart ??= timeBound?.now();
+  };
   return {
     kind: "bytes",
-    feed: (bytes) => payload.write(bytes),
-    end: () => payload.flush(),
+    feed: (bytes) => {
+      const safe = payload.write(bytes);
+      refreshHold();
+      return safe;
+    },
+    end: () => {
+      const tail = payload.flush();
+      holdStart = undefined;
+      return tail;
+    },
     barrier: () => {
+      // A barrier always commits masked, whatever the clock says.
       const { bytes } = payload.expire();
       payload.boundary();
+      holdStart = undefined;
       return bytes;
     },
-    expire: () => {},
-    deadline: () => undefined,
+    expire: () => {
+      const due = deadline();
+      if (due === undefined || timeBound === undefined || timeBound.now() < due) return EMPTY;
+      const { bytes } = payload.expire({
+        rawPrefixUpToBytes: LIVE_PAYLOAD_RAW_PREFIX_BYTES,
+        rawPrefixMinRemainingBytes: LIVE_PAYLOAD_RAW_MIN_REMAINING_BYTES,
+      });
+      holdStart = undefined;
+      return bytes;
+    },
+    deadline,
     retainedBytes: () => payload.retainedBytes(),
   };
 };
 
 export const createBytesChannel = (
-  options: LiveChannelOptions,
+  options: LiveBytesChannelOptions,
   queue: DeliveredChunk[],
 ): Omit<LiveBytesChannel, "queue" | "shift"> => {
   if (options.raw === true) return createRawBytesChannel(options);
@@ -535,7 +567,10 @@ export const createBytesChannel = (
       payloadHoldStart = undefined;
       return EMPTY;
     },
-    expire,
+    expire: () => {
+      expire();
+      return EMPTY;
+    },
     deadline: () => earliest(lineHold.deadline(), payloadDeadline()),
     retainedBytes: () =>
       payload.retainedBytes() +

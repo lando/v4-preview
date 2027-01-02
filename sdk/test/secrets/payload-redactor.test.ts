@@ -238,6 +238,109 @@ describe("payload expiry for a live surface", () => {
   });
 });
 
+describe("payload expiry with a raw short-prefix allowance", () => {
+  test("releases a short held prefix as written and masks a later completion", () => {
+    // Given a prompt ending in the first character of a registered value.
+    const redactor = createPayloadRedactor(() => ["dH-secret-value"]);
+    expect(decode(redactor.write(encoder.encode("started")))).toBe("starte");
+    // When the live clock runs out.
+    const expiry = redactor.expire({ rawPrefixUpToBytes: 4 });
+    // Then the last character shows as written, not as a sentinel.
+    expect(decode(expiry.bytes)).toBe("d");
+    expect(redactor.holdsPending()).toBe(false);
+    expect(redactor.redactions()).toBe(0);
+    // When the value does complete in a later write, the rest stays masked.
+    expect(decode(redactor.write(encoder.encode("H-secret-value\n")))).toBe(`${REDACTED}\n`);
+    expect(decode(redactor.flush())).toBe("");
+  });
+
+  test("flows a divergent continuation after a raw release", () => {
+    const redactor = createPayloadRedactor(() => ["dH-secret-value"]);
+    redactor.write(encoder.encode("started"));
+    redactor.expire({ rawPrefixUpToBytes: 4 });
+    expect(decode(redactor.write(encoder.encode("one\n")))).toBe("one\n");
+    expect(decode(redactor.flush())).toBe("");
+  });
+
+  test("fails closed past the allowance", () => {
+    const redactor = createPayloadRedactor(() => ["split-secret"]);
+    expect(decode(redactor.write(encoder.encode("before split")))).toBe("before ");
+    const expiry = redactor.expire({ rawPrefixUpToBytes: 4 });
+    expect(decode(expiry.bytes)).toBe(REDACTED);
+    expect(decode(redactor.write(encoder.encode("-secret\n")))).toBe("\n");
+  });
+
+  test("never releases a complete registered value inside the prefix", () => {
+    // "bc" is complete inside the held "abc", which only starts "abcd1234".
+    const redactor = createPayloadRedactor(() => ["abcd1234", "bc"]);
+    redactor.write(encoder.encode("xabc"));
+    const expiry = redactor.expire({ rawPrefixUpToBytes: 4 });
+    expect(decode(expiry.bytes)).toBe(REDACTED);
+  });
+
+  test("never releases a prefix once part of it was committed", () => {
+    const redactor = createPayloadRedactor(() => ["split-secret"]);
+    redactor.write(encoder.encode("spl"));
+    expect(decode(redactor.expire({ rawPrefixUpToBytes: 4 }).bytes)).toBe("spl");
+    // The extension is short, but it continues a committed prefix.
+    redactor.write(encoder.encode("i"));
+    const expiry = redactor.expire({ rawPrefixUpToBytes: 4 });
+    expect(decode(expiry.bytes)).toBe(REDACTED);
+    expect(decode(redactor.write(encoder.encode("t-secret\n")))).toBe("\n");
+  });
+
+  test("a value registered after the write blocks a raw release", () => {
+    let values: readonly string[] = ["abcd1234"];
+    const redactor = createPayloadRedactor(() => values);
+    redactor.write(encoder.encode("xabc"));
+    values = ["abcd1234", "bc"];
+    const expiry = redactor.expire({ rawPrefixUpToBytes: 4 });
+    expect(decode(expiry.bytes)).toBe(REDACTED);
+  });
+
+  test("never releases a whole-token value completed after a boundary inside the prefix", () => {
+    // Given a held substring prefix with a surface boundary inside it, and a
+    // whole-token value starting exactly at that boundary.
+    const redactor = createPayloadRedactor(() => ({
+      substring: ["zab1longsecret"],
+      wholeToken: ["ab1"],
+    }));
+    redactor.write(encoder.encode("z"));
+    redactor.boundary();
+    redactor.write(encoder.encode("ab1"));
+    // When the live clock runs out, the complete whole-token value blocks raw.
+    expect(decode(redactor.expire({ rawPrefixUpToBytes: 4 }).bytes)).toBe(REDACTED);
+  });
+
+  test("fails closed when too little of a short value would remain undisclosed", () => {
+    // A 5- or 6-byte value split after 4 bytes would disclose most of itself.
+    for (const value of ["abcde", "abcdef"]) {
+      const redactor = createPayloadRedactor(() => [value]);
+      redactor.write(encoder.encode("abcd"));
+      expect(decode(redactor.expire({ rawPrefixUpToBytes: 4 }).bytes)).toBe(REDACTED);
+    }
+    // Half of an 8-byte value may release: 4 bytes remain undisclosed.
+    const half = createPayloadRedactor(() => ["abcdefgh"]);
+    half.write(encoder.encode("abcd"));
+    expect(decode(half.expire({ rawPrefixUpToBytes: 4 }).bytes)).toBe("abcd");
+    // A one-character prompt tail releases for a 5-byte value, not a 4-byte one.
+    const prompt = createPayloadRedactor(() => ["d1234"]);
+    prompt.write(encoder.encode("started"));
+    expect(decode(prompt.expire({ rawPrefixUpToBytes: 4 }).bytes)).toBe("d");
+    const short = createPayloadRedactor(() => ["d123"]);
+    short.write(encoder.encode("started"));
+    expect(decode(short.expire({ rawPrefixUpToBytes: 4 }).bytes)).toBe(REDACTED);
+  });
+
+  test("a shorter candidate starting inside the prefix also bounds the release", () => {
+    // "zab" begins a long value, but its tail begins a 5-byte one with only
+    // 3 bytes left undisclosed.
+    const redactor = createPayloadRedactor(() => ["zabc12345678", "ab123"]);
+    redactor.write(encoder.encode("zab"));
+    expect(decode(redactor.expire({ rawPrefixUpToBytes: 4 }).bytes)).toBe(REDACTED);
+  });
+});
+
 describe("payload boundary where another surface wrote", () => {
   // "barrier" is what a surface does when other text is shown: commit a held prefix, then mark the boundary.
   const run = (steps: ReadonlyArray<string>, values: TieredRedactionValues): string => {

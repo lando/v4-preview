@@ -622,6 +622,53 @@ describe("shellApp — shell modes", () => {
     expect(output.stderr).toEqual([0x80, ...encoder.encode("[redacted]"), 0xfe]);
   });
 
+  test("service mode shows a prompt ending in a possible secret prefix after the hold", async () => {
+    // Given a prompt whose last character starts a registered value, then
+    // a quiet period while the shell waits for input.
+    const secret = "dH-secret-value";
+    let stdout = "";
+    let stdoutAtCompletion = "";
+    const encoder = new TextEncoder();
+    const provider = fakeProvider({
+      readContainerSecrets: () => Effect.succeed(containerHolding([secret])),
+      execStream: () =>
+        Stream.concat(
+          Stream.make({ kind: "stdout" as const, chunk: encoder.encode("started") }),
+          Stream.concat(
+            Stream.fromEffect(
+              Effect.sleep("650 millis").pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    stdoutAtCompletion = stdout;
+                  }),
+                ),
+                Effect.as({ kind: "stdout" as const, chunk: encoder.encode("H-secret-value\n") }),
+              ),
+            ),
+            Stream.make({ exitCode: 0 }),
+          ),
+        ),
+    });
+    const redaction = makeRedactionService();
+
+    await Effect.runPromise(
+      shellApp({
+        service: "web",
+        io: {
+          writeStdout: (chunk) => {
+            stdout += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
+          },
+          writeStderr: () => {},
+        },
+      }).pipe(Effect.provide(layer(undefined, provider)), Effect.provideService(RedactionService, redaction)),
+    );
+
+    // The prompt read in full during the quiet period; the completion that
+    // followed stayed masked.
+    expect(stdoutAtCompletion).toBe("started");
+    expect(stdout).toBe("started[redacted]\n");
+  });
+
   test("service mode enables raw stdin for interactive TTY and restores it on exit", async () => {
     let raw = false;
     let paused = true;

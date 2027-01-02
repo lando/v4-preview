@@ -1,9 +1,14 @@
-import { createAttributedPayload } from "@lando/redaction/attributed-payload";
+import {
+  LIVE_PAYLOAD_HOLD_MILLIS,
+  type LineStreamTimeBound,
+  createAttributedPayload,
+} from "@lando/redaction/attributed-payload";
+import { makeLiveHoldClock, makeLiveHoldTimer } from "@lando/redaction/live-hold-timer";
 import { RedactionService } from "@lando/redaction/service";
 import { RendererHost } from "@lando/renderer/io";
 import { Renderer, StreamFrameSink, type StreamFrameSinkShape } from "@lando/sdk/services";
 import { redactUiDocument } from "@lando/sdk/ui";
-import { Context, Effect, Fiber } from "effect";
+import { Context, Effect, Fiber, Scope, Semaphore } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 import { PromptDelivery, makePromptDelivery } from "./prompt-delivery";
 import {
@@ -17,7 +22,25 @@ import { makeRunOutputQueue, runOutputSize } from "./run-output-queue";
 type Channel = "stdout" | "stderr";
 type Render = Renderer["Service"];
 type Source = { readonly channel: Channel; readonly kind: "text" | "bytes" };
-type Run = { readonly source: Source; readonly parts: [Uint8Array, ...Uint8Array[]] };
+type Run = {
+  readonly source: Source;
+  readonly parts: [Uint8Array, ...Uint8Array[]];
+  heldSince: number | undefined;
+};
+
+/** Clock and hold-change hooks the owner shares with every masking layer. */
+interface MaskingHooks {
+  /** Absent on machine routes: their holds never expire. */
+  readonly timeBound: LineStreamTimeBound | undefined;
+  readonly refreshNow: Effect.Effect<void>;
+  readonly onHoldChange: () => Effect.Effect<void>;
+}
+
+interface MaskingLayer {
+  readonly destination: RunOutputDestination;
+  readonly deadline: () => number | undefined;
+  readonly expireDue: Effect.Effect<void>;
+}
 
 const sources = {
   stdout: { text: { channel: "stdout", kind: "text" }, bytes: { channel: "stdout", kind: "bytes" } },
@@ -41,34 +64,90 @@ const withPayloadMasking = (
   destination: RunOutputDestination,
   values: RunOutputMasking["values"],
   mode: "merged" | "per-fd",
-): RunOutputDestination => {
+  hooks: MaskingHooks,
+): MaskingLayer => {
   const runs: Run[] = [];
-  const onRelease = (source: Source, bytes: Uint8Array) => {
+  const onRelease = (source: Source, bytes: Uint8Array, heldSince?: number) => {
     const last = runs.at(-1);
-    if (last?.source === source) last.parts.push(bytes);
-    else runs.push({ source, parts: [bytes] });
+    // Merge only runs that arrived together: merging a fresh tail into an
+    // older run would date it from the older bytes, and a downstream hold
+    // on the tail could then expire with no quiet period of its own.
+    if (last?.source === source && last.heldSince === heldSince) last.parts.push(bytes);
+    else runs.push({ source, parts: [bytes], heldSince });
   };
-  const stdout = createAttributedPayload(values, onRelease);
-  const stderr = mode === "merged" ? stdout : createAttributedPayload(values, onRelease);
+  const payloadOptions = hooks.timeBound === undefined ? {} : { timeBound: hooks.timeBound };
+  const stdout = createAttributedPayload(values, onRelease, payloadOptions);
+  const stderr = mode === "merged" ? stdout : createAttributedPayload(values, onRelease, payloadOptions);
   const streams = { stdout, stderr };
-  const deliver = Effect.suspend(() =>
-    Effect.forEach(runs.splice(0), ({ source, parts }) => destination.payload(source, joinedBytes(parts)), {
-      discard: true,
-    }),
-  );
-  return {
-    ...destination,
-    payload: (source, bytes) =>
-      Effect.sync(() => streams[source.channel].write(source, bytes)).pipe(Effect.andThen(deliver)),
-    barrier: (channel) =>
-      Effect.sync(() => streams[channel].barrier()).pipe(
-        Effect.andThen(deliver),
-        Effect.andThen(destination.barrier(channel)),
+  // A failing delivery leaves its run and the rest queued for the next
+  // drain, in order, instead of dropping everything after it.
+  const deliver: Effect.Effect<void> = Effect.suspend(() => {
+    const next = runs[0];
+    if (next === undefined) return Effect.void;
+    return destination.payload(next.source, joinedBytes(next.parts), next.heldSince).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          runs.shift();
+        }),
       ),
-    end: Effect.sync(() => {
-      stdout.flush();
-      if (stderr !== stdout) stderr.flush();
-    }).pipe(Effect.andThen(deliver), Effect.ensuring(destination.end)),
+      Effect.andThen(deliver),
+    );
+  });
+  const deadline = (): number | undefined => {
+    const out = stdout.deadline();
+    const err = stderr === stdout ? undefined : stderr.deadline();
+    return out === undefined ? err : err === undefined ? out : Math.min(out, err);
+  };
+  // Only a deadline change can move the owner's timer, so steady streaming
+  // without a hold never touches it.
+  let notifiedDeadline: number | undefined;
+  const notifyHoldChange = Effect.suspend(() => {
+    const current = deadline();
+    if (current === notifiedDeadline) return Effect.void;
+    notifiedDeadline = current;
+    return hooks.onHoldChange();
+  });
+  return {
+    destination: {
+      ...destination,
+      // Notify in an ensuring: a throwing delivery must not leave the
+      // hold it opened without a timer.
+      payload: (source, bytes, heldSince) =>
+        hooks.refreshNow.pipe(
+          Effect.andThen(
+            Effect.sync(() =>
+              streams[source.channel].write(
+                source,
+                bytes,
+                heldSince === undefined ? undefined : { heldSince },
+              ),
+            ),
+          ),
+          Effect.andThen(deliver),
+          Effect.ensuring(notifyHoldChange),
+        ),
+      barrier: (channel) =>
+        Effect.sync(() => streams[channel].barrier()).pipe(
+          Effect.andThen(deliver),
+          Effect.andThen(destination.barrier(channel)),
+          Effect.ensuring(notifyHoldChange),
+        ),
+      end: Effect.sync(() => {
+        stdout.flush();
+        if (stderr !== stdout) stderr.flush();
+      }).pipe(Effect.andThen(deliver), Effect.ensuring(destination.end), Effect.ensuring(notifyHoldChange)),
+    },
+    deadline,
+    expireDue: hooks.refreshNow.pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          stdout.expire();
+          if (stderr !== stdout) stderr.expire();
+        }),
+      ),
+      Effect.andThen(deliver),
+      Effect.ensuring(notifyHoldChange),
+    ),
   };
 };
 
@@ -116,13 +195,29 @@ const makeOwner = Effect.fnUntraced(function* (route: RunOutputRoute, native: Na
   const { redactString } = redactor;
   const terminal = terminalDestination(renderer.output, redactor);
   const sameTerminal = host?.io.isTTY === true && host.io.stdoutIsTTY === true;
+  // One caller clock for every masking layer.
+  const { refreshNow, now, timeBound } = makeLiveHoldClock();
+  // Replaced once the queue and timer exist; masking layers read it per change.
+  let scheduleHoldExpiry: Effect.Effect<void> = Effect.void;
+  const hooks: MaskingHooks = {
+    // Only the human route expires a hold: raw release exists for a person
+    // reading a prompt. Envelope and report captures must stay exact, so
+    // their holds resolve only on later bytes, a barrier, or the end; the
+    // frames route's inner live channel already expires fail-closed, and
+    // an outer expiry would only stack a second hold in front of it.
+    timeBound: route.kind === "human" ? timeBound(LIVE_PAYLOAD_HOLD_MILLIS) : undefined,
+    refreshNow,
+    onHoldChange: () => scheduleHoldExpiry,
+  };
+  const inner =
+    route.kind === "human" && !sameTerminal
+      ? withPayloadMasking(terminal, values, "per-fd", hooks)
+      : undefined;
   const downstream =
-    route.kind === "human"
-      ? sameTerminal
-        ? terminal
-        : withPayloadMasking(terminal, values, "per-fd")
-      : machineRunOutput(route, { values, redactor });
-  const destination = withPayloadMasking(downstream, values, "merged");
+    route.kind === "human" ? (inner?.destination ?? terminal) : machineRunOutput(route, { values, redactor });
+  const outer = withPayloadMasking(downstream, values, "merged", hooks);
+  const destination = outer.destination;
+  const maskingLayers = inner === undefined ? [outer] : [outer, inner];
   const intervene = destination.barrier("stderr").pipe(Effect.andThen(destination.barrier("stdout")));
   const { submit, end } = yield* makeRunOutputQueue(gate, {
     end: destination.end,
@@ -130,6 +225,63 @@ const makeOwner = Effect.fnUntraced(function* (route: RunOutputRoute, native: Na
       ? intervene.pipe(Effect.andThen(Effect.sync(route.markTruncated)))
       : intervene
     ).pipe(Effect.andThen(native?.discardNativeTail ?? Effect.void)),
+  });
+  // A held possible-value prefix expires through the same queue as every
+  // write, so expiry can never overtake or be overtaken by admitted output,
+  // and a prompt lease delays it exactly as it delays a write. Scheduling
+  // forks off the queue worker: the timer tick holds the lock while its
+  // expiry delivery notifies, so awaiting the lock there would deadlock.
+  const lock = Semaphore.makeUnsafe(1);
+  const timerScope = yield* Scope.make("sequential");
+  let finished = false;
+  // Deadlines whose expiry is admitted to the queue but not yet delivered.
+  // While a prompt lease is held, admission does not deliver, so without
+  // this the timer would reschedule the same past deadline immediately
+  // and flood the queue with expiry entries until it truncates output.
+  const expiryInFlight = new Set<number>();
+  const layerDeadline = (): number | undefined => {
+    let earliest: number | undefined;
+    for (const layer of maskingLayers) {
+      const current = layer.deadline();
+      if (current === undefined || expiryInFlight.has(current)) continue;
+      if (earliest === undefined || current < earliest) earliest = current;
+    }
+    return earliest;
+  };
+  const delay = makeLiveHoldTimer({
+    lock,
+    scope: timerScope,
+    refreshNow,
+    now,
+    deadline: layerDeadline,
+    expire: Effect.suspend(() => {
+      const due = layerDeadline();
+      if (due === undefined) return Effect.void;
+      expiryInFlight.add(due);
+      return submit(
+        () => 0,
+        () =>
+          Effect.forEach(maskingLayers, (layer) => layer.expireDue, { discard: true }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                expiryInFlight.delete(due);
+              }).pipe(Effect.andThen(Effect.suspend(() => scheduleHoldExpiry))),
+            ),
+          ),
+        { exemptFromLeaseCap: true },
+      );
+    }),
+    isFinished: () => finished,
+  });
+  yield* Effect.addFinalizer(() => delay.close());
+  scheduleHoldExpiry = Effect.forkChild(
+    lock
+      .withPermits(1)(delay.schedule())
+      .pipe(Effect.flatMap((stale) => delay.interrupt(stale))),
+  ).pipe(Effect.asVoid);
+  const ownerEnd = Effect.suspend(() => {
+    finished = true;
+    return end.pipe(Effect.ensuring(delay.close()));
   });
   const payload = (channel: Channel) => (chunk: string | Uint8Array) =>
     Effect.suspend(() =>
@@ -194,7 +346,7 @@ const makeOwner = Effect.fnUntraced(function* (route: RunOutputRoute, native: Na
           around(options?.channel ?? "stdout", [doc, options], () => destination.document(doc, options)),
       },
     }),
-    end,
+    end: ownerEnd,
   } satisfies Owner;
 });
 
