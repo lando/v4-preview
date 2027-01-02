@@ -1,6 +1,7 @@
 import { expect } from "bun:test";
+import { existsSync } from "node:fs";
 import { exists, mkdir, rename, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   WorkspaceExport,
   WorkspaceFetch,
@@ -98,6 +99,18 @@ export const workspaceList = Effect.fnUntraced(function* (context: Context, cwd:
   return Schema.decodeUnknownSync(WorkspaceList)(yield* workspaceSucceed(context, cwd, ["workspace:list"]));
 });
 
+export const registerWorkspaceCleanup = (context: Context, folder: string) =>
+  Effect.addFinalizer(() =>
+    Effect.gen(function* () {
+      if (!existsSync(join(folder, ".lando.local.yml"))) return;
+      const run = yield* context.runCli(["lando", "destroy", "--purge", "--yes", "--format=json"], {
+        cwd: folder,
+        timeoutMs: 90_000,
+      });
+      expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+    }).pipe(Effect.orDie),
+  );
+
 export const workspaceTrustProject: GuideCase["run"] = (context) =>
   Effect.gen(function* () {
     const name = `workspace-${crypto.randomUUID().slice(0, 8)}`;
@@ -187,7 +200,7 @@ export const workspaceProjectAccess: GuideCase["run"] = (context) =>
     const shop = yield* repository(context, "shop", {
       landofile: `${unroutedWorkspaceApp}    mounts:
       - type: bind
-        source: ${JSON.stringify(shared)}
+        source: ../shared
         target: /shared
         readOnly: true
 `,
@@ -217,6 +230,44 @@ export const workspaceProjectAccess: GuideCase["run"] = (context) =>
       _tag: "HostApprovalRequiredError",
       items: mount,
     });
+  });
+
+export const workspaceParentFolderMount: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const name = `workspace-${crypto.randomUUID().slice(0, 8)}`;
+    yield* write(join(context.testDir, "shared", "greeting.txt"), "from the project's neighbor\n");
+    const shop = yield* repository(context, name, {
+      landofile: `name: ${name}
+services:
+  web:
+    type: lando
+    image: alpine:3.22
+    home: false
+    command: sleep infinity
+    mounts:
+      - ../shared:/shared:ro
+`,
+      ignoreLocal: false,
+    });
+    yield* succeed(context, shop, ["app:trust"]);
+    const { workspace } = yield* workspaceReceipt(context, shop, [
+      "workspace:create",
+      "neighbor",
+      ...smallWorkspaceClaim,
+    ]);
+    const folder = workspace?.directory;
+    if (folder === undefined) return yield* Effect.die("Missing workspace directory.");
+    yield* registerWorkspaceCleanup(context, folder);
+    expect(dirname(folder)).toBe(dirname(shop));
+    expect(workspace).toMatchObject({ state: "running", trust: "inherited" });
+    yield* succeed(context, folder, [
+      "exec",
+      "web",
+      "--",
+      "sh",
+      "-c",
+      `test "$(cat /shared/greeting.txt)" = "from the project's neighbor"`,
+    ]);
   });
 
 export const workspaceStartApproval: GuideCase["run"] = (context) =>
