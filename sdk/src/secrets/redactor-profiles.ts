@@ -91,7 +91,7 @@ export interface Redactor {
    * the value of an unterminated quoted construct to the end of the input.
    */
   readonly redactString: (text: string) => string;
-  /** Mask known values alone for schema-proven caller text in the secrets profile. */
+  /** Mask known values without guessing by pattern, for positions the schema marks. `secrets` profile only. */
   readonly redactKnown?: (text: string) => string;
   readonly redactKnownBounded?: (text: string, maxBytes: number) => string | undefined;
   /**

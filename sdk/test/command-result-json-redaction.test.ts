@@ -15,7 +15,7 @@ import {
   BoundText,
   CommandResultEnvelope,
   EnvironmentValue,
-  SchemaCallerTextAnnotationId,
+  SchemaKnownSecretsOnlyAnnotationId,
   SchemaNotCredentialAnnotationId,
   SecretRef,
   StreamFrame,
@@ -32,8 +32,8 @@ const options = (value: unknown, redactor: Redactor) => ({
 const envelope = (line: string) => Schema.decodeUnknownSync(CommandResultEnvelope)(JSON.parse(line));
 const frame = (line: string) => Schema.decodeUnknownSync(StreamFrame)(JSON.parse(line));
 
-test("a JSON command result skips patterns only at proven caller-text positions", () => {
-  const callerText = Schema.String.annotate({ [SchemaCallerTextAnnotationId]: true });
+test("a JSON command result skips patterns only at known-secrets-only positions", () => {
+  const knownOnly = Schema.String.annotate({ [SchemaKnownSecretsOnlyAnnotationId]: true });
   const query = "/search?token=abc";
   const open = "token='abc";
   const line = Effect.runSync(
@@ -54,18 +54,21 @@ test("a JSON command result skips patterns only at proven caller-text positions"
         createRedactor("secrets", { values: ["registered-value", '"[redacted]"'] }),
       ),
       resultSchema: Schema.Struct({
-        query: callerText,
-        open: callerText,
+        query: knownOnly,
+        open: knownOnly,
         unmarkedQuery: Schema.String,
         unmarkedOpen: Schema.String,
-        mixed: Schema.Union([callerText, Schema.String]),
-        opaque: Schema.Union([callerText, Schema.Unknown.annotate({ [SchemaCallerTextAnnotationId]: true })]),
-        password: callerText,
+        mixed: Schema.Union([knownOnly, Schema.String]),
+        opaque: Schema.Union([
+          knownOnly,
+          Schema.Unknown.annotate({ [SchemaKnownSecretsOnlyAnnotationId]: true }),
+        ]),
+        password: knownOnly,
         secrets: Schema.Struct({
-          note: callerText.annotate({ [SchemaNotCredentialAnnotationId]: true }),
+          note: knownOnly.annotate({ [SchemaNotCredentialAnnotationId]: true }),
         }),
-        known: callerText,
-        overlap: callerText,
+        known: knownOnly,
+        overlap: knownOnly,
       }),
     }),
   );
@@ -83,33 +86,36 @@ test("a JSON command result skips patterns only at proven caller-text positions"
   });
 });
 
-test.each(["telemetry", "transcript"] as const)("caller text keeps full redaction with %s", (profile) => {
-  const value = "/search?token=abc";
-  const line = Effect.runSync(
-    encodeCommandResult({
-      ...options(value, createRedactor(profile)),
-      resultSchema: Schema.String.annotate({ [SchemaCallerTextAnnotationId]: true }),
-    }),
-  );
-  expect(envelope(line).result).toBe(
-    profile === "telemetry" ? `[path]?token=${REDACTED}` : `/search?token=${REDACTED}`,
-  );
-});
+test.each(["telemetry", "transcript"] as const)(
+  "a known-secrets-only position keeps full redaction with %s",
+  (profile) => {
+    const value = "/search?token=abc";
+    const line = Effect.runSync(
+      encodeCommandResult({
+        ...options(value, createRedactor(profile)),
+        resultSchema: Schema.String.annotate({ [SchemaKnownSecretsOnlyAnnotationId]: true }),
+      }),
+    );
+    expect(envelope(line).result).toBe(
+      profile === "telemetry" ? `[path]?token=${REDACTED}` : `/search?token=${REDACTED}`,
+    );
+  },
+);
 
-test("caller text keeps full redaction with only redactString available", () => {
+test("a known-secrets-only position keeps full redaction with only redactString available", () => {
   const { redactString } = createRedactor("secrets");
-  const policy = structuralRedaction(Schema.String.annotate({ [SchemaCallerTextAnnotationId]: true }));
+  const policy = structuralRedaction(Schema.String.annotate({ [SchemaKnownSecretsOnlyAnnotationId]: true }));
   expect(redactValueWithPolicy({ redactString }, policy, "/search?token=abc")).toBe(
     `/search?token=${REDACTED}`,
   );
 });
 
-test("a stream event keeps full redaction even when it reuses a caller-text result schema", () => {
+test("a stream event keeps full redaction even when it reuses a known-secrets-only result schema", () => {
   const line = Effect.runSync(
     encodeStreamEventFrame({
       event: "task.detail",
       payload: "/search?token=abc",
-      payloadSchema: Schema.String.annotate({ [SchemaCallerTextAnnotationId]: true }),
+      payloadSchema: Schema.String.annotate({ [SchemaKnownSecretsOnlyAnnotationId]: true }),
       redactor: createRedactor("secrets"),
     }),
   );

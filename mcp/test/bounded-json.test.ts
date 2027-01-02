@@ -7,7 +7,7 @@ import { McpTransportError } from "@lando/sdk/errors";
 import {
   BoundText,
   LandofileSourceTree,
-  SchemaCallerTextAnnotationId,
+  SchemaKnownSecretsOnlyAnnotationId,
   SecretRef,
   TaggedErrorJson,
 } from "@lando/sdk/schema";
@@ -15,13 +15,13 @@ import { REDACTED, createRedactor } from "@lando/sdk/secrets";
 import { Cause, Effect, Option, Schema } from "effect";
 
 describe("bounded MCP JSON", () => {
-  test("projects caller text by value without relaxing normal or secret-named fields", async () => {
-    const callerText = Schema.String.annotate({ [SchemaCallerTextAnnotationId]: true });
+  test("masks known secrets only, without relaxing normal or secret-named fields", async () => {
+    const knownOnly = Schema.String.annotate({ [SchemaKnownSecretsOnlyAnnotationId]: true });
     const policy = structuralRedaction(
       Schema.Struct({
-        targets: Schema.Array(Schema.Struct({ url: callerText })),
+        targets: Schema.Array(Schema.Struct({ url: knownOnly })),
         note: Schema.String,
-        secrets: Schema.Array(callerText),
+        secrets: Schema.Array(knownOnly),
       }),
     );
     const redactor = createStandaloneRedactor("secrets", { redactionTokens: ["registered-value"] });
@@ -298,34 +298,37 @@ describe("bounded MCP JSON", () => {
     }
   });
 
-  test.each([false, true])("bounds canonical redaction expansion (caller text: %s)", async (callerText) => {
-    // Given
-    const canonical = createRedactor("secrets", { values: ["a"] });
-    let legacyCalls = 0;
-    const redactor = {
-      ...canonical,
-      redactString: (text: string) => {
-        legacyCalls += 1;
-        return canonical.redactString(text);
-      },
-      redactKnown: (text: string) => {
-        legacyCalls += 1;
-        return canonical.redactKnown?.(text) ?? canonical.redactString(text);
-      },
-    };
-    const policy = callerText
-      ? structuralRedaction(Schema.String.annotate({ [SchemaCallerTextAnnotationId]: true }))
-      : undefined;
+  test.each([false, true])(
+    "bounds canonical redaction expansion (known secrets only: %s)",
+    async (knownOnly) => {
+      // Given
+      const canonical = createRedactor("secrets", { values: ["a"] });
+      let legacyCalls = 0;
+      const redactor = {
+        ...canonical,
+        redactString: (text: string) => {
+          legacyCalls += 1;
+          return canonical.redactString(text);
+        },
+        redactKnown: (text: string) => {
+          legacyCalls += 1;
+          return canonical.redactKnown?.(text) ?? canonical.redactString(text);
+        },
+      };
+      const policy = knownOnly
+        ? structuralRedaction(Schema.String.annotate({ [SchemaKnownSecretsOnlyAnnotationId]: true }))
+        : undefined;
 
-    // When
-    const exit = await Effect.runPromiseExit(
-      stringifyBoundedJson("a".repeat(900_000), "expanded secret payload", redactor, policy),
-    );
+      // When
+      const exit = await Effect.runPromiseExit(
+        stringifyBoundedJson("a".repeat(900_000), "expanded secret payload", redactor, policy),
+      );
 
-    // Then
-    expect(exit._tag).toBe("Failure");
-    expect(legacyCalls).toBe(0);
-  });
+      // Then
+      expect(exit._tag).toBe("Failure");
+      expect(legacyCalls).toBe(0);
+    },
+  );
 
   test("rejects object and array proxies without invoking traps", async () => {
     // Given

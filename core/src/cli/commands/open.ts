@@ -21,6 +21,7 @@ import type {
 import { HostProxyOpenUrlSchemeError } from "@lando/sdk/errors";
 import { PostOpenUrlEvent, PreOpenUrlEvent } from "@lando/sdk/events";
 import type { AppPlanBase, AppRef, StartedService } from "@lando/sdk/schema";
+import { REDACTED } from "@lando/sdk/secrets";
 import type { ProcessRunner } from "@lando/sdk/services";
 import {
   AppPlanner,
@@ -226,18 +227,36 @@ export const openApp = Effect.fn("OpenApp.open")(function* (
   return yield* openForPlan(plan, options, connections);
 });
 
-/** Refuse to print a link that output masking would break; a launched browser already has the full URL. */
-export const requirePrintablePath = Effect.fnUntraced(function* (
-  { launch }: OpenAppResult,
-  { path }: OpenAppOptions,
-) {
-  if (launch === "opened" || path === undefined) return;
+const decodeUrl = (text: string): string =>
+  text.replace(/(?:%[0-9a-f]{2})+/giu, (bytes) => {
+    try {
+      return decodeURIComponent(bytes);
+    } catch {
+      return bytes;
+    }
+  });
+
+/**
+ * Keep a known secret in `--path` out of the result. A masked link opens nothing, so refuse to
+ * print one; a launched browser already has the full URL.
+ */
+export const hideSecretPath = Effect.fnUntraced(function* (result: OpenAppResult, { path }: OpenAppOptions) {
+  if (path === undefined) return result;
   const redaction = yield* RedactionService;
   const redactor = yield* redaction.forProfile("secrets", { hostEnv: (yield* CliInvocation).env });
-  const { pathname, search, hash } = new URL(joinOpenPath("http://localhost", path));
-  const page = `${pathname}${search}${hash}`;
-  if ((redactor.redactKnown ?? redactor.redactString)(page) !== page)
-    return yield* Effect.fail(maskedOpenPath());
+  const redact = redactor.redactKnown ?? redactor.redactString;
+  // The URL parser re-encodes only some characters, and a form writes a space as `+`: spellings the
+  // redactor does not look for.
+  const pages = result.targets.map(({ url }) => url.slice(new URL(url).origin.length));
+  const spellings = [
+    path,
+    ...pages,
+    ...pages.flatMap((page) => [page, page.replaceAll("+", " ")].map(decodeUrl)),
+  ];
+  if (spellings.every((text) => redact(text) === text)) return result;
+  if (result.launch !== "opened") return yield* Effect.fail(maskedOpenPath());
+  const hidden = ({ url }: OpenTarget) => `${new URL(url).origin}/${REDACTED}`;
+  return { ...result, targets: result.targets.map((target) => ({ ...target, url: hidden(target) })) };
 });
 
 export const renderOpenAppResult = (

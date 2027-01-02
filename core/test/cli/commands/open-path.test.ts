@@ -1,14 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { CommandInputValidationError } from "@lando/sdk/errors";
+import { REDACTED } from "@lando/sdk/secrets";
 import { Cause, Effect, Exit, Layer } from "effect";
 import { compiledCommandInputFromArgv } from "../../../src/cli/command-input.ts";
 import { openSpec } from "../../../src/cli/command-specs/app-lifecycle.ts";
-import {
-  type OpenAppResult,
-  openOptionsFromInput,
-  requirePrintablePath,
-} from "../../../src/cli/commands/open.ts";
+import { type OpenAppResult, hideSecretPath, openOptionsFromInput } from "../../../src/cli/commands/open.ts";
 import { joinOpenPath, validateOpenSelection } from "../../../src/cli/commands/open-input.ts";
 import { renderBuiltInHumanResult } from "../../../src/cli/human-result-render.ts";
 
@@ -95,29 +92,52 @@ describe("a printed page URL", () => {
     expect(JSON.stringify(text)).toContain(url);
   });
 
-  test.each([
-    ["printed", "reset?token=abc123", false],
-    ["printed", "reset?t=s3cr3t%2Fcanary", true],
-    ["headless-degraded", "reset?t=s3cr3t/canary", true],
-    ["opened", "reset?t=s3cr3t/canary", false],
-  ] as const)("%s with %s is refused: %s", async (launch, path, refused) => {
+  const settle = (launch: OpenAppResult["launch"], path: string, secret: string) => {
     const service = makeRedactionService();
-    const exit = await Effect.runPromiseExit(
+    return Effect.runPromiseExit(
       service
-        .registerValues(["s3cr3t/canary"])
+        .registerValues([secret])
         .pipe(
-          Effect.andThen(requirePrintablePath(result(launch, `https://web.test/${path}`), { path })),
+          Effect.andThen(
+            hideSecretPath(result(launch, joinOpenPath("https://web.test/docs", path)), { path }),
+          ),
           Effect.provideService(RedactionService, service),
         ),
     );
-    expect(Exit.isFailure(exit)).toBe(refused);
-    if (Exit.isFailure(exit)) {
-      expect(Cause.squash(exit.cause)).toMatchObject({
+  };
+
+  // The URL serializer's spelling of a secret is neither the raw value nor its full encoding.
+  const knownSecrets = [
+    ["s3cr3t/canary", "reset?t=s3cr3t%2Fcanary"],
+    ["docs/canary", "canary"],
+    ["p@ss canary", "reset?t=p@ss canary"],
+    ["p@ss canary", "reset/p@ss%20canary?bad=%zz"],
+    ["p@ss canary", "reset?t=p%40ss+canary"],
+    ["pä:canary", "reset#t=pä:canary"],
+    ["back\\slash@canary", "reset/back\\slash@canary"],
+  ] as const;
+
+  test.each(knownSecrets)("holding the known secret %j as %j is refused", async (secret, path) => {
+    for (const launch of ["printed", "headless-degraded"] as const) {
+      const exit = await settle(launch, path, secret);
+      expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({
         _tag: "CommandInputValidationError",
         field: "path",
         reason: "masked",
       });
-      expect(Cause.pretty(exit.cause)).not.toContain("canary");
+      expect(JSON.stringify(exit)).not.toContain("canary");
     }
+  });
+
+  test.each(knownSecrets)("is hidden once the browser has it: %j as %j", async (secret, path) => {
+    const exit = await settle("opened", path, secret);
+    expect(exit).toMatchObject({ value: { targets: [{ url: `https://web.test/${REDACTED}` }] } });
+  });
+
+  test("without a known secret is returned whole", async () => {
+    const exit = await settle("printed", "reset?token=abc123", "s3cr3t/canary");
+    expect(exit).toMatchObject({
+      value: { targets: [{ url: "https://web.test/docs/reset?token=abc123" }] },
+    });
   });
 });

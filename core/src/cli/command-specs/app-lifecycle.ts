@@ -31,10 +31,10 @@ import { renderInfoAppResult } from "../commands/info-render";
 import {
   type OpenAppResult,
   OpenAppResultSchema,
+  hideSecretPath,
   openApp,
   openOptionsFromInput,
   renderOpenAppResult,
-  requirePrintablePath,
 } from "../commands/open";
 import { validateOpenSelection } from "../commands/open-input";
 import { renderPreviewAppResult } from "../commands/preview-changes";
@@ -262,7 +262,7 @@ export const openSpec: LandoCommandSpec<OpenAppResult> = {
   validateInput: (input) => validateOpenSelection(openOptionsFromInput(input)),
   run: (input) => {
     const options = openOptionsFromInput(input);
-    return openApp(options).pipe(Effect.tap((result) => requirePrintablePath(result, options)));
+    return openApp(options).pipe(Effect.flatMap((result) => hideSecretPath(result, options)));
   },
   render: (_result, input, ctx) =>
     maskedResultText(

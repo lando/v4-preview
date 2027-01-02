@@ -16,8 +16,8 @@ export interface ValueRedactionScope {
   readonly child: (key: string, value: object) => ValueRedactionScope | undefined;
   readonly element: (index: number, length: number) => ValueRedactionScope | undefined;
   readonly stringIsExempt: (value: string) => boolean;
-  /** True when every live string candidate marks this position as caller text. */
-  readonly isCallerText?: (() => boolean) | undefined;
+  /** True when every live string candidate marks this position for known secrets only. */
+  readonly masksKnownSecretsOnly?: (() => boolean) | undefined;
   /**
    * True when `key` is a name the user chose (a service, a task, a package) and
    * not a field name, so the secret-name rule does not judge it. False for a
@@ -300,7 +300,7 @@ export const redactValueWith = (
   ): unknown => {
     if (current === null || current === undefined) return current;
     if (typeof current === "string") {
-      if (mode === "ordinary" && currentScope?.isCallerText?.() === true)
+      if (mode === "ordinary" && currentScope?.masksKnownSecretsOnly?.() === true)
         return (redactKnown ?? redactString)(current);
       return currentScope?.stringIsExempt(current) === true ? current : redactString(current);
     }

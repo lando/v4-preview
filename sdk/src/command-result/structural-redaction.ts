@@ -36,7 +36,7 @@ import {
 } from "@lando/sdk/secrets";
 import { SchemaAST as AST, type Schema } from "effect";
 import {
-  SchemaCallerTextAnnotationId,
+  SchemaKnownSecretsOnlyAnnotationId,
   SchemaNotCredentialAnnotationId,
 } from "../schema/environment-value.ts";
 import { SchemaExpressionSlotAnnotationId } from "../schema/expression-slot.ts";
@@ -254,7 +254,7 @@ const makeNode = (
   let objectCandidates: readonly AST.AST[] | undefined;
   let arrayCandidates: readonly AST.AST[] | undefined;
   let strings: ReadonlySet<string> | "opaque" | undefined;
-  let callerText: boolean | undefined;
+  let knownOnly: boolean | undefined;
   let objectIndex: ObjectDiscriminatorIndex | undefined;
   let byObject: WeakMap<object, readonly AST.AST[]> | undefined;
   let childNodes: WeakMap<readonly AST.AST[], Map<string, ChildEntry>> | undefined;
@@ -370,10 +370,10 @@ const makeNode = (
     return live.length > 0 && live.every((candidate) => isNotCredentialAst(candidate, value));
   };
 
-  const isCallerText = (): boolean => {
-    if (callerText === undefined) {
+  const masksKnownSecretsOnly = (): boolean => {
+    if (knownOnly === undefined) {
       const live = candidates().filter((candidate) => acceptsKind(candidate, "string"));
-      callerText =
+      knownOnly =
         live.length > 0 &&
         live.every(
           (candidate) =>
@@ -383,11 +383,11 @@ const makeNode = (
               AST.isEnum(candidate)) &&
             !isExpressionSlotAst(candidate) &&
             [candidate.annotations, AST.resolve(candidate), candidate.context?.annotations].some(
-              (annotations) => annotations?.[SchemaCallerTextAnnotationId] === true,
+              (annotations) => annotations?.[SchemaKnownSecretsOnlyAnnotationId] === true,
             ),
         );
     }
-    return callerText;
+    return knownOnly;
   };
 
   const element = (index: number, length: number): StructuralRedactionNode | undefined => {
@@ -455,7 +455,7 @@ const makeNode = (
     keyIsDeclared: (key, value) => childEntry(key, value).declared,
     child: (key, value) => childEntry(key, value).child,
     holdsNoCredential,
-    isCallerText,
+    masksKnownSecretsOnly,
     numberIsExempt,
     takesText,
     element,

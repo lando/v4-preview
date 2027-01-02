@@ -1,15 +1,19 @@
 import { effectiveRoutePath } from "@lando/engine/operations/connection-url";
 import { activeHostHttpAddresses } from "@lando/engine/operations/service-connections";
 import type { AppPlanBase, EndpointPlan, EndpointRef, StartedService } from "@lando/sdk/schema";
-import { SchemaCallerTextAnnotationId, routeListenerPreference, selectHttpEndpoint } from "@lando/sdk/schema";
+import {
+  SchemaKnownSecretsOnlyAnnotationId,
+  routeListenerPreference,
+  selectHttpEndpoint,
+} from "@lando/sdk/schema";
 import { Schema } from "effect";
 
 export const OpenTargetSchema = Schema.Struct({
   service: Schema.String,
   hostname: Schema.String,
   scheme: Schema.Literals(["http", "https"]),
-  // `--path` is the caller's own text, and a URL with part of it masked opens nothing.
-  url: Schema.String.annotate({ [SchemaCallerTextAnnotationId]: true }),
+  // A URL with part of it masked opens nothing.
+  url: Schema.String.annotate({ [SchemaKnownSecretsOnlyAnnotationId]: true }),
 });
 export type OpenTarget = typeof OpenTargetSchema.Type;
 type SelectedOpenTarget = OpenTarget & { readonly routePath?: string };

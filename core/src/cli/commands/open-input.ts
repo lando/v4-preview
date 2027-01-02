@@ -29,7 +29,7 @@ const invalidPath = (reason: string, message: string, remediation: string): Comm
 export const maskedOpenPath = (): CommandInputValidationError =>
   invalidPath(
     "masked",
-    "lando open can't print this URL, because --path contains a secret that Lando hides in its output.",
+    "lando open can't print this URL, because it contains a secret that Lando hides in its output.",
     "Let `lando open` launch your browser, which gets the full URL, or run `lando open --print` and add the path yourself.",
   );
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { SchemaCallerTextAnnotationId } from "@lando/sdk/schema";
+import { SchemaKnownSecretsOnlyAnnotationId } from "@lando/sdk/schema";
 import { SchemaAST as AST } from "effect";
 import { loadAllBuiltInCommandSpecs } from "../../src/cli/built-in-command-registry.ts";
 
@@ -11,7 +11,7 @@ test("only the app:open target URL may skip pattern redaction in built-in result
     ancestors.add(ast);
     if (
       [ast.annotations, AST.resolve(ast), ast.context?.annotations].some(
-        (annotations) => annotations?.[SchemaCallerTextAnnotationId] === true,
+        (annotations) => annotations?.[SchemaKnownSecretsOnlyAnnotationId] === true,
       )
     )
       marked.add(path);

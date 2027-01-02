@@ -18,8 +18,8 @@ import { admitsSecretReference } from "./secret-site-annotation.ts";
  */
 export const SchemaNotCredentialAnnotationId = "lando/schema/NotCredential" as const;
 
-/** Marks caller-supplied result text to skip pattern redaction, not masking of known secrets. */
-export const SchemaCallerTextAnnotationId = "lando/schema/CallerText" as const;
+/** Marks result text a partial mask makes useless, such as a link: mask known secrets, don't guess by pattern. */
+export const SchemaKnownSecretsOnlyAnnotationId = "lando/schema/KnownSecretsOnly" as const;
 
 export const SecretReference = Schema.String.check(
   Schema.makeFilter((value) => Result.isSuccess(parseSecretReference(value)), {

@@ -286,7 +286,7 @@ class BoundedJsonWriter {
     }
     if (typeof value === "string") {
       this.#assertBoundedInputString(value);
-      if (position !== "under-secret" && scope?.isCallerText?.() === true)
+      if (position !== "under-secret" && scope?.masksKnownSecretsOnly?.() === true)
         this.#appendString(this.#projectString(value, this.#redactor.redactKnownBounded));
       else this.#appendString(scope?.stringIsExempt(value) ? value : this.#projectString(value));
       return;
