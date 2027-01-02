@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ServiceTypeError } from "@lando/sdk/errors";
 import { LandofileShape, ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import type {
@@ -9,6 +12,7 @@ import type {
   ServiceType,
 } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
+import type { PhpDebianSuite } from "../src/services/default-images.ts";
 import { PHP_FEATURE_ID, php82ServiceType, phpServiceFeature } from "../src/services/php.ts";
 import {
   PHP_DB_CLIENT_FEATURE_ID,
@@ -383,10 +387,13 @@ describe("PHP dbClient option", () => {
   });
 
   test("Given generated client steps, when inspecting commands, then they are single-line signed installs with build-key identity", () => {
-    const [mysql, mongo] = phpDbClientBuildSteps([
-      { family: "mysql", version: "8.4" },
-      { family: "mongodb", version: "7" },
-    ]);
+    const [mysql, mongo] = phpDbClientBuildSteps(
+      [
+        { family: "mysql", version: "8.4" },
+        { family: "mongodb", version: "7" },
+      ],
+      "bookworm",
+    );
     expect(mysql?.id).toBe("service-lando.php:db-client:mysql");
     expect(mysql?.phase).toBe("build");
     expect(mysql?.user).toBe("root");
@@ -419,11 +426,74 @@ describe("PHP dbClient option", () => {
   });
 
   test("Given different requested versions, when building steps, then buildKeyInputs change", () => {
-    const [left] = phpDbClientBuildSteps([{ family: "postgres", version: "18" }]);
-    const [right] = phpDbClientBuildSteps([{ family: "postgres", version: "19" }]);
+    const [left] = phpDbClientBuildSteps([{ family: "postgres", version: "18" }], "bookworm");
+    const [right] = phpDbClientBuildSteps([{ family: "postgres", version: "19" }], "bookworm");
     expect(left?.buildKeyInputs).not.toEqual(right?.buildKeyInputs);
     expect(String(left?.command)).toContain("postgresql-client-18");
     expect(String(right?.command)).toContain("postgresql-client-19");
+  });
+
+  describe.skipIf(process.platform === "win32")("installing from a vendor's apt repository", () => {
+    /** Runs the step with the image's tools replaced, and returns apt's preferences during and after the install. */
+    const install = async (
+      family: "mariadb" | "mysql" | "postgres",
+      version: string,
+      suite: PhpDebianSuite,
+    ) => {
+      const root = await mkdtemp(join(tmpdir(), "lando-php-db-client-"));
+      try {
+        const apt = join(root, "apt");
+        const preferences = join(apt, "preferences.d");
+        await mkdir(preferences, { recursive: true });
+        await mkdir(join(apt, "sources.list.d"));
+        const scripts = {
+          dpkg: "echo amd64",
+          "apt-get": `case "$*" in *"install "*client*) cat "${preferences}"/* > "${root}/during" 2>/dev/null; echo installed ;; esac; exit 0`,
+        };
+        for (const [name, script] of Object.entries(scripts)) {
+          await writeFile(join(root, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+        }
+        const [step] = phpDbClientBuildSteps([{ family, version }], suite);
+        const command = String(step?.command)
+          .replaceAll("/etc/apt", apt)
+          .replaceAll("/var/lib/apt", join(root, "lib"));
+        const result = Bun.spawnSync(["/bin/sh", "-c", command], {
+          env: { ...process.env, PATH: `${root}:${process.env.PATH}` },
+          stderr: "pipe",
+        });
+        expect(result.exitCode, result.stderr.toString()).toBe(0);
+        expect(result.stdout.toString()).toBe("installed\n");
+        const left = await Array.fromAsync(new Bun.Glob("**/*").scan({ cwd: apt, dot: true }));
+        return { during: await Bun.file(join(root, "during")).text(), left };
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    };
+
+    test.each([
+      ["10.11", "bookworm"],
+      ["11.4", "bookworm"],
+      ["10.11", "trixie"],
+      ["11.8", "trixie"],
+    ] as const)(
+      "Given mariadb:%s on %s, when its client installs, then apt prefers MariaDB's packages over Debian's",
+      async (version, suite) => {
+        const { during, left } = await install("mariadb", version, suite);
+        // Only a priority above 1000 lets apt take a lower version than Debian's.
+        expect(during).toBe("Package: *\nPin: origin deb.mariadb.org\nPin-Priority: 1001\n");
+        expect(left).toEqual([]);
+      },
+    );
+
+    test.each([
+      ["mysql", "8.4"],
+      ["postgres", "18"],
+    ] as const)(
+      "Given %s:%s, when its client installs, then apt keeps its own preferences",
+      async (family, version) => {
+        expect(await install(family, version, "trixie")).toEqual({ during: "", left: [] });
+      },
+    );
   });
 
   const planPhpDbClientStep = async (

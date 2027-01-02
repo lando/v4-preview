@@ -10,7 +10,7 @@ test.each(["8.0", "8.4", "9.7"])(
   "Given MySQL %s, when generating, then both architectures have verified sources",
   (version) => {
     // Given / When
-    const [step] = phpDbClientBuildStepsForSources([{ family: "mysql", version }]);
+    const [step] = phpDbClientBuildStepsForSources([{ family: "mysql", version }], "bookworm");
     // Then
     expect(step?.user).toBe("root");
     expect(step?.buildKeyInputs).toMatchObject({
@@ -29,7 +29,7 @@ test.each(["8.0", "8.4", "9.7"])(
 test.each(["8.0", "8.4", "9.7"])(
   "Given MySQL %s, when generating amd64, then Oracle Bookworm APT is preserved",
   (version) => {
-    const [step] = phpDbClientBuildStepsForSources([{ family: "mysql", version }]);
+    const [step] = phpDbClientBuildStepsForSources([{ family: "mysql", version }], "bookworm");
     const amd64 = String(step?.command).split(";; arm64)")[0];
     expect(amd64).toContain(`bookworm mysql-${version}${version === "8.0" ? "" : "-lts"}`);
     expect(amd64).toContain("signed-by=/etc/apt/keyrings/mysql.gpg");
@@ -59,9 +59,9 @@ test.each(["arm64", "s390x"])(
         await Bun.write(path, `#!/bin/sh\n${script}\n`);
         await chmod(path, 0o700);
       }
-      const [step] = phpDbClientBuildStepsForSources([{ family: "mysql", version: "8.4" }]);
+      const [step] = phpDbClientBuildStepsForSources([{ family: "mysql", version: "8.4" }], "bookworm");
       const fixtureHash = new Bun.CryptoHasher("sha256").update("corrupt").digest("hex");
-      const command = phpMysqlArmSource("8.4")
+      const command = phpMysqlArmSource("8.4", "bookworm")
         .artifacts.slice(0, 3)
         .reduce((shell, artifact) => shell.replaceAll(artifact.sha256, fixtureHash), String(step?.command));
       const child = Bun.spawn(["/bin/sh", "-c", command], {
@@ -87,8 +87,8 @@ test.each(["arm64", "s390x"])(
 );
 
 test("Given pinned ARM packages, when projecting build identity, then every URL and digest is retained", () => {
-  const arm = phpMysqlArmSource("8.4");
-  const [step] = phpDbClientBuildStepsForSources([{ family: "mysql", version: "8.4" }]);
+  const arm = phpMysqlArmSource("8.4", "bookworm");
+  const [step] = phpDbClientBuildStepsForSources([{ family: "mysql", version: "8.4" }], "bookworm");
   expect(arm.artifacts.map((artifact) => artifact.package)).toEqual([
     "mysql-community-common",
     "mysql-community-libs",

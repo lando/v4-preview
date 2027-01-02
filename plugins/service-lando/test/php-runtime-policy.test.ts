@@ -139,18 +139,6 @@ for (const via of ["apache", "fpm", "cli"] satisfies readonly PhpVia[]) {
   );
 }
 
-test("does not treat a trixie tag as stock while the catalog stays on bookworm", () => {
-  const service = Schema.decodeUnknownSync(ServiceConfig)({
-    type: "php:8.3",
-    image: phpImageFor("8.3", "apache", "trixie"),
-  });
-  expect(resolvePhpRuntimePolicy(service, "8.3", "apache")).toMatchObject({
-    artifactSource: "image",
-    reference: phpImageFor("8.3", "apache", "trixie"),
-    baseFamily: { kind: "known", family: "debian-trixie", evidence: "canonical-reference" },
-  });
-});
-
 test("keeps an image for another via mode custom", () => {
   const service = Schema.decodeUnknownSync(ServiceConfig)({
     type: "php:8.3",

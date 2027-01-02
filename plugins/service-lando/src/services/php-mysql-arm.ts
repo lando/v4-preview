@@ -1,5 +1,5 @@
 import { buildDownload } from "./_build-download.ts";
-import type { PhpBaseFamily } from "./php-runtime-policy.ts";
+import type { PhpDebianSuite } from "./default-images.ts";
 
 const packages = ["common", "libs", "client-plugins", "client"] as const;
 
@@ -33,7 +33,7 @@ const releases = {
   },
 } as const;
 
-export const phpMysqlArmSource = (series: string, family: PhpBaseFamily = "debian-bookworm") => {
+export const phpMysqlArmSource = (series: string, suite: PhpDebianSuite) => {
   if (series !== "8.0" && series !== "8.4" && series !== "9.7") {
     throw new RangeError(`Unsupported MySQL client version ${series}`);
   }
@@ -48,8 +48,8 @@ export const phpMysqlArmSource = (series: string, family: PhpBaseFamily = "debia
       sha256,
     };
   });
-  const aio = family === "debian-trixie" ? "libaio1t64" : "libaio1";
-  const ssl = family === "debian-trixie" ? "libssl3t64" : "libssl3";
+  const aio = suite === "trixie" ? "libaio1t64" : "libaio1";
+  const ssl = suite === "trixie" ? "libssl3t64" : "libssl3";
   return {
     architecture: "arm64",
     kind: "rpm-payload",

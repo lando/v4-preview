@@ -3,35 +3,33 @@ import { type ServiceConfig, canonicalImageReference, sameImageReference } from 
 import type { AppFeatureServiceView } from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
 import {
+  PHP_STOCK_DEBIAN_SUITE,
   type PhpDebianSuite,
   type PhpVia,
-  isPhpDebianSuite,
+  type SupportedPhpVersion,
   phpImageFor,
-  phpStockDebianSuite,
 } from "./default-images.ts";
 
 export const PHP_RUNTIME_POLICY_KEY = "@lando/service-lando/php-runtime-policy";
 export const PhpBaseFamily = Schema.Literals(["debian-bookworm", "debian-bullseye", "debian-trixie"]);
 export type PhpBaseFamily = typeof PhpBaseFamily.Type;
 
-const phpDebianFamily = (suite: PhpDebianSuite): PhpBaseFamily => `debian-${suite}`;
-
-export const phpDebianSuiteOfFamily = (family: PhpBaseFamily): PhpDebianSuite => {
-  switch (family) {
-    case "debian-bookworm":
-      return "bookworm";
-    case "debian-bullseye":
-      return "bullseye";
-    case "debian-trixie":
-      return "trixie";
-  }
+/** The base families a stock image can have, each with the suite Lando's PHP build steps target there. */
+const STOCK_FAMILY_SUITES: { readonly [Suite in PhpDebianSuite as `debian-${Suite}`]: Suite } = {
+  "debian-bookworm": "bookworm",
+  "debian-trixie": "trixie",
 };
 
 const BaseFamilyEvidence = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("known"),
+    family: Schema.Literals(["debian-bookworm", "debian-trixie"]),
+    evidence: Schema.Literal("stock"),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("known"),
     family: PhpBaseFamily,
-    evidence: Schema.Literals(["stock", "canonical-reference"]),
+    evidence: Schema.Literal("canonical-reference"),
   }),
   Schema.Struct({
     kind: Schema.Literal("unknown"),
@@ -48,9 +46,15 @@ export const PhpRuntimePolicy = Schema.Struct({
 });
 export type PhpRuntimePolicy = typeof PhpRuntimePolicy.Type;
 
+/** The Debian suite of a stock PHP image, or `undefined` when the author owns the image. */
+export const phpStockSuiteOf = ({ baseFamily }: PhpRuntimePolicy): PhpDebianSuite | undefined =>
+  baseFamily.kind === "known" && baseFamily.evidence === "stock"
+    ? STOCK_FAMILY_SUITES[baseFamily.family]
+    : undefined;
+
 export const phpArtifactSource = (
   service: Pick<ServiceConfig, "image" | "build">,
-  version: string,
+  version: SupportedPhpVersion,
   via: PhpVia = "apache",
 ): PhpRuntimePolicy["artifactSource"] => {
   const { build, image } = service;
@@ -65,7 +69,7 @@ export const phpArtifactSource = (
 /** Resolve ownership once; the catalog image may already be stamped on this config. */
 export const resolvePhpRuntimePolicy = (
   service: ServiceConfig,
-  version: string,
+  version: SupportedPhpVersion,
   via: PhpVia,
 ): PhpRuntimePolicy => {
   const artifactSource = phpArtifactSource(service, version, via);
@@ -81,24 +85,21 @@ export const resolvePhpRuntimePolicy = (
       : artifactSource === "image"
         ? service.image
         : undefined;
-  const suite =
+  const tagSuffix =
     reference === undefined
       ? undefined
-      : /^docker\.io\/library\/php:[A-Za-z0-9][A-Za-z0-9._-]*-(bookworm|bullseye|trixie)$/u.exec(
+      : /^docker\.io\/library\/php:[A-Za-z0-9][A-Za-z0-9._-]*-([a-z]+)$/u.exec(
           canonicalImageReference(reference),
         )?.[1];
+  const family = `debian-${tagSuffix}`;
   const baseFamily: typeof BaseFamilyEvidence.Type =
     artifactSource === "context-build"
       ? { kind: "unknown", reason: "replacement-build" }
       : artifactSource === "stock"
-        ? { kind: "known", family: phpDebianFamily(phpStockDebianSuite(version)), evidence: "stock" }
-        : suite === undefined || !isPhpDebianSuite(suite)
-          ? { kind: "unknown", reason: "unproven-image-family" }
-          : {
-              kind: "known",
-              family: phpDebianFamily(suite),
-              evidence: "canonical-reference",
-            };
+        ? { kind: "known", family: `debian-${PHP_STOCK_DEBIAN_SUITE[version]}`, evidence: "stock" }
+        : Schema.is(PhpBaseFamily)(family)
+          ? { kind: "known", family, evidence: "canonical-reference" }
+          : { kind: "unknown", reason: "unproven-image-family" };
   return Object.freeze({
     artifactSource,
     processAuthority,

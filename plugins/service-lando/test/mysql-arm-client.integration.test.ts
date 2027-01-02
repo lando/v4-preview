@@ -4,6 +4,7 @@ import { access, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
+import { PHP_STOCK_DEBIAN_SUITE, phpImageFor } from "../src/services/default-images.ts";
 import { phpDbClientBuildStepsForSources } from "../src/services/php-db-client-sources.ts";
 
 const podmanEnv = process.env.LANDO_TEST_MYSQL_ARM64_PODMAN;
@@ -43,7 +44,10 @@ test.skipIf(podmanEnv === undefined).each([
     const root = await mkdtemp(join(tmpdir(), "lando-mysql-arm-live-"));
     const id = `lando-mysql-arm-${crypto.randomUUID()}`;
     const image = `localhost/${id}:test`;
-    const [step] = phpDbClientBuildStepsForSources([{ family: "mysql", version: series }]);
+    const [step] = phpDbClientBuildStepsForSources(
+      [{ family: "mysql", version: series }],
+      PHP_STOCK_DEBIAN_SUITE["8.3"],
+    );
     onTestFinished(async () => {
       const failures: unknown[] = [];
       for (const args of [
@@ -57,7 +61,7 @@ test.skipIf(podmanEnv === undefined).each([
     }, 120_000);
     await Bun.write(
       join(root, "Containerfile"),
-      `FROM php:8.3-apache-bookworm\nRUN ${String(step?.command)}\n`,
+      `FROM ${phpImageFor("8.3", "apache")}\nRUN ${String(step?.command)}\n`,
     );
     await run(podman, ["build", "-t", image, root]);
     await run(podman, ["network", "create", id]);

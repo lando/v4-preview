@@ -1,9 +1,4 @@
-import {
-  type PhpDebianSuite,
-  SUPPORTED_PHP_VERSIONS,
-  type SupportedPhpVersion,
-  phpStockDebianSuite,
-} from "./default-images.ts";
+import { SUPPORTED_PHP_VERSIONS, type SupportedPhpVersion } from "./default-images.ts";
 import pins from "./php-extension-pins.json" with { type: "json" };
 
 /**
@@ -59,8 +54,7 @@ const RECIPES = {
     },
   },
   imagick: { apt: ["libmagickwand-dev"] },
-  // PHP 8.4 moved imap out of its source tree. Trixie dropped libc-client2007e-dev;
-  // phpExtensionAptPackages and php-imap-libc-client.ts replace that package there.
+  // PHP 8.4 moved imap out of its source tree.
   imap: {
     core: BEFORE_8_4,
     apt: ["libc-client2007e-dev", "libkrb5-dev"],
@@ -121,15 +115,6 @@ export type PhpExtensionName = keyof typeof RECIPES;
 export const PHP_EXTENSION_RECIPES: Readonly<Record<PhpExtensionName, PhpExtensionRecipe>> = RECIPES;
 
 export const isPhpExtensionName = (name: string): name is PhpExtensionName => Object.hasOwn(RECIPES, name);
-
-/** Debian packages one extension needs on `suite`. Trixie no longer ships libc-client2007e-dev. */
-export const phpExtensionAptPackages = (
-  name: PhpExtensionName,
-  suite: PhpDebianSuite,
-): ReadonlyArray<string> => {
-  if (name === "imap" && suite === "trixie") return ["libkrb5-dev", "libpam0g-dev", "libssl-dev"];
-  return PHP_EXTENSION_RECIPES[name].apt ?? [];
-};
 
 export const PHP_EXTENSION_NAMES: ReadonlyArray<PhpExtensionName> = Object.keys(RECIPES)
   .filter(isPhpExtensionName)
@@ -222,39 +207,10 @@ export const phpExtensionSource = (
   return release === undefined ? undefined : { kind: "pecl", release };
 };
 
-/**
- * Why this catalog extension cannot be built on `suite`, or `undefined` when it can.
- * GCC 14 on trixie still rejects PECL igbinary 3.2.17RC1 on PHP 8.6. The same pin
- * still builds on bookworm (GCC 12).
- */
-const PHP_EXTENSION_UNAVAILABLE_ON_TRIXIE: Partial<
-  Record<SupportedPhpVersion, Partial<Record<PhpExtensionName, string>>>
-> = {
-  "8.6": {
-    igbinary:
-      "PECL igbinary 3.2.17RC1 does not compile under GCC 14 on Debian trixie with PHP 8.6. No newer PECL release.",
-  },
-};
-
-export const phpExtensionUnavailableOnDebian = (
-  name: PhpExtensionName,
-  version: SupportedPhpVersion,
-  suite: PhpDebianSuite,
-): string | undefined => {
-  if (suite !== "trixie") return undefined;
-  return PHP_EXTENSION_UNAVAILABLE_ON_TRIXIE[version]?.[name];
-};
-
 /** What `extensions:` adds on one PHP version, beyond the extensions its image already loads. */
-export const installablePhpExtensions = (
-  version: SupportedPhpVersion,
-  suite: PhpDebianSuite = phpStockDebianSuite(version),
-): ReadonlyArray<PhpExtensionName> =>
+export const installablePhpExtensions = (version: SupportedPhpVersion): ReadonlyArray<PhpExtensionName> =>
   PHP_EXTENSION_NAMES.filter(
-    (name) =>
-      !phpLoadedExtensions(version).has(name) &&
-      phpExtensionSource(name, version) !== undefined &&
-      phpExtensionUnavailableOnDebian(name, version, suite) === undefined,
+    (name) => !phpLoadedExtensions(version).has(name) && phpExtensionSource(name, version) !== undefined,
   );
 
 /** PHP versions whose service image can have the extension, loaded already or installed by Lando. */

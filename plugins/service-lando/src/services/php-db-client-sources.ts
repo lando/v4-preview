@@ -1,9 +1,9 @@
 import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 import { buildDownload } from "./_build-download.ts";
+import type { PhpDebianSuite } from "./default-images.ts";
 import { type AptSigningKey, MARIADB_APT_KEY, MYSQL_APT_KEY, PGDG_APT_KEY } from "./php-apt-keys.ts";
 import type { PhpDbClientFamily } from "./php-db-client.ts";
 import { phpMysqlArmSource } from "./php-mysql-arm.ts";
-import type { PhpBaseFamily } from "./php-runtime-policy.ts";
 
 export const PHP_MONGOSH_RELEASE = {
   version: "2.10.0",
@@ -28,16 +28,10 @@ type AptInstall = {
   readonly key: AptSigningKey;
   readonly packageName: string;
   readonly packageSpec?: string;
+  /** Host whose packages apt takes even when Debian has a newer version. */
+  readonly preferredHost?: string;
 };
 
-/**
- * Adds one vendor apt source for a single `apt-get install`, then deletes that
- * list, keyring, and the apt lists. Debian bookworm is never added: the suite
- * in `sourceLine` is the vendor dist (MariaDB.org, MySQL.com, or PGDG). The
- * image's own sources stay the PHP image suite, so libc and friends cannot
- * come from Debian bookworm. Only the named client and the dependency
- * closure of that one install can come from the vendor list.
- */
 const aptCommand = (install: AptInstall): string =>
   [
     "set -eux",
@@ -47,9 +41,14 @@ const aptCommand = (install: AptInstall): string =>
     "mkdir -p /etc/apt/keyrings",
     `printf '%s' '${install.key.keyring}' | base64 -d > /etc/apt/keyrings/${install.listName}.gpg`,
     `printf '%s\\n' "${install.sourceLine}" > /etc/apt/sources.list.d/${install.listName}.list`,
+    ...(install.preferredHost === undefined
+      ? []
+      : [
+          `printf '%s\\n' 'Package: *' 'Pin: origin ${install.preferredHost}' 'Pin-Priority: 1001' > /etc/apt/preferences.d/${install.listName}`,
+        ]),
     "apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update",
     `apt-get -o Acquire::Retries=3 install -y --no-install-recommends ${install.packageSpec ?? install.packageName}`,
-    `rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/${install.listName}.list /etc/apt/keyrings/${install.listName}.gpg`,
+    `rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/${install.listName}.list /etc/apt/keyrings/${install.listName}.gpg${install.preferredHost === undefined ? "" : ` /etc/apt/preferences.d/${install.listName}`}`,
   ].join(" && ");
 
 const mysqlComponent = (version: string): string => {
@@ -65,28 +64,18 @@ const mysqlComponent = (version: string): string => {
   }
 };
 
-/**
- * Vendor apt suites for one PHP image family. Bookworm and bullseye keep the
- * bookworm URLs stock images already use. Trixie uses its own dist when the
- * vendor publishes one; MariaDB 10.11/11.4 and MySQL 8.0 have no trixie build
- * and fall back to that vendor's bookworm dist.
- */
-const vendorAptSuite = (
-  family: PhpBaseFamily,
-  product: "mysql" | "mariadb" | "postgres",
-  version: string,
-): string => {
-  if (family !== "debian-trixie") return "bookworm";
-  if (product === "mysql" && version === "8.0") return "bookworm";
-  if (product === "mariadb" && version !== "11.8") return "bookworm";
-  return "trixie";
-};
+/** Vendor releases with no trixie packages. Their bookworm packages install on trixie. */
+const BOOKWORM_ONLY: ReadonlySet<string> = new Set(["mysql:8.0", "mariadb:10.11", "mariadb:11.4"]);
 
-const mysqlSource = (version: string, family: PhpBaseFamily) => {
+const vendorAptSuite = ({ family, version }: ClientInstall, suite: PhpDebianSuite): PhpDebianSuite =>
+  BOOKWORM_ONLY.has(`${family}:${version}`) ? "bookworm" : suite;
+
+const mysqlSource = (install: ClientInstall, imageSuite: PhpDebianSuite) => {
+  const { version } = install;
   const component = mysqlComponent(version);
-  const suite = vendorAptSuite(family, "mysql", version);
+  const suite = vendorAptSuite(install, imageSuite);
   const sourceLine = `deb [signed-by=/etc/apt/keyrings/mysql.gpg] https://repo.mysql.com/apt/debian ${suite} ${component}`;
-  const { command: armCommand, ...armArtifact } = phpMysqlArmSource(version, family);
+  const { command: armCommand, ...armArtifact } = phpMysqlArmSource(version, imageSuite);
   return {
     kind: "apt" as const,
     package: "mysql-community-client",
@@ -108,8 +97,9 @@ const mysqlSource = (version: string, family: PhpBaseFamily) => {
   };
 };
 
-const mariadbSource = (version: string, family: PhpBaseFamily) => {
-  const suite = vendorAptSuite(family, "mariadb", version);
+const mariadbSource = (install: ClientInstall, imageSuite: PhpDebianSuite) => {
+  const { version } = install;
+  const suite = vendorAptSuite(install, imageSuite);
   return {
     kind: "apt" as const,
     package: "mariadb-client",
@@ -122,26 +112,25 @@ const mariadbSource = (version: string, family: PhpBaseFamily) => {
       key: MARIADB_APT_KEY,
       packageName: "mariadb-client",
       packageSpec: `'mariadb-client=1:${version}.*'`,
+      // Debian ships MariaDB too, and apt would fill this client's dependencies from a newer Debian build.
+      preferredHost: "deb.mariadb.org",
     }),
   };
 };
 
-const postgresSource = (version: string, family: PhpBaseFamily) => {
-  const suite = vendorAptSuite(family, "postgres", version);
-  return {
-    kind: "apt" as const,
-    package: `postgresql-client-${version}`,
-    packageVersion: version,
-    repository: `https://apt.postgresql.org/pub/repos/apt ${suite}-pgdg main`,
-    signingKeyFingerprint: PGDG_APT_KEY.fingerprint,
-    command: aptCommand({
-      listName: "pgdg",
-      sourceLine: `deb [signed-by=/etc/apt/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${suite}-pgdg main`,
-      key: PGDG_APT_KEY,
-      packageName: `postgresql-client-${version}`,
-    }),
-  };
-};
+const postgresSource = ({ version }: ClientInstall, suite: PhpDebianSuite) => ({
+  kind: "apt" as const,
+  package: `postgresql-client-${version}`,
+  packageVersion: version,
+  repository: `https://apt.postgresql.org/pub/repos/apt ${suite}-pgdg main`,
+  signingKeyFingerprint: PGDG_APT_KEY.fingerprint,
+  command: aptCommand({
+    listName: "pgdg",
+    sourceLine: `deb [signed-by=/etc/apt/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${suite}-pgdg main`,
+    key: PGDG_APT_KEY,
+    packageName: `postgresql-client-${version}`,
+  }),
+});
 
 const mongodbCommand = (): string => {
   const amd64 = PHP_MONGOSH_RELEASE.artifacts.amd64;
@@ -165,14 +154,14 @@ const mongodbSource = {
   command: mongodbCommand(),
 };
 
-const sourceFor = (install: ClientInstall, family: PhpBaseFamily) => {
+const sourceFor = (install: ClientInstall, suite: PhpDebianSuite) => {
   switch (install.family) {
     case "mysql":
-      return mysqlSource(install.version, family);
+      return mysqlSource(install, suite);
     case "mariadb":
-      return mariadbSource(install.version, family);
+      return mariadbSource(install, suite);
     case "postgres":
-      return postgresSource(install.version, family);
+      return postgresSource(install, suite);
     case "mongodb":
       return mongodbSource;
     default: {
@@ -184,10 +173,10 @@ const sourceFor = (install: ClientInstall, family: PhpBaseFamily) => {
 
 export const phpDbClientBuildStepsForSources = (
   installs: ReadonlyArray<ClientInstall>,
-  family: PhpBaseFamily = "debian-bookworm",
+  suite: PhpDebianSuite,
 ): ReadonlyArray<ServiceBuildStepIntent> =>
   installs.map((install) => {
-    const source = sourceFor(install, family);
+    const source = sourceFor(install, suite);
     return {
       id: `service-lando.php:db-client:${install.family}`,
       phase: "build",

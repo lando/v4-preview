@@ -1,7 +1,7 @@
 import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 import { Predicate } from "effect";
 import { ServiceConfigIssue } from "./_feature-helpers.ts";
-import { type PhpDebianSuite, type SupportedPhpVersion, phpStockDebianSuite } from "./default-images.ts";
+import { PHP_STOCK_DEBIAN_SUITE, type PhpDebianSuite, type SupportedPhpVersion } from "./default-images.ts";
 import {
   PHP_COMPOSER_CACHE_TARGET,
   PHP_COMPOSER_LAUNCHER,
@@ -99,7 +99,7 @@ const buildExtensionsCommand = (version: SupportedPhpVersion, extensions: Readon
 
 export const phpPrerequisitesCommand = (
   version: SupportedPhpVersion,
-  suite: PhpDebianSuite = phpStockDebianSuite(version),
+  suite: PhpDebianSuite = PHP_STOCK_DEBIAN_SUITE[version],
 ): string => {
   const { aptPackages, build } = prerequisitesFor(version, suite);
   return [
@@ -144,7 +144,7 @@ export const PHP_COMPOSER_STEP_ID = "service-lando.php:composer" as const;
 
 export const phpPrerequisitesBuildKeyInputs = (
   version: SupportedPhpVersion,
-  suite: PhpDebianSuite = phpStockDebianSuite(version),
+  suite: PhpDebianSuite = PHP_STOCK_DEBIAN_SUITE[version],
 ) => ({
   aptPackages: prerequisitesFor(version, suite).aptPackages,
   extensions: PHP_COMMON_EXTENSIONS,
@@ -216,7 +216,7 @@ export const assertPhpComposerCompatible = (phpVersion: string, composerValue: u
 export const phpPrerequisiteBuildSteps = (
   version: SupportedPhpVersion,
   composer: unknown = undefined,
-  suite: PhpDebianSuite = phpStockDebianSuite(version),
+  suite: PhpDebianSuite = PHP_STOCK_DEBIAN_SUITE[version],
 ): ReadonlyArray<ServiceBuildStepIntent> => {
   const prerequisites: ServiceBuildStepIntent = {
     id: PHP_PREREQUISITES_STEP_ID,

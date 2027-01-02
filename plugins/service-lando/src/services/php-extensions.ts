@@ -1,25 +1,28 @@
 import { type ServiceConfig, suggestionForUnknownKey } from "@lando/sdk/schema";
 import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 import { ServiceConfigIssue, ServiceConfigIssues } from "./_feature-helpers.ts";
-import { type PhpDebianSuite, type SupportedPhpVersion, phpStockDebianSuite } from "./default-images.ts";
+import { PHP_STOCK_DEBIAN_SUITE, type PhpDebianSuite, type SupportedPhpVersion } from "./default-images.ts";
 import {
   PHP_EXTENSION_RECIPES,
   type PhpExtensionName,
   type PhpExtensionSource,
   installablePhpExtensions,
   isPhpExtensionName,
-  phpExtensionAptPackages,
   phpExtensionSource,
-  phpExtensionUnavailableOnDebian,
   phpLoadedExtensions,
   phpVersionsWithExtension,
 } from "./php-extension-catalog.ts";
 import { phpPinnedFileAcquisition } from "./php-file-acquisition.ts";
-import { PHP_IMAP_LIBC_CLIENT_PINS, phpImapLibcClientInstallCommand } from "./php-imap-libc-client.ts";
+import {
+  PHP_IMAP_LIBC_CLIENT_DEBS,
+  PHP_IMAP_LIBC_CLIENT_DIRECTORY,
+  PHP_IMAP_LIBC_CLIENT_DOWNLOAD,
+  PHP_IMAP_LIBC_CLIENT_PINS,
+} from "./php-imap-libc-client.ts";
 import { parallelBuildsCommand } from "./php-parallel-builds.ts";
 import { peclBuildCommands, peclTarballPath } from "./php-pecl-build.ts";
 import { PHP_PREREQUISITES_STEP_ID } from "./php-prerequisites.ts";
-import { type PhpRuntimePolicy, phpDebianSuiteOfFamily } from "./php-runtime-policy.ts";
+import type { PhpRuntimePolicy } from "./php-runtime-policy.ts";
 
 export const PHP_EXTENSIONS_STEP_ID = "service-lando.php:extensions" as const;
 
@@ -36,32 +39,9 @@ const nameIssue = (
   name: string,
   version: SupportedPhpVersion,
   path: ReadonlyArray<string | number>,
-  suite: PhpDebianSuite | undefined,
 ): ServiceConfigIssue | undefined => {
   const versions = phpVersionsWithExtension(name);
-  if (versions.includes(version)) {
-    if (isPhpExtensionName(name) && suite !== undefined) {
-      const unavailable = phpExtensionUnavailableOnDebian(name, version, suite);
-      if (unavailable !== undefined) {
-        const alternatives = versions.filter(
-          (other) => phpExtensionUnavailableOnDebian(name, other, suite) === undefined,
-        );
-        const alternativeText =
-          alternatives.length > 0
-            ? `, or set type to a version that has it: ${alternatives.map((other) => `php:${other}`).join(", ")}`
-            : "";
-        return new ServiceConfigIssue(
-          path,
-          `The PHP extension "${name}" is not available on PHP ${version} with Debian ${suite}.`,
-          {
-            reason: "extensions.unsupported-version",
-            suggestion: `Remove "${name}"${alternativeText}. ${unavailable}`,
-          },
-        );
-      }
-    }
-    return undefined;
-  }
+  if (versions.includes(version)) return undefined;
   if (versions.length > 0) {
     return new ServiceConfigIssue(path, `The PHP extension "${name}" is not available on PHP ${version}.`, {
       reason: "extensions.unsupported-version",
@@ -133,10 +113,8 @@ export const resolvePhpExtensions = (input: {
   if (extensions.length === 0) return [];
   const authorOwned = authorOwnedIssue(policy);
   if (authorOwned !== undefined) throw authorOwned;
-  const suite =
-    policy.baseFamily.kind === "known" ? phpDebianSuiteOfFamily(policy.baseFamily.family) : undefined;
   const [first, ...rest] = extensions.flatMap(
-    (name, index) => nameIssue(name, version, ["extensions", index], suite) ?? [],
+    (name, index) => nameIssue(name, version, ["extensions", index]) ?? [],
   );
   if (first !== undefined) throw new ServiceConfigIssues([first, ...rest]);
   return extensions.filter(isPhpExtensionName).filter((name) => !phpLoadedExtensions(version).has(name));
@@ -207,14 +185,16 @@ const REPORT_FAILURE =
 export const phpExtensionsBuildStep = (
   version: SupportedPhpVersion,
   names: ReadonlyArray<PhpExtensionName>,
-  suite: PhpDebianSuite = phpStockDebianSuite(version),
+  suite: PhpDebianSuite = PHP_STOCK_DEBIAN_SUITE[version],
 ): ServiceBuildStepIntent | undefined => {
   const extensions = buildOrder(version, names);
   if (extensions.length === 0) return undefined;
-  const packages = [
-    ...new Set(extensions.flatMap(({ name }) => phpExtensionAptPackages(name, suite))),
-  ].sort();
-  const imapOnTrixie = suite === "trixie" && extensions.some(({ name }) => name === "imap");
+  const pinnedLibcClient = suite === "trixie" && extensions.some(({ name }) => name === "imap");
+  const packages = [...new Set(extensions.flatMap(({ name }) => PHP_EXTENSION_RECIPES[name].apt ?? []))]
+    .sort()
+    .flatMap((name) =>
+      pinnedLibcClient && name === "libc-client2007e-dev" ? PHP_IMAP_LIBC_CLIENT_DEBS : [name],
+    );
   const core = extensions.filter(({ source }) => source.kind === "core");
   const buildCommands = (extension: PlannedExtension): ReadonlyArray<string> => {
     const { name, source, configure, iniName } = extension;
@@ -243,18 +223,10 @@ export const phpExtensionsBuildStep = (
             .map(({ name }) => name)
             .join(", ")}'`,
           "apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update",
+          ...(pinnedLibcClient ? [PHP_IMAP_LIBC_CLIENT_DOWNLOAD] : []),
           `apt-get -o Acquire::Retries=3 install -y --no-install-recommends ${packages.join(" ")}`,
+          `rm -rf /var/lib/apt/lists/*${pinnedLibcClient ? ` ${PHP_IMAP_LIBC_CLIENT_DIRECTORY}` : ""}`,
         ]),
-    ...(imapOnTrixie
-      ? [
-          ...(packages.length === 0
-            ? ["apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update"]
-            : []),
-          "doing='install libc-client2007e from pinned bookworm packages'",
-          phpImapLibcClientInstallCommand(),
-        ]
-      : []),
-    ...(packages.length === 0 && !imapOnTrixie ? [] : ["rm -rf /var/lib/apt/lists/*"]),
     `doing='build the PHP extensions for PHP ${version}'`,
     // Unpacked once here; docker-php-ext-install would unpack and delete it for every extension.
     ...(core.length === 0 ? [] : ["docker-php-source extract"]),
@@ -288,7 +260,7 @@ export const phpExtensionsBuildStep = (
             ? { name, source: source.kind }
             : { name, source: source.kind, version: source.release.version, sha256: source.release.sha256 },
         ),
-        ...(imapOnTrixie ? { imapLibcClient: PHP_IMAP_LIBC_CLIENT_PINS } : {}),
+        ...(pinnedLibcClient ? { imapLibcClient: PHP_IMAP_LIBC_CLIENT_PINS } : {}),
       },
     },
     acquisitions: extensions.flatMap(({ name, source }) =>

@@ -108,7 +108,7 @@ describe("canonical ServiceType version metadata", () => {
           family,
           version,
         });
-        expect(phpDbClientBuildSteps([{ family, version }])).toHaveLength(1);
+        expect(phpDbClientBuildSteps([{ family, version }], "bookworm")).toHaveLength(1);
       }
     }
   });

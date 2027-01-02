@@ -2,12 +2,11 @@ import { resolve } from "node:path";
 import { Schema } from "effect";
 import {
   DEFAULT_PHP_VERSION,
-  type PhpDebianSuite,
+  PHP_DEBIAN_SUITES,
+  PHP_STOCK_DEBIAN_SUITE,
   SUPPORTED_PHP_VERSIONS,
   type SupportedPhpVersion,
-  isPhpDebianSuite,
   phpImageFor,
-  phpStockDebianSuite,
 } from "../plugins/service-lando/src/services/default-images.ts";
 import {
   type PhpExtensionName,
@@ -27,24 +26,30 @@ import {
   readPhpExtensionPins,
 } from "./php-extension-pins.ts";
 
-const USAGE = `Usage: bun run scripts/check-php-extensions-build.ts <php>:<extension>[,<extension>]... | <php>:all | all
+const USAGE = `Usage: bun run scripts/check-php-extensions-build.ts <php>[-<suite>]:<extension>[,<extension>]... | <php>[-<suite>]:all | all
        bun run scripts/check-php-extensions-build.ts --changed-since <revision>
-Each argument is one image build. "all" builds every extension that PHP version supports on top of
-Lando's own PHP layer, and compares the extensions that layer already loads with the catalog. It
-builds Xdebug too, in its own image, because Xdebug compiles the same way.
+Each argument is one image build. <suite> is its Debian suite (${PHP_DEBIAN_SUITES.join(" or ")}), as in
+"8.3-trixie:imap"; without one it is the suite of Lando's own image for that PHP version. "all" builds
+every extension that PHP version supports on top of Lando's own PHP layer, and compares the extensions
+that layer already loads with the catalog. It builds Xdebug too, in its own image, because Xdebug
+compiles the same way.
 "--changed-since" builds the pins changed since this branch left a revision. If how extensions build changed, it
-builds "all" on the oldest, default, and newest PHP versions too.`;
+builds "all" on the oldest, default, and newest PHP versions too, each on its own suite and on trixie.`;
 
 /** Files that decide how every extension builds, or how this check judges the result. */
 const BUILD_SOURCES: ReadonlySet<string> = new Set([
+  "plugins/service-lando/src/services/_build-download.ts",
   "plugins/service-lando/src/services/default-images.ts",
   "plugins/service-lando/src/services/php-extension-catalog.ts",
   "plugins/service-lando/src/services/php-extensions.ts",
+  "plugins/service-lando/src/services/php-file-acquisition.ts",
   "plugins/service-lando/src/services/php-imap-libc-client.ts",
   "plugins/service-lando/src/services/php-parallel-builds.ts",
   "plugins/service-lando/src/services/php-pecl-build.ts",
   "plugins/service-lando/src/services/php-prerequisites.ts",
+  "plugins/service-lando/src/services/php-xdebug.ts",
   "scripts/check-php-extensions-build.ts",
+  "scripts/check-xdebug-build.ts",
   "scripts/php-build-check.ts",
   "scripts/php-extension-pins.ts",
 ]);
@@ -62,7 +67,10 @@ export const changedBuildTargets = (change: {
     : [];
   const pins = Map.groupBy(changedPhpExtensionPins(change.before, change.after), ({ php }) => php);
   return [
-    ...full.map((php) => `${php}:all`),
+    ...full.flatMap((php) => [
+      `${php}:all`,
+      ...(PHP_STOCK_DEBIAN_SUITE[php] === "trixie" ? [] : [`${php}-trixie:all`]),
+    ]),
     ...[...pins]
       .filter(([php]) => !full.some((covered) => covered === php))
       .map(([php, changes]) => `${php}:${changes.map(({ name }) => name).join(",")}`),
@@ -101,24 +109,20 @@ if ($problems !== []) { echo implode("\\n", $problems), "\\n"; exit(1); }
 
 const LIST_LOADED = `php -r 'foreach (get_loaded_extensions() as $name) { echo str_replace("zend ", "", strtolower($name)), "\\n"; }' > /tmp/lando-loaded-before`;
 
-const suiteFor = (php: SupportedPhpVersion): PhpDebianSuite => {
-  const requested = process.env.LANDO_PHP_DEBIAN_SUITE;
-  if (requested === undefined || requested === "") return phpStockDebianSuite(php);
-  if (!isPhpDebianSuite(requested)) {
-    throw new TypeError(`Unknown LANDO_PHP_DEBIAN_SUITE ${requested}. Use bookworm, bullseye, or trixie.`);
-  }
-  return requested;
-};
-
 const checksFor = (argument: string): ReadonlyArray<PhpBuildCheck> => {
-  const [line = "", list = "", ...extra] = argument.split(":");
-  if (list === "" || extra.length > 0) throw new TypeError(USAGE);
+  const [, line = "", requested, list = ""] = /^([^:-]+)(?:-([^:]+))?:([^:]+)$/u.exec(argument) ?? [];
+  if (list === "") throw new TypeError(USAGE);
   const php = parseSupportedPhpVersion(line);
-  const suite = suiteFor(php);
+  const suite =
+    requested === undefined
+      ? PHP_STOCK_DEBIAN_SUITE[php]
+      : PHP_DEBIAN_SUITES.find((known) => known === requested);
+  if (suite === undefined)
+    throw new TypeError(`Unknown Debian suite ${requested}. Use ${PHP_DEBIAN_SUITES.join(" or ")}.`);
   const loaded = phpLoadedExtensions(php);
   const all = list === "all";
   const names = all
-    ? installablePhpExtensions(php, suite)
+    ? installablePhpExtensions(php)
     : list.split(",").map((name) => {
         if (!isPhpExtensionName(name)) throw new TypeError(`Unknown PHP extension: ${name}`);
         return name;
@@ -132,7 +136,7 @@ const checksFor = (argument: string): ReadonlyArray<PhpBuildCheck> => {
     step,
     verify: verifySource({ php, names, loadedBefore: all ? loaded : undefined }),
   };
-  return all ? [check, xdebugBuildCheck(php)] : [check];
+  return all ? [check, xdebugBuildCheck(php, suite)] : [check];
 };
 
 const git = (...args: ReadonlyArray<string>): string => {

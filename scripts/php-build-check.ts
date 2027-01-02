@@ -20,10 +20,6 @@ export interface PhpBuildCheck {
   /** Shell run before the step, for the layers it normally follows. */
   readonly before?: string;
   readonly step: ServiceBuildStepIntent;
-  /** Extra `docker run` arguments, such as `--network` or `--platform`. */
-  readonly dockerArgs?: ReadonlyArray<string>;
-  /** Environment variables passed to `docker run -e`. */
-  readonly env?: Readonly<Record<string, string>>;
   /** Verification exits non-zero, saying why, unless the build is right. PHP source must also print no error. */
   readonly verify: string | { readonly shell: string };
 }
@@ -75,20 +71,8 @@ const runCheck = async (check: PhpBuildCheck): Promise<boolean> => {
       ].join("\n"),
     );
     const started = Date.now();
-    const envArgs = Object.entries(check.env ?? {}).flatMap(([name, value]) => ["-e", `${name}=${value}`]);
     const child = Bun.spawn(
-      [
-        "docker",
-        "run",
-        "--rm",
-        ...envArgs,
-        ...(check.dockerArgs ?? []),
-        "-v",
-        `${directory}:${MOUNT}:ro`,
-        check.image,
-        "sh",
-        `${MOUNT}/run.sh`,
-      ],
+      ["docker", "run", "--rm", "-v", `${directory}:${MOUNT}:ro`, check.image, "sh", `${MOUNT}/run.sh`],
       { stdout: "pipe", stderr: "pipe" },
     );
     const [exitCode, stdout, stderr] = await Promise.all([
