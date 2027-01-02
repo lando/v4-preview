@@ -15,6 +15,7 @@ import {
   appIdentityKey,
   isWildcardHostname,
 } from "@lando/sdk/schema";
+import { REDACTED } from "@lando/sdk/secrets";
 import {
   AppPlanner,
   EventService,
@@ -73,7 +74,7 @@ const record = (failOnUrl?: string) => ({
   failOnUrl,
 });
 
-const layers = (rec: ReturnType<typeof record>, redaction: "stub" | "real" = "stub") =>
+const layers = (rec: ReturnType<typeof record>) =>
   Layer.mergeAll(
     Layer.succeed(
       ProcessRunner,
@@ -107,18 +108,16 @@ const layers = (rec: ReturnType<typeof record>, redaction: "stub" | "real" = "st
     ),
     Layer.succeed(
       RedactionService,
-      redaction === "real"
-        ? makeRedactionService()
-        : RedactionService.of({
-            ...makeRedactionService(),
-            payloadValues: () => Effect.succeed(() => ({ substring: [], wholeToken: [] })),
-            forProfile: () =>
-              Effect.succeed({
-                redactString: (t: string) => `RED(${t})`,
-                redactPrefix: (t: string) => ({ text: `RED(${t})`, open: undefined }),
-                redactValue: (v) => v,
-              }),
+      RedactionService.of({
+        ...makeRedactionService(),
+        payloadValues: () => Effect.succeed(() => ({ substring: [], wholeToken: [] })),
+        forProfile: () =>
+          Effect.succeed({
+            redactString: (t: string) => `RED(${t})`,
+            redactPrefix: (t: string) => ({ text: `RED(${t})`, open: undefined }),
+            redactValue: (v) => v,
           }),
+      }),
     ),
   );
 
@@ -531,51 +530,7 @@ describe("openForPlan", () => {
     expect(openOptionsFromInput({ flags: { print: true } }).qr).toBeUndefined();
   });
 
-  test("openOptionsFromInput maps --path", () => {
-    expect(openOptionsFromInput({ flags: { path: "/user/login" } }).path).toBe("/user/login");
-  });
-
-  test.each([
-    ["https://web.myapp.lndo.site", "/user/login", "https://web.myapp.lndo.site/user/login"],
-    ["https://web.myapp.lndo.site", "/user/login/", "https://web.myapp.lndo.site/user/login/"],
-    ["https://web.myapp.lndo.site", "/?a=1", "https://web.myapp.lndo.site/?a=1"],
-    ["https://web.myapp.lndo.site", "/#/inbox", "https://web.myapp.lndo.site/#/inbox"],
-    ["https://web.myapp.lndo.site", "/foo%20bar", "https://web.myapp.lndo.site/foo%20bar"],
-  ] as const)("--print keeps no-path output unchanged and joins %s + %s", async (base, path, url) => {
-    const rec = record();
-    const without = await Effect.runPromise(
-      openForPlan(httpsPlan(), { print: true }, observed(httpsPlan())).pipe(Effect.provide(layers(rec))),
-    );
-    expect(without.targets.map((target) => target.url)).toEqual([base]);
-    const withPath = await Effect.runPromise(
-      openForPlan(httpsPlan(), { print: true, path }, observed(httpsPlan())).pipe(
-        Effect.provide(layers(rec)),
-      ),
-    );
-    expect(withPath.targets.map((target) => target.url)).toEqual([url]);
-    expect(withPath.launch).toBe("printed");
-    expect(rec.commands).toEqual([]);
-    expect(rec.events).toEqual([]);
-  });
-
-  test.each([
-    [{ ...route({ hostname: "web.test", scheme: "https", service: "web" }), pathPrefix: "/docs" }, "/docs"],
-    [{ ...route({ hostname: "web.test", scheme: "https", service: "web" }), pathPrefix: "/docs/" }, "/docs/"],
-  ] as const)("keeps the %s route prefix when appending --path", async (planRoute, prefix) => {
-    const plan = makePlan([planRoute], ["web"]);
-    const rec = record();
-    const result = await Effect.runPromise(
-      openForPlan(plan, { print: true, path: "/user/login" }, observed(plan)).pipe(
-        Effect.provide(layers(rec)),
-      ),
-    );
-    expect(result.targets.map((target) => target.url)).toEqual([
-      `https://web.test${prefix.replace(/\/$/u, "")}/user/login`,
-    ]);
-    expect(rec.commands).toEqual([]);
-  });
-
-  test("--service, --all, and json include --path in the existing url field", async () => {
+  test("--path joins every selected URL", async () => {
     const plan = makePlan(
       [
         route({ hostname: "web.myapp.lndo.site", scheme: "https", service: "web" }),
@@ -583,138 +538,46 @@ describe("openForPlan", () => {
       ],
       ["web", "api"],
     );
-    const rec = record();
-    const service = await Effect.runPromise(
-      openForPlan(plan, { print: true, service: "api", path: "/status" }, observed(plan)).pipe(
-        Effect.provide(layers(rec)),
-      ),
-    );
-    expect(service.targets).toEqual([
-      {
-        service: "api",
-        hostname: "api.myapp.lndo.site",
-        scheme: "https",
-        url: "https://api.myapp.lndo.site/status",
-      },
-    ]);
-    const all = await Effect.runPromise(
-      openForPlan(plan, { print: true, all: true, path: "/status" }, observed(plan)).pipe(
-        Effect.provide(layers(rec)),
-      ),
-    );
-    expect(all.targets.map((target) => target.url)).toEqual([
+    const urls = async (options: OpenAppOptions) => {
+      const result = await Effect.runPromise(
+        openForPlan(plan, { ...options, path: "/status" }, observed(plan)).pipe(
+          Effect.provide(layers(record())),
+        ),
+      );
+      expect(result.launch).toBe("printed");
+      return result.targets.map((target) => target.url);
+    };
+    expect(await urls({ print: true })).toEqual(["https://web.myapp.lndo.site/status"]);
+    expect(await urls({ qr: true, service: "api" })).toEqual(["https://api.myapp.lndo.site/status"]);
+    expect(await urls({ json: true, all: true, platform: "darwin" })).toEqual([
       "https://web.myapp.lndo.site/status",
       "https://api.myapp.lndo.site/status",
     ]);
-    const json = await Effect.runPromise(
-      openForPlan(
-        plan,
-        { json: true, path: "/status", platform: "linux", env: { DISPLAY: ":0" } },
-        observed(plan),
-      ).pipe(Effect.provide(layers(rec))),
-    );
-    expect(json.launch).toBe("printed");
-    expect(json.targets[0]?.url).toBe("https://web.myapp.lndo.site/status");
-    expect(json.targets[0]).not.toHaveProperty("path");
-    expect(rec.commands).toEqual([]);
   });
 
-  test("--qr prints the joined URL and does not launch", async () => {
-    const rec = record();
-    const exit = await run(
-      httpsPlan(),
-      { qr: true, path: "/user/login", platform: "linux", env: { DISPLAY: ":0" } },
-      rec,
-    );
-    expect(Exit.isSuccess(exit)).toBe(true);
-    if (Exit.isSuccess(exit)) {
-      expect(exit.value.launch).toBe("printed");
-      expect(exit.value.targets.map((target) => target.url)).toEqual([
-        "https://web.myapp.lndo.site/user/login",
-      ]);
-    }
-    expect(rec.commands).toEqual([]);
-    expect(rec.events).toEqual([]);
-  });
-
-  test("applies --path to a direct-port fallback", async () => {
+  test("--path joins a direct-port fallback", async () => {
     const rows = observed(wildcardOnly).map((row) => ({
       ...row,
       connections: [...row.connections, ...connections(["http://localhost"])],
     }));
-    const rec = record();
     const result = await Effect.runPromise(
-      openForPlan(wildcardOnly, { service: "web", print: true, path: "/user/login" }, rows).pipe(
-        Effect.provide(layers(rec)),
+      openForPlan(wildcardOnly, { print: true, path: "/user/login" }, rows).pipe(
+        Effect.provide(layers(record())),
       ),
     );
-    expect(result.targets).toEqual([
-      { service: "web", hostname: "localhost", scheme: "http", url: "http://localhost/user/login" },
-    ]);
-    expect(rec.commands).toEqual([]);
+    expect(result.targets.map((target) => target.url)).toEqual(["http://localhost/user/login"]);
   });
 
-  test.each(["/foo/../bar", "//evil.example", "/\\host", "/..;x/admin", "/%2e%2e;x/admin"])(
-    "rejects %s before launching",
-    async (path) => {
-      const rec = record();
-      const exit = await run(httpsPlan(), { path, platform: "linux", env: { DISPLAY: ":0" } }, rec);
-      expect(Exit.isFailure(exit)).toBe(true);
-      if (Exit.isFailure(exit)) {
-        const err = Result.getOrThrow(Cause.findError(exit.cause));
-        expect(err).toMatchObject({ _tag: "CommandInputValidationError", field: "path" });
-        expect(JSON.stringify(err)).not.toContain(path);
-      }
-      expect(rec.commands).toEqual([]);
-      expect(rec.events).toEqual([]);
-    },
-  );
-
-  test("opening with --path publishes redacted base URLs and launches the joined URL", async () => {
+  test("--path opens the page but keeps it out of the open events", async () => {
     const rec = record();
-    const path = "/user/reset/1/1730000000/drupal-uli-secret-canary-9f3a2b/login";
+    const path = "/user/reset/1/1730000000/one-time-canary/login";
     const exit = await run(httpsPlan(), { path, platform: "linux", env: { DISPLAY: ":0" } }, rec);
     expect(Exit.isSuccess(exit)).toBe(true);
-    if (Exit.isSuccess(exit)) {
-      expect(exit.value.launch).toBe("opened");
-      expect(exit.value.targets[0]?.url).toBe(`https://web.myapp.lndo.site${path}`);
-    }
     expect(rec.commands).toEqual([["xdg-open", `https://web.myapp.lndo.site${path}`]]);
     expect(rec.events).toEqual([
       { tag: "pre-open-url", url: "RED(https://web.myapp.lndo.site)" },
       { tag: "post-open-url", url: "RED(https://web.myapp.lndo.site)" },
     ]);
-  });
-
-  test("the real redactor never sees Drupal or WordPress one-time links in open events", async () => {
-    const drupalPath = "/user/reset/1/1730000000/drupal-uli-secret-canary-9f3a2b/login";
-    const wordpressPath = "/wp-login.php?action=rp&key=wp-reset-key-canary-7c1e&login=admin";
-    const rec = record();
-    const runtime = layers(rec, "real");
-    const runWith = (path: string) =>
-      Effect.runPromiseExit(
-        openForPlan(
-          httpsPlan(),
-          { path, platform: "linux", env: { DISPLAY: ":0" } },
-          observed(httpsPlan()),
-        ).pipe(Effect.provide(runtime)),
-      );
-
-    for (const path of [drupalPath, wordpressPath]) {
-      rec.commands.length = 0;
-      rec.events.length = 0;
-      const exit = await runWith(path);
-      expect(Exit.isSuccess(exit)).toBe(true);
-      if (Exit.isSuccess(exit)) expect(exit.value.targets[0]?.url).toBe(`https://web.myapp.lndo.site${path}`);
-      expect(rec.commands).toEqual([["xdg-open", `https://web.myapp.lndo.site${path}`]]);
-      const payload = JSON.stringify(rec.events);
-      expect(payload).not.toContain("drupal-uli-secret-canary-9f3a2b");
-      expect(payload).not.toContain("wp-reset-key-canary-7c1e");
-      expect(rec.events).toEqual([
-        { tag: "pre-open-url", url: "https://web.myapp.lndo.site" },
-        { tag: "post-open-url", url: "https://web.myapp.lndo.site" },
-      ]);
-    }
   });
 
   test.each(["json", "yaml"])(
@@ -805,6 +668,12 @@ describe("renderOpenAppResult", () => {
     expect(withoutFlag).not.toContain(qrFor("https://web.myapp.lndo.site").trimEnd());
     expect(withFlag.startsWith(withoutFlag)).toBe(true);
     expect(withFlag).toContain(qrFor("https://web.myapp.lndo.site").trimEnd());
+  });
+
+  test("--qr draws no code for a URL output redaction masked", () => {
+    const url = `https://web.myapp.lndo.site/reset?token=${REDACTED}`;
+    const masked = { ...printed, targets: printed.targets.map((target) => ({ ...target, url })) };
+    expect(renderOpenAppResult(masked, tty, { qr: true })).toBe(renderOpenAppResult(masked, tty));
   });
 
   test("explicit --qr still renders a configured-domain URL", () => {

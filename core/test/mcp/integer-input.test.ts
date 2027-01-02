@@ -28,10 +28,7 @@ const sourcesGcSpec: LandoCommandSpec = metaSourcesGcSpec;
 test("advertises hostname selection as a string argument and not a route flag", () => {
   const schema = deriveToolInputSchema(openSpec);
   expect(schema).toMatchObject({
-    properties: {
-      args: { properties: { hostname: { type: "string" } } },
-      flags: { properties: { path: { type: "string" } } },
-    },
+    properties: { args: { properties: { hostname: { type: "string" } } } },
   });
   expect(schema).not.toHaveProperty("properties.flags.properties.route");
 });

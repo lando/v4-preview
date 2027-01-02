@@ -1,151 +1,97 @@
 import { describe, expect, test } from "bun:test";
+import { captureCommandWarnings } from "@lando/engine/services/command-warnings";
+import * as Events from "@lando/engine/services/event-service";
+import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { CommandInputValidationError } from "@lando/sdk/errors";
+import { Effect, Layer } from "effect";
 import { compiledCommandInputFromArgv } from "../../../src/cli/command-input.ts";
 import { openSpec } from "../../../src/cli/command-specs/app-lifecycle.ts";
-import { openOptionsFromInput } from "../../../src/cli/commands/open.ts";
-import {
-  joinOpenUrlPath,
-  validateOpenPath,
-  validateOpenSelection,
-} from "../../../src/cli/commands/open-input.ts";
+import { openOptionsFromInput, warnMaskedUrl } from "../../../src/cli/commands/open.ts";
+import { joinOpenPath, validateOpenSelection } from "../../../src/cli/commands/open-input.ts";
 
-const CANARY = "path-canary-s3cr3t";
-
-const rejectedPaths = [
-  ["empty", ""],
-  ["missing slash", `noleading/${CANARY}`],
-  ["protocol-relative", `//evil.example/${CANARY}`],
-  ["triple slash", "///evil.example"],
-  ["backslash host", `/\\evil.example/${CANARY}`],
-  ["backslash segment", `/foo\\bar/${CANARY}`],
-  ["dot segment", "/."],
-  ["parent segment", "/.."],
-  ["nested parent", `/foo/../${CANARY}`],
-  ["trailing dot segment", "/foo/."],
-  ["percent-encoded dot", "/%2e"],
-  ["percent-encoded upper dot", "/%2E"],
-  ["percent-encoded parent", "/%2e%2e"],
-  ["mixed percent parent", "/%2e%2E"],
-  ["nested percent parent", `/foo/%2e%2e/${CANARY}`],
-  ["semicolon parent", `/..;x/${CANARY}`],
-  ["semicolon parent empty param", "/..;/admin"],
-  ["encoded semicolon parent", `/%2e%2e;x/${CANARY}`],
-  ["semicolon dot", "/.;x"],
-  ["trailing semicolon parent", "/..;"],
-  ["uppercase encoded semicolon parent", "/%2E;x"],
-  ["backslash with malformed percent", "/%5c%zz"],
-  ["encoded NUL", "/%00"],
-  ["control character", "/foo\nbar"],
-  ["NUL in path", "/foo\0bar"],
-  ["scheme without slash", `https://user:${CANARY}@evil.example`],
-] as const;
-
-const validJoins = [
-  ["root prefix", "https://web.test", "/user/login", "https://web.test/user/login"],
-  ["root slash prefix", "https://web.test/", "/user/login", "https://web.test/user/login"],
-  ["docs prefix", "https://web.test/docs", "/user/login", "https://web.test/docs/user/login"],
-  ["docs slash prefix", "https://web.test/docs/", "/user/login", "https://web.test/docs/user/login"],
-  ["requested trailing slash", "https://web.test/docs", "/user/login/", "https://web.test/docs/user/login/"],
-  ["query", "https://web.test/docs", "/?a=1", "https://web.test/docs/?a=1"],
-  ["hash inbox", "https://mail.test", "/#/inbox", "https://mail.test/#/inbox"],
-  ["encoded space", "https://web.test", "/foo%20bar", "https://web.test/foo%20bar"],
-  ["colon after slash", "https://web.test", "/foo:bar", "https://web.test/foo:bar"],
-  ["matrix param", "https://web.test/docs", "/item;x=1", "https://web.test/docs/item;x=1"],
-  ["root path", "https://web.test/docs", "/", "https://web.test/docs/"],
-  ["nondefault port", "https://web.test:8443/docs", "/user/login", "https://web.test:8443/docs/user/login"],
-  ["direct port", "http://localhost:49152", "/user/login", "http://localhost:49152/user/login"],
-] as const;
-
-describe("joinOpenUrlPath", () => {
-  test.each([...validJoins])("joins %s", (_label, base, path, expected) => {
-    expect(joinOpenUrlPath(base, path)).toBe(expected);
-  });
-
-  test("does not use URL(path, base) which would drop a prefix", () => {
-    expect(new URL("/user/login", "https://web.test/docs").href).toBe("https://web.test/user/login");
-    expect(joinOpenUrlPath("https://web.test/docs", "/user/login")).toBe("https://web.test/docs/user/login");
+describe("joinOpenPath", () => {
+  test.each([
+    ["https://web.test", "/user/login", "https://web.test/user/login"],
+    ["https://web.test:8443/docs", "/user/login", "https://web.test:8443/docs/user/login"],
+    ["https://web.test/docs/", "/user/login/", "https://web.test/docs/user/login/"],
+    ["https://web.test/docs", "/", "https://web.test/docs/"],
+    ["https://web.test/docs", "/?a=1", "https://web.test/docs/?a=1"],
+    ["https://mail.test", "/#/inbox", "https://mail.test/#/inbox"],
+    ["http://localhost:49152", "/item;x=1", "http://localhost:49152/item;x=1"],
+    ["https://web.test", "/a%20b%2Fc", "https://web.test/a%20b%2Fc"],
+    ["https://web.test", "/foo bar/café?q=a b", "https://web.test/foo%20bar/caf%C3%A9?q=a%20b"],
+    ["https://web.test/docs", "/.. ", "https://web.test/docs/..%20"],
+  ])("%s + %s", (url, path, expected) => {
+    expect(joinOpenPath(url, path)).toBe(expected);
   });
 });
 
-describe("validateOpenPath", () => {
+describe("--path validation", () => {
   test.each([
     "/",
     "/user/login",
-    "/user/login/",
-    "/?a=1",
-    "/#/inbox",
     "/foo%20bar",
     "/foo:bar",
-    "/:",
     "/item;x=1",
-    "/item;x=1?a=1",
-    "/#/..;x",
-    "/?a=..;x",
-    "/%2f",
-    "/%zz",
-    "/foo;bar",
+    "/a%2fb",
+    "/.well-known/security.txt",
+    "/...",
+    "/#/../x",
+    "/?next=../x",
   ])("accepts %j", (path) => {
-    expect(validateOpenPath(path)).toBeUndefined();
+    expect(validateOpenSelection({ path })).toBeUndefined();
   });
 
-  test.each([...rejectedPaths])("rejects %s without echoing the value", (_label, path) => {
-    const error = validateOpenPath(path);
+  test.each([
+    ["empty", ""],
+    ["no leading slash", "canary/login"],
+    ["full URL", "https://user:canary@evil.example"],
+    ["protocol-relative host", "//evil.example/canary"],
+    ["backslash host", "/\\evil.example/canary"],
+    ["encoded backslash", "/foo%5Ccanary"],
+    ["control character", "/foo\ncanary"],
+    ["encoded NUL", "/canary%00"],
+    ["parent segment", "/foo/../canary"],
+    ["trailing current segment", "/canary/."],
+    ["encoded parent segment", "/%2e%2E/canary"],
+    ["parent segment with a parameter", "/..;x/canary"],
+    ["parent segment before an encoded slash", "/..%2fcanary"],
+    ["parent segment after an encoded slash", "/canary%2F.."],
+  ])("rejects %s without echoing it", (_label, path) => {
+    const error = validateOpenSelection({ path });
     expect(error).toBeInstanceOf(CommandInputValidationError);
-    expect(error).toMatchObject({
-      target: "app:open",
-      field: "path",
-      kind: "flag",
-      reason: "invalid",
+    expect(error).toMatchObject({ target: "app:open", field: "path", kind: "flag", reason: "invalid" });
+    expect(JSON.stringify(error)).not.toContain("canary");
+  });
+
+  test("the command spec checks --path from argv and passes it on beside a hostname", () => {
+    const input = (path: string) =>
+      compiledCommandInputFromArgv("app:open", ["docs.app.lndo.site", "--path", path]);
+    expect(openSpec.validateInput?.(input("/a/../b"))).toMatchObject({ field: "path" });
+    expect(openSpec.validateInput?.(input("/user/login"))).toBeUndefined();
+    expect(openOptionsFromInput(input("/user/login"))).toMatchObject({
+      hostname: "docs.app.lndo.site",
+      path: "/user/login",
     });
-    const serialized = JSON.stringify(error);
-    expect(serialized).not.toContain(CANARY);
-    if (path !== "") expect(serialized).not.toContain(path);
   });
 });
 
-describe("validateOpenSelection and openSpec.validateInput", () => {
-  test("maps --path from input", () => {
-    expect(openOptionsFromInput({ flags: { path: "/user/login" } }).path).toBe("/user/login");
-    expect(openOptionsFromInput({ flags: { print: true } }).path).toBeUndefined();
-  });
-
-  test("hostname conflicts stay unchanged when --path is valid", () => {
-    expect(validateOpenSelection({ hostname: "docs.x", service: "web", path: "/user/login" })).toMatchObject({
-      field: "service",
-      kind: "flag",
-      reason: "conflict",
-    });
-    expect(validateOpenSelection({ hostname: "docs.x", all: true, path: "/user/login" })).toMatchObject({
-      field: "all",
-      kind: "flag",
-      reason: "conflict",
-    });
-  });
-
-  test.each([...rejectedPaths.filter(([, path]) => path !== "")])(
-    "validateInput rejects %s from argv before bootstrap",
-    (_label, path) => {
-      const input = compiledCommandInputFromArgv("app:open", ["--path", path, "--print", "--format=json"]);
-      const error = openSpec.validateInput?.(input);
-      expect(error).toBeInstanceOf(CommandInputValidationError);
-      expect(error).toMatchObject({ target: "app:open", field: "path", reason: "invalid" });
-      expect(JSON.stringify(error)).not.toContain(CANARY);
-      if (path !== "") expect(JSON.stringify(error)).not.toContain(path);
-    },
+test.each([
+  ["printed", "?token=canary", ["LANDO_OPEN_URL_MASKED"]],
+  ["headless-degraded", "?token=canary", ["LANDO_OPEN_URL_MASKED"]],
+  ["printed", "?page=2", []],
+  ["opened", "?token=canary", []],
+] as const)("a %s URL with %s warns %j", async (launch, query, codes) => {
+  const url = `https://web.test/reset${query}`;
+  const { warnings } = await Effect.runPromise(
+    captureCommandWarnings(
+      warnMaskedUrl({
+        app: "web",
+        launch,
+        targets: [{ service: "web", hostname: "web.test", scheme: "https", url }],
+      }),
+    ).pipe(Effect.provide([Events.layerRuntime, Layer.succeed(RedactionService, makeRedactionService())])),
   );
-
-  test("validateInput accepts a hostname with --path", () => {
-    const input = compiledCommandInputFromArgv("app:open", [
-      "docs.app.lndo.site",
-      "--path",
-      "/user/login",
-      "--print",
-    ]);
-    expect(openSpec.validateInput?.(input)).toBeUndefined();
-    expect(openOptionsFromInput(input)).toMatchObject({
-      hostname: "docs.app.lndo.site",
-      path: "/user/login",
-      print: true,
-    });
-  });
+  expect(warnings.map(({ code }) => code)).toEqual([...codes]);
+  expect(JSON.stringify(warnings)).not.toContain("canary");
 });

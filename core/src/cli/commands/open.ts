@@ -1,6 +1,7 @@
 import { type ResolvedAppTarget, loadUserLandofile } from "@lando/engine/landofile/app-resolution";
 import { resolveAppliedStateTarget } from "@lando/engine/operations/applied-state-target";
 import { observedAppPlan, requireOwningEngine } from "@lando/engine/providers/app-placement";
+import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import { type HostProxyOpenerError, canOpenHost, openUrl } from "@lando/engine/services/host-opener";
 import { RedactionService } from "@lando/redaction/service";
 import type { InfoAppError } from "@lando/sdk/app";
@@ -9,11 +10,13 @@ import type {
   ComposeKeyRejectedError,
   EventError,
   LandofileLoadExpressionError,
+  OpenTargetUnresolvedError,
   ProxyError,
 } from "@lando/sdk/errors";
-import { HostProxyOpenUrlSchemeError, OpenTargetUnresolvedError } from "@lando/sdk/errors";
+import { HostProxyOpenUrlSchemeError } from "@lando/sdk/errors";
 import { PostOpenUrlEvent, PreOpenUrlEvent } from "@lando/sdk/events";
 import type { AppPlanBase, AppRef, StartedService } from "@lando/sdk/schema";
+import { REDACTED } from "@lando/sdk/secrets";
 import type { ProcessRunner } from "@lando/sdk/services";
 import {
   AppPlanner,
@@ -32,7 +35,7 @@ import { appendTerminalQr } from "../terminal-qr";
 import { collectOpenConnections } from "./open-connections";
 import { diagnoseBrowserRoute, diagnoseUnresolvedOpenTarget } from "./open-diagnosis";
 import { resolveHostnameTarget } from "./open-hostname";
-import { joinOpenUrlPath, validateOpenPath, validateOpenSelection } from "./open-input";
+import { joinOpenPath, validateOpenSelection } from "./open-input";
 import { type OpenTarget, OpenTargetSchema, resolveOpenTargets } from "./open-targets";
 import { countFooter } from "./panel-counts";
 
@@ -125,40 +128,6 @@ export const openForPlan = Effect.fnUntraced(function* (
   return yield* launchOpenTargets(plan, options, targets);
 });
 
-type LaunchRow = { readonly target: OpenTarget; readonly eventUrl: string };
-
-const applyOpenPath = (
-  plan: AppPlanBase,
-  options: OpenAppOptions,
-  targets: readonly OpenTarget[],
-):
-  | { readonly ok: true; readonly rows: readonly LaunchRow[] }
-  | { readonly ok: false; readonly error: OpenAppError } => {
-  if (options.path === undefined) {
-    return { ok: true, rows: targets.map((target) => ({ target, eventUrl: target.url })) };
-  }
-  const pathError = validateOpenPath(options.path);
-  if (pathError !== undefined) return { ok: false, error: pathError };
-  const rows: LaunchRow[] = [];
-  for (const target of targets) {
-    const url = joinOpenUrlPath(target.url, options.path);
-    if (url === undefined) {
-      return {
-        ok: false,
-        error: new OpenTargetUnresolvedError({
-          message: "lando open could not apply --path to the resolved URL.",
-          remediation:
-            "Pass a path that starts with a single / and stays on the same origin as the resolved URL.",
-          app: plan.name,
-          services: Object.values(plan.services).map(({ name }) => String(name)),
-        }),
-      };
-    }
-    rows.push({ target: { ...target, url }, eventUrl: target.url });
-  }
-  return { ok: true, rows };
-};
-
 const launchOpenTargets = Effect.fnUntraced(function* (
   plan: AppPlanBase,
   options: OpenAppOptions,
@@ -177,18 +146,18 @@ const launchOpenTargets = Effect.fnUntraced(function* (
     }
   }
 
-  const applied = applyOpenPath(plan, options, targets);
-  if (!applied.ok) return yield* Effect.fail(applied.error);
-  const launched = applied.rows.map(({ target }) => target);
+  const { path } = options;
+  const pageUrl = (url: string) => (path === undefined ? url : joinOpenPath(url, path));
+  const pages = targets.map((target) => ({ ...target, url: pageUrl(target.url) }));
 
   if (options.print === true || options.qr === true)
-    return { app: plan.name, targets: launched, launch: "printed" as const };
+    return { app: plan.name, targets: pages, launch: "printed" as const };
 
   const platform = options.platform ?? process.platform;
   const invocation = yield* CliInvocation;
   const env = options.env ?? invocation.env;
   if (!canOpenHost({ platform, env })) {
-    return { app: plan.name, targets: launched, launch: "headless-degraded" as const, note: HEADLESS_NOTE };
+    return { app: plan.name, targets: pages, launch: "headless-degraded" as const, note: HEADLESS_NOTE };
   }
 
   const explicitSelection = options.service !== undefined || options.hostname !== undefined;
@@ -196,21 +165,22 @@ const launchOpenTargets = Effect.fnUntraced(function* (
     options.json === true &&
     !(explicitSelection && (options.ttyPresent ?? invocation.io.stdoutIsTTY) === true)
   ) {
-    return { app: plan.name, targets: launched, launch: "printed" as const };
+    return { app: plan.name, targets: pages, launch: "printed" as const };
   }
 
   const events = yield* EventService;
   const redaction = yield* RedactionService;
   const redactor = yield* redaction.forProfile("secrets", { hostEnv: env });
   const ref = openAppRef(plan);
-  for (const { target, eventUrl } of applied.rows) {
-    const summary = redactor.redactString(eventUrl);
+  for (const { url } of targets) {
+    // Events carry the URL without --path, which may be a one-time login link.
+    const summary = redactor.redactString(url);
     yield* events.publish(PreOpenUrlEvent.make({ app: ref, url: summary, timestamp: openNow() }));
-    const openExit = yield* Effect.exit(openUrl(target.url, { platform }));
+    const openExit = yield* Effect.exit(openUrl(pageUrl(url), { platform }));
     yield* events.publish(PostOpenUrlEvent.make({ app: ref, url: summary, timestamp: openNow() }));
     if (Exit.isFailure(openExit)) return yield* Effect.failCause(openExit.cause);
   }
-  return { app: plan.name, targets: launched, launch: "opened" as const };
+  return { app: plan.name, targets: pages, launch: "opened" as const };
 });
 
 type OpenAppServices =
@@ -250,6 +220,34 @@ export const openApp = Effect.fn("OpenApp.open")(function* (
   return yield* openForPlan(plan, options, connections);
 });
 
+/** Output redaction can hide part of a printed URL, such as `?token=`, and leave a link that fails. */
+export const warnMaskedUrl = Effect.fnUntraced(function* ({ launch, targets }: OpenAppResult) {
+  if (launch === "opened") return;
+  const redaction = yield* RedactionService;
+  const redactor = yield* redaction.forProfile("secrets", { hostEnv: (yield* CliInvocation).env });
+  if (targets.every(({ url }) => redactor.redactString(url) === url)) return;
+  yield* publishCommandWarnings([
+    {
+      code: "LANDO_OPEN_URL_MASKED",
+      message: "The printed URL hides a value that looks like a secret, so the link does not work as shown.",
+      remediation:
+        "Let `lando open` launch your browser, which gets the full URL, or put the hidden value back after you copy the link.",
+    },
+  ]);
+});
+
+const appendQrCodes = (text: string, { targets }: OpenAppResult, ctx?: RenderContext): string =>
+  targets.reduce(
+    (output, { url }) =>
+      appendTerminalQr(output, {
+        url: url.includes(REDACTED) ? undefined : url,
+        isTTY: ctx?.isTTY === true,
+        ...(ctx?.format === undefined ? {} : { format: ctx.format }),
+        force: true,
+      }),
+    text,
+  );
+
 export const renderOpenAppResult = (
   result: OpenAppResult,
   ctx?: RenderContext,
@@ -281,17 +279,7 @@ export const renderOpenAppResult = (
       ctx,
     );
     const text = `${rendered}\n`;
-    if (options.qr !== true) return text;
-    return result.targets.reduce(
-      (output, target) =>
-        appendTerminalQr(output, {
-          url: target.url,
-          isTTY: ctx?.isTTY === true,
-          ...(ctx?.format === undefined ? {} : { format: ctx.format }),
-          force: true,
-        }),
-      text,
-    );
+    return options.qr === true ? appendQrCodes(text, result, ctx) : text;
   }
   if (result.targets.length === 0) return `${result.app}\n(no openable targets)\n`;
   const heading =
@@ -302,15 +290,5 @@ export const renderOpenAppResult = (
         : "Resolved:";
   const lines = result.targets.map((target) => `${target.service}\t${target.url}`);
   const text = `${[heading, ...lines].join("\n")}\n`;
-  if (options.qr !== true) return text;
-  return result.targets.reduce(
-    (output, target) =>
-      appendTerminalQr(output, {
-        url: target.url,
-        isTTY: ctx?.isTTY === true,
-        ...(ctx?.format === undefined ? {} : { format: ctx.format }),
-        force: true,
-      }),
-    text,
-  );
+  return options.qr === true ? appendQrCodes(text, result, ctx) : text;
 };

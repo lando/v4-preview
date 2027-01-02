@@ -5,94 +5,45 @@ import type { OpenAppOptions } from "./open";
 
 const isDomainName = Schema.is(DomainName);
 const isRouteHostname = Schema.is(RouteHostname);
-const QUERY_OR_FRAGMENT = /[?#]/u;
-const VALID_PERCENT = /%([0-9A-Fa-f]{2})/gu;
-
-const hasControlChar = (value: string): boolean => {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return true;
-  }
-  return false;
-};
-
-const invalidOpenPathError = (): CommandInputValidationError =>
-  new CommandInputValidationError({
-    target: "app:open",
-    field: "path",
-    kind: "flag",
-    reason: "invalid",
-    message: "lando open --path must start with / and stay under the resolved URL.",
-    remediation: "Pass a path that starts with a single / such as /user/login.",
-  });
-
-const pathnameOf = (path: string): string => {
-  const split = path.search(QUERY_OR_FRAGMENT);
-  return split === -1 ? path : path.slice(0, split);
-};
-
-const suffixOf = (path: string): string => {
-  const split = path.search(QUERY_OR_FRAGMENT);
-  return split === -1 ? "" : path.slice(split);
-};
-
-/** Decode well-formed `%HH` sequences and leave malformed escapes in place. */
-const decodeValidPercentSequences = (value: string): string =>
-  value.replace(VALID_PERCENT, (_match, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
-
-const matrixNameOf = (segment: string): string => {
-  const semicolon = segment.indexOf(";");
-  return semicolon === -1 ? segment : segment.slice(0, semicolon);
-};
-
-const isDotName = (name: string): boolean => name === "." || name === "..";
-
-const isDotSegment = (segment: string): boolean => {
-  const name = matrixNameOf(segment);
-  return isDotName(name) || isDotName(decodeValidPercentSequences(name));
-};
-
-export const validateOpenPath = (path: string): CommandInputValidationError | undefined => {
-  if (
-    path === "" ||
-    !path.startsWith("/") ||
-    path.startsWith("//") ||
-    hasControlChar(path) ||
-    path.includes("\\")
-  ) {
-    return invalidOpenPathError();
-  }
-  const pathname = pathnameOf(path);
-  for (const segment of pathname.split("/")) {
-    if (segment === "") continue;
-    if (isDotSegment(segment)) return invalidOpenPathError();
-    const decoded = decodeValidPercentSequences(segment);
-    if (hasControlChar(decoded) || decoded.includes("\\")) {
-      return invalidOpenPathError();
-    }
-  }
-};
-
+/** A control character or backslash, which URL parsers drop or read as `/`. */
+const UNSAFE_CHARACTER = /[\p{Cc}\\]/u;
+const ENCODED_UNSAFE_CHARACTER = /%(?:[01][0-9a-f]|7f|5c)/iu;
 /**
- * Append a validated `--path` under a resolved URL without using `new URL(path, base)`,
- * which drops a route prefix, treats `//host` and `/\\host` as a host, and lets dot
- * segments escape the prefix. Trailing slashes are trimmed from the base path only.
+ * A `.` or `..` segment as browsers, the router, and servers read one: the dots may be
+ * percent-encoded, Traefik ignores a `;` suffix, and nginx decodes `%2f` to a separator.
  */
-export const joinOpenUrlPath = (baseUrl: string, path: string): string | undefined => {
-  const base = URL.parse(baseUrl);
-  if (base === null) return undefined;
-  const joined = `${base.origin}${base.pathname.replace(/\/+$/u, "")}${pathnameOf(path)}${suffixOf(path)}`;
-  const result = URL.parse(joined);
-  if (result === null || result.origin !== base.origin) return undefined;
-  return joined;
+const DOT_SEGMENT = /(?:\/|%2f)(?:\.|%2e){1,2}(?=\/|%2f|;|$)/iu;
+
+const isOpenPath = (path: string): boolean => {
+  const [pathname = ""] = path.split(/[?#]/u, 1);
+  return (
+    /^\/(?!\/)/u.test(path) &&
+    !UNSAFE_CHARACTER.test(path) &&
+    !ENCODED_UNSAFE_CHARACTER.test(pathname) &&
+    !DOT_SEGMENT.test(pathname)
+  );
+};
+
+/** Append a validated `--path` to a resolved URL. `new URL(path, url)` would drop the route prefix. */
+export const joinOpenPath = (url: string, path: string): string => {
+  const { origin, pathname } = new URL(url);
+  // The parser trims trailing spaces, which would turn `/.. ` into a parent hop.
+  const suffix = path.replaceAll(" ", "%20");
+  return new URL(`${origin}${pathname.replace(/\/+$/u, "")}${suffix}`).href;
 };
 
 export const validateOpenSelection = (options: OpenAppOptions): CommandInputValidationError | undefined => {
-  if (options.path !== undefined) {
-    const pathError = validateOpenPath(options.path);
-    if (pathError !== undefined) return pathError;
+  const { hostname, path } = options;
+  if (path !== undefined && !isOpenPath(path)) {
+    return new CommandInputValidationError({
+      target: "app:open",
+      field: "path",
+      kind: "flag",
+      reason: "invalid",
+      message: "lando open --path must start with a single / and stay under the resolved URL.",
+      remediation: "Pass a path such as /user/login, without `.` or `..` segments or a backslash.",
+    });
   }
-  const { hostname } = options;
   if (hostname === undefined) return undefined;
   const conflict = options.service !== undefined ? "service" : options.all === true ? "all" : undefined;
   if (conflict !== undefined) {

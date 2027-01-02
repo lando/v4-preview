@@ -238,7 +238,8 @@ If you are looking for a public surface or policy:
 | Checkout-only Landofile writes (`app:config set` and `unset` with `--local`), layer precedence, and Git warnings | 07 + 08 | §7.2 + §7.8 + §8.2.1 |
 | App `set` and `unset` results: authored `changed` versus `effective` source, resets and absence, including dry runs and no-ops | 08 | §8.2.1 |
 | Lint after an app config write, its filters, cap, and time limit, and the `LANDO_CONFIG_LINT_FINDINGS` warning | 07 + 08 | §7.7.5 + §8.2.1 + §8.11.1 |
-| App and global config commands, write remediation for invalid key names and values, shell, Bun, open, and MCP commands | 08 | §8.2.1 + §8.2.6 |
+| App and global config commands, write remediation for invalid key names and values, shell, Bun, and MCP commands | 08 | §8.2.1 + §8.2.6 |
+| `app:open` selection, `[hostname]`, `--path`, and the `LANDO_OPEN_URL_MASKED` warning | 08 | §8.2.5 |
 | `LandoCommandSpec`, `ExecutableCommandFlagSpec.sensitive`/`ExecutableCommandArgSpec.sensitive`, command input, and command errors | 08 | §8.3 |
 | Invocation directory (`RuntimeCwd`), relative host path arguments, and scoped host execution | 03 + 08 + 11 | §3.4 + §8.3 + §10.7 |
 | Destructive policy, `CommandConfirmation`, destructive tooling tasks, and CLI-owned `--yes`/`-y` | 08 + 10 + 11 | §8.3.1 + §8.5.1 + §9.4 + §10.14 |

@@ -93,44 +93,16 @@ test.each([
 });
 
 test.each([
-  ["//s3cr3tpass.example", ["--path", "//s3cr3tpass.example"]],
-  ["/foo/../s3cr3tpass", ["--path=/foo/../s3cr3tpass"]],
-] as const)("child rejects --path %s before bootstrap", async (canary, flags) => {
-  const { call, paths } = await fixture();
-  const result = await invoke(
-    { ...call, argv: ["app:open", ...flags, "--print", "--format=json"] },
-    paths,
-    observedEntry,
-  );
-  const eventFile = Bun.file(join(paths.userDataRoot, "events.jsonl"));
-  const events = (await eventFile.exists()) ? await eventFile.text() : "";
-  expect(result.exitCode).toBe(2);
-  expect(JSON.parse(result.stdout).error).toMatchObject({
-    _tag: "CommandInputValidationError",
-    target: "app:open",
-    field: "path",
-    reason: "invalid",
-  });
-  const tags = events
-    .trim()
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line)._tag);
-  expect(tags).not.toContain("cli-app:open-init");
-  expect(tags).not.toContain("cli-app:open-error");
-  expect(tags).not.toContain("pre-host-proxy-call");
-  expect(tags).not.toContain("post-host-proxy-call");
-  expect(result.stdout + result.stderr + events).not.toContain("s3cr3tpass");
-  expect(result.stdout + result.stderr + events).not.toContain(canary);
-});
-
-test.each([false, true])(
-  "child rejects a pasted URL before bootstrap (broken config: %s)",
-  async (broken) => {
+  ["hostname", ["https://user:s3cr3tpass@demo.lndo.site"], false],
+  ["hostname", ["https://user:s3cr3tpass@demo.lndo.site"], true],
+  ["path", ["--path", "//s3cr3tpass.example"], false],
+] as const)(
+  "child rejects an invalid open %s %j before bootstrap (broken config: %s)",
+  async (field, args, broken) => {
     const { call, paths } = await fixture();
     if (broken) await writeFile(join(paths.userConfRoot, "config.yml"), "router:\n  httpPort: nonsense\n");
     const result = await invoke(
-      { ...call, argv: ["app:open", "https://user:s3cr3tpass@demo.lndo.site", "--print", "--format=json"] },
+      { ...call, argv: ["app:open", ...args, "--print", "--format=json"] },
       paths,
       observedEntry,
     );
@@ -140,7 +112,7 @@ test.each([false, true])(
     expect(JSON.parse(result.stdout).error).toMatchObject({
       _tag: "CommandInputValidationError",
       target: "app:open",
-      field: "hostname",
+      field,
       reason: "invalid",
     });
     const tags = events

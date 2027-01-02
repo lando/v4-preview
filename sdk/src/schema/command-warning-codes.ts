@@ -606,6 +606,13 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_OPEN_URL_MASKED: {
+    summary:
+      "`lando open` printed a URL with a value that looks like a secret hidden, so the link does not work as shown.",
+    remediation: "Let `lando open` launch your browser, which gets the full URL.",
+    context: {},
+    owner: "@lando/core",
+  },
   LANDO_OWNERSHIP_INVENTORY_UNREADABLE: {
     summary: "Lando could not read a provider's ownership inventory while listing apps.",
     remediation:
