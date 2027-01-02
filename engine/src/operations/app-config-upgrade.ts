@@ -15,7 +15,7 @@ import {
   neededEdits,
   shownChanges,
 } from "../config-upgrade/evaluate.ts";
-import { blocked, blockedHere, byHand, unwritable } from "../config-upgrade/refusal.ts";
+import { blocked, blockedHere, byHand, heldElsewhere, unwritable } from "../config-upgrade/refusal.ts";
 import { registeredConfigUpgrades } from "../config-upgrade/registry.ts";
 import {
   dismissConfigUpgrade,
@@ -75,7 +75,13 @@ const applyConfigUpgrade = Effect.fnUntraced(function* (
     filePath: file,
     changes: [],
   };
-  const needed = Effect.map(loadLandofile(root), ({ document }) => neededEdits(document, upgrade));
+  // Checked before the file is read: one Lando cannot edit must not get the steps for another file's value.
+  const needed = Effect.gen(function* () {
+    const landofile = yield* loadLandofile(root);
+    const edits = neededEdits(landofile.document, upgrade);
+    const [first, ...others] = edits.filter((edit) => heldElsewhere(target, landofile, edit));
+    return first === undefined ? edits : yield* blocked(upgrade.id, target, landofile, [first, ...others]);
+  });
   const outcome = yield* mutateConfig(appConfigStore(target), { dryRun }, (attempt) =>
     Effect.gen(function* () {
       // Validating the candidate reports the Landofile's own warnings again.

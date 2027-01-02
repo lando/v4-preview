@@ -292,13 +292,35 @@ services:
     );
   });
 
-  test("following the advice to use --local finishes the upgrade", async () => {
-    await write(web());
-    await write(old, ".lando.local.yml");
-    expect(await refused(unsetOld, { id: "example.old" })).toMatchObject({
-      remediation: expect.stringContaining("`lando app:config:upgrade example.old --local`"),
+  test.each([
+    { name: "the local file", base: web(), local: old, toLocal: true },
+    {
+      name: "the local file beside a templated Landofile",
+      base: `template: mustache\n${web()}`,
+      local: old,
+      toLocal: true,
+    },
+    {
+      name: "the local file beside a list-form environment",
+      base: web("    environment:\n      - B=1\n"),
+      local: old,
+      toLocal: true,
+    },
+    {
+      name: ".lando.yml beside a templated local file",
+      base: web(environment('OLD: "1"')),
+      local: "template: mustache\nservices:\n  web:\n    environment:\n      B: '1'\n",
+      toLocal: false,
+    },
+  ])("the command it suggests works when the value is in $name", async ({ base, local, toLocal }) => {
+    await write(base);
+    await write(local, ".lando.local.yml");
+    const suggested = `\`lando app:config:upgrade example.old${toLocal ? " --local" : ""}\` to write ${file(toLocal ? ".lando.local.yml" : ".lando.yml")}`;
+    expect(await refused(unsetOld, { id: "example.old", local: !toLocal })).toMatchObject({
+      _tag: "ConfigUpgradeBlockedError",
+      remediation: expect.stringContaining(suggested),
     });
-    expect(await run(unsetOld, { id: "example.old", local: true })).toMatchObject({ changed: true });
+    expect(await run(unsetOld, { id: "example.old", local: toLocal })).toMatchObject({ changed: true });
     expect(await list(unsetOld)).toEqual([]);
   });
 

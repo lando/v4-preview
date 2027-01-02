@@ -66,7 +66,17 @@ const decidingOrigin = (landofile: LoadScopedLandofile, path: ValidationIssuePat
 const upgradeCommand = (id: string, { local }: AppConfigTarget) =>
   `lando app:config:upgrade ${id}${local ? " --local" : ""}`;
 
-/** Every edit was made in the candidate, but the Landofile still has `remaining` to settle. */
+/** Whether `edit` removes a value that `target` does not hold, so no change there can settle it. */
+export const heldElsewhere = (
+  { file, typescriptFile }: AppConfigTarget,
+  landofile: LoadScopedLandofile,
+  { op, path }: NeededEdit,
+) => {
+  const holder = op === "unset" ? decidingOrigin(landofile, path)?.file : undefined;
+  return holder !== undefined && holder !== file && holder !== typescriptFile;
+};
+
+/** Changing `target` leaves the Landofile with `remaining` to settle. */
 export const blocked = (
   id: string,
   target: AppConfigTarget,
