@@ -594,16 +594,20 @@ export const uninitializedWorkspaceContent = (host: InertGitHost, pin: GitWorktr
     }),
   );
 
-/** The hidden folders that a removal or a creation left beside a workspace's path. */
+/** Where a removal and a creation can leave a hidden folder beside a workspace's path. */
+export const hiddenWorkspacePaths = (location: WorkspaceLocation) => ({
+  removal: removalFolder(location),
+  disposable: unfinishedFolder(location),
+});
+
+/** Which of a workspace's hidden folders are there. */
 export const hiddenWorkspaceFolders = Effect.fnUntraced(function* (location: WorkspaceLocation) {
   const exists = (path: string) =>
     gitFs(() => optionalStat(path), "Could not check the workspace's hidden folders.").pipe(
       Effect.map((info) => info !== undefined),
     );
-  return {
-    removal: yield* exists(removalFolder(location)),
-    disposable: yield* exists(unfinishedFolder(location)),
-  };
+  const { removal, disposable } = hiddenWorkspacePaths(location);
+  return { removal: yield* exists(removal), disposable: yield* exists(disposable) };
 });
 
 /**

@@ -1,5 +1,5 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { cp, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createConfigFingerprint } from "@lando/container-runtime/create-fingerprint";
 import * as DataMoverLive from "@lando/data-mover/service";
@@ -245,20 +245,6 @@ test.each([
     },
   ),
 );
-
-test("limits hold when the folder for workspaces links elsewhere", () =>
-  withWorkspace(
-    {
-      beforeCreate: async ({ parent, projectRoot }) => {
-        await mkdir(join(parent, "elsewhere"));
-        await symlink(join(parent, "elsewhere"), `${projectRoot}.workspaces`, "junction");
-      },
-    },
-    async (fixture, { folder }) => {
-      expect(folder).toStartWith(join(fixture.parent, "elsewhere"));
-      expect(allResources(await plan(fixture, folder))).toEqual({ web: limited });
-    },
-  ));
 
 test("another folder at the workspace's path, and a copy elsewhere, are ordinary projects", () =>
   withWorkspace({}, async (fixture, { folder }) => {

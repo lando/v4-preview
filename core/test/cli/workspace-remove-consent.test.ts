@@ -7,7 +7,7 @@ import { confirmWorkspaceRemoval } from "../../src/cli/commands/apps-workspace-r
 import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
 import { makeTestInteractionService } from "../../src/testing/interaction.ts";
 
-const folder = AbsolutePath.make("/home/me/shop.workspaces/fix-cart-3f2a9c1e");
+const folder = AbsolutePath.make("/home/me/shop.fix-cart-3f2a9c1e");
 const plain: RemovalPreview = {
   name: "fix-cart",
   folder,

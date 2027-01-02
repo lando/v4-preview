@@ -1,6 +1,6 @@
 import type { GitRepositoryError } from "@lando/git/repository-error";
 import { publishPrivateCopy } from "@lando/managed-file/publish";
-import { WorkspaceExportError } from "@lando/sdk/errors";
+import { type StateStoreError, WorkspaceExportError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 
 interface PatchOutput {
@@ -8,7 +8,7 @@ interface PatchOutput {
   readonly source: string;
   readonly sha256: string;
   readonly bytes: number;
-  readonly recheck: Effect.Effect<void, GitRepositoryError | WorkspaceExportError>;
+  readonly recheck: Effect.Effect<void, GitRepositoryError | StateStoreError | WorkspaceExportError>;
 }
 
 const unsafe = () =>

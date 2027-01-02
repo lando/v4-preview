@@ -1,6 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { access, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { basename, join, sep } from "node:path";
+import { join } from "node:path";
 import {
   buildCommandResultEnvelope,
   failureOutcomeFromCause,
@@ -42,6 +42,12 @@ const commitProject = async (fixture: LocalFixture) => {
 
 const locationOf = (fixture: LocalFixture) =>
   Effect.runPromise(fixture.provide(whereAmI(fixture.projectRoot)));
+
+/** Everything beside the project that begins with its name. */
+const workspaceFolders = async ({ parent, projectRoot }: LocalFixture) =>
+  (await readdir(parent))
+    .map((name) => join(parent, name))
+    .filter((path) => path.startsWith(`${projectRoot}.`));
 
 const workspacesOf = (fixture: LocalFixture, location: Awaited<ReturnType<typeof locationOf>>) =>
   Effect.runPromise(fixture.provide(openLocalWorkspaces(location)));
@@ -312,7 +318,7 @@ test("a retry recovers the published checkout at its stored commit even after th
       directory: folder,
     });
     expect(fixture.git(folder, "rev-parse", "HEAD")).toBe(commit);
-    expect(await readdir(`${fixture.projectRoot}.workspaces`)).toEqual([basename(folder)]);
+    expect(await workspaceFolders(fixture)).toEqual([folder]);
   }));
 
 const interruptPublishedCheckout = async (fixture: LocalFixture): Promise<string> => {
@@ -328,7 +334,7 @@ const interruptPublishedCheckout = async (fixture: LocalFixture): Promise<string
             run: (options) => {
               // The first Git command in the final checkout runs after publication and before the pin is saved.
               const root = options.env?.GIT_WORK_TREE;
-              return root?.startsWith(`${fixture.projectRoot}.workspaces${sep}`) === true
+              return root?.startsWith(`${fixture.projectRoot}.`) === true
                 ? Deferred.succeed(published, root).pipe(Effect.andThen(Effect.never))
                 : runner.run(options);
             },
@@ -391,8 +397,7 @@ test("a failed activation with live containers retains the owner error and expos
         Effect.exit(fixture.provide(workspaces.create({ name: fixture.workspaceName, ...smallClaim }))),
       );
       if (!Exit.isFailure(created)) throw new Error("Create succeeded without a complete activation.");
-      const parent = `${fixture.projectRoot}.workspaces`;
-      const [folder] = await readdir(parent);
+      const [folder] = await workspaceFolders(fixture);
       if (folder === undefined) throw new Error("Expected a published checkout.");
       const response = await Effect.runPromise(
         buildCommandResultEnvelope({
@@ -414,7 +419,7 @@ test("a failed activation with live containers retains the owner error and expos
               delivery: "unfinished",
               workspace: {
                 state: "partial",
-                directory: join(parent, folder),
+                directory: folder,
                 claim: { enforcement: "pending" },
               },
               next: [
@@ -474,7 +479,7 @@ test.each(["absent", "running"] as const)(
           workspace: { state: "running", generation: 1, directory: folder },
         });
         await access(folder);
-        expect(await readdir(`${fixture.projectRoot}.workspaces`)).toHaveLength(1);
+        expect(await workspaceFolders(fixture)).toEqual([folder]);
       },
     );
   },

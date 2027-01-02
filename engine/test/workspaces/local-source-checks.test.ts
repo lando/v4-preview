@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { access, chmod, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { access, chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join, parse } from "node:path";
 import { GitRepositoryError } from "@lando/git/repository-error";
 import {
   CommandInputValidationError,
@@ -10,14 +10,20 @@ import {
 } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { checkWorkspaceSource, validateWorkspaceName } from "../../src/workspaces/local/source-checks.ts";
+import { workspaceFolder } from "../../src/workspaces/folder.ts";
+import {
+  checkWorkspaceSource,
+  requireRoomBeside,
+  validateWorkspaceName,
+} from "../../src/workspaces/local/source-checks.ts";
 import { type LocalFixture, withLocalFixture } from "./local-adapters-fixture.ts";
 
-const check = (fixture: LocalFixture, overrides: { ref?: string } = {}) =>
+const check = (fixture: LocalFixture, overrides: { ref?: string; name?: string } = {}) =>
   fixture.provide(
     checkWorkspaceSource({
       host: fixture.host,
       root: AbsolutePath.make(fixture.projectRoot),
+      name: overrides.name ?? fixture.workspaceName,
       ...(overrides.ref === undefined ? {} : { ref: overrides.ref }),
     }),
   );
@@ -182,9 +188,6 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
           remediation: expect.stringContaining(fixture.parent),
         });
         expect(fixture.planCalls).toHaveLength(before);
-        await expect(access(`${fixture.projectRoot}.workspaces`)).rejects.toMatchObject({
-          code: "ENOENT",
-        });
         await expect(access(fixture.workspaceRoot)).rejects.toMatchObject({ code: "ENOENT" });
       } finally {
         await chmod(fixture.parent, 0o755);
@@ -233,39 +236,43 @@ test("a repository without commits fails as commit-missing rather than uncommitt
     expect(failure.message).not.toContain("uncommitted changes");
   }));
 
-test("refuses a file in the workspace destination before reading the project plan", () =>
-  withLocalFixture({}, async (fixture) => {
-    const path = `${fixture.projectRoot}.workspaces`;
-    await writeFile(path, "keep me");
-    const before = fixture.planCalls.length;
-    const failure = await Effect.runPromise(Effect.flip(check(fixture)));
-    expect(failure).toBeInstanceOf(GitRepositoryError);
-    expect(failure).toMatchObject({ paths: [path], remediation: expect.stringContaining("Move") });
-    expect(fixture.planCalls).toHaveLength(before);
-    expect(await readFile(path, "utf8")).toBe("keep me");
-  }));
-
-test("accepts a workspace destination that links to a folder elsewhere", () =>
-  withLocalFixture({}, async (fixture) => {
-    const elsewhere = `${fixture.projectRoot}-elsewhere`;
-    await mkdir(elsewhere);
-    await symlink(elsewhere, `${fixture.projectRoot}.workspaces`, "junction");
-    expect(await Effect.runPromise(check(fixture))).toEqual({ commit: fixture.commit });
-  }));
-
 test.each([
-  ["a folder that is gone", (fixture: LocalFixture) => join(fixture.parent, "gone"), /doesn't lead/u],
-  ["itself", (fixture: LocalFixture) => `${fixture.projectRoot}.workspaces`, /doesn't lead/u],
-  ["the project itself", (fixture: LocalFixture) => fixture.projectRoot, /link into the project/u],
-] as const)("refuses a workspace destination that links to %s", (_name, target, message) =>
-  withLocalFixture({}, async (fixture) => {
-    const folder = `${fixture.projectRoot}.workspaces`;
-    await symlink(target(fixture), folder, "junction");
-    const before = fixture.planCalls.length;
-    const failure = await Effect.runPromise(Effect.flip(check(fixture)));
-    expect(failure).toBeInstanceOf(GitRepositoryError);
-    expect(failure).toMatchObject({ reason: "git-failed", message: expect.stringMatching(message) });
-    expect(failure.message).toContain(folder);
-    expect(fixture.planCalls).toHaveLength(before);
-  }),
+  ["é".repeat(110), 16],
+  ["p".repeat(235), 1],
+] as const)(
+  "leaves room in the folder's name for what Lando can add to it, beside %s",
+  (projectFolder, most) =>
+    withLocalFixture({ projectFolder }, async (fixture) => {
+      const before = fixture.planCalls.length;
+      const failure = await Effect.runPromise(Effect.flip(check(fixture, { name: "n".repeat(most + 1) })));
+      expect(failure).toBeInstanceOf(GitRepositoryError);
+      expect(failure).toMatchObject({
+        paths: [fixture.projectRoot],
+        remediation: expect.stringContaining(`at most ${most} characters`),
+      });
+      expect(fixture.planCalls).toHaveLength(before);
+
+      const name = "n".repeat(most);
+      expect(await Effect.runPromise(check(fixture, { name }))).toEqual({ commit: fixture.commit });
+      await mkdir(`${workspaceFolder(fixture.projectRoot, name, fixture.workspaceId)}.saved-99`);
+    }),
 );
+
+test("asks for another project folder when no workspace name is short enough", () =>
+  withLocalFixture({ projectFolder: "p".repeat(236) }, async (fixture) => {
+    const failure = await Effect.runPromise(Effect.flip(check(fixture, { name: "n" })));
+    expect(failure).toMatchObject({
+      _tag: "GitRepositoryError",
+      remediation: `Give ${fixture.projectRoot} a shorter name, then create the workspace again.`,
+    });
+  }));
+
+test("refuses a project that is the root of a file system", async () => {
+  const { root } = parse(import.meta.dir);
+  const failure = await Effect.runPromise(Effect.flip(requireRoomBeside(root, "probe")));
+  expect(failure).toBeInstanceOf(GitRepositoryError);
+  expect(failure).toMatchObject({
+    message: expect.stringContaining(`${root} is the root of a file system`),
+    paths: [root],
+  });
+});

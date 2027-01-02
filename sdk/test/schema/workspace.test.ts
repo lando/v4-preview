@@ -89,7 +89,7 @@ test("a removal always says what it deleted and what it kept", () => {
   const kept = [
     { name: "refs/stash", commit: "b".repeat(40), ref: "refs/lando/workspaces/spike-01jd8z4k.b" },
   ];
-  const removed = ["/tmp/shop.workspaces/spike-01jd8z4k", "volume shop_database"];
+  const removed = ["/tmp/shop.spike-01jd8z4k", "volume shop_database"];
   expect(accepts({ workspaceId, kept, removed })).toBe(true);
   expect(accepts({ workspaceId, kept, removed, snapshots: { snapshots: 3, checkpoints: "unknown" } })).toBe(
     true,

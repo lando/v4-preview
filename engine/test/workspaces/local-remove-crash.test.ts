@@ -1,6 +1,6 @@
 import { expect, onTestFinished, setDefaultTimeout, test } from "bun:test";
-import { exists, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { exists, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { Effect } from "effect";
 import { openLocalWorkspaceReads, openLocalWorkspaces, whereAmI } from "../../src/workspaces/local.ts";
 import { type LocalFixture, withLocalFixture } from "./local-adapters-fixture.ts";
@@ -21,6 +21,10 @@ const hidden = (folder: string, identity: string) =>
     dirname(folder),
     `.lando-${new Bun.CryptoHasher("sha256").update(identity).digest("hex").slice(0, 12)}`,
   );
+
+/** What is left beside the project of a workspace, under its own name or a hidden one. */
+const beside = async (folder: string) =>
+  (await readdir(dirname(folder))).filter((name) => name.startsWith(".lando-") || name === basename(folder));
 
 const crashes: Readonly<Record<string, Crash>> = {
   "before the first bundle": { point: { git: "bundle" } },
@@ -155,7 +159,7 @@ for (const end of ["die", "finish"] as const)
           expect(result.receipt).toMatchObject({ method: "remove", delivery: "settled" });
           expect(result.receipt?.requestId).not.toBe(Object(second).context.receipt.requestId);
           expect(await row()).toBeUndefined();
-          expect(await exists(dirname(folder))).toBe(false);
+          expect(await beside(folder)).toEqual([]);
           expect(git(projectRoot, "rev-parse", ref)).toBe(head);
           await createAgain(next);
         },
@@ -188,7 +192,7 @@ for (const [name, { point, leaves }] of Object.entries(crashes))
           expect(await row()).toBeUndefined();
           expect(next.appliedPlans).toEqual([]);
           expect(next.volumes.size).toBe(0);
-          expect(await exists(dirname(folder))).toBe(false);
+          expect(await beside(folder)).toEqual([]);
           expect(git(projectRoot, "rev-parse", ref)).toBe(head);
           git(projectRoot, "cat-file", "-e", `${side}^{commit}`);
           expect(git(projectRoot, "for-each-ref", "--contains", side, "--format=%(refname)")).toBe(

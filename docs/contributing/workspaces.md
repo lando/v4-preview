@@ -38,6 +38,17 @@ Actions marked `on: "target"` are for a person at the host: display them, never 
 
 A denied quote is `refused` with its denial code and no capacity figures; `budget-unknown` includes only known figures; `unreachable` means no answer.
 
+## Leave the project's neighbors alone
+
+A workspace's folder sits beside its project: `/x/shop.probe-97ca1eb2` for workspace `probe` of `/x/shop`. Because both have the same parent, `../shared` in a Landofile, a Composer path repository, or an npm `file:` link reaches `/x/shared` from either one.
+
+Everything else in `/x` belongs to the person. Before you add code that writes or deletes there, check that it touches only one of these:
+
+- The folder in the workspace's `checkout.root`. If its checkout was never recorded, use `workspaceFolder()` and require the creation token in the folder's `.git`.
+- The two hidden folders from `hiddenWorkspacePaths()`, which a create or removal can leave behind. Their names, `.lando-` and 12 hex digits, come from the workspace's ID.
+
+Never sweep the parent folder by name. `hasWorkspaceFolderName()` only tells you when `target.json` is worth reading. A matching name doesn't prove that a folder is a workspace.
+
 ## Ask only about what the project hasn't approved
 
 A local workspace can use the host access that its project's configuration used when the workspace was created, such as an outside mount, a secret file, or the SSH agent, whenever that access is approved for the project. Lando applies this wherever it looks up a saved approval for the folder, so `lando start`, tooling, and one-off containers there get the same answer as `workspace:start`. An adapter has nothing to copy or confirm.

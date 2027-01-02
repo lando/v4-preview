@@ -153,7 +153,7 @@ const scene = async (
 ) => {
   const base = await realpath(await mkdtemp(join(tmpdir(), "lando-workspace-root-")));
   onTestFinished(() => rm(base, { recursive: true, force: true }));
-  const root = AbsolutePath.make(join(base, "shop.workspaces", "fix-cart"));
+  const root = AbsolutePath.make(join(base, "code", "shop.fix-cart-3f2a9c1e"));
   await mkdir(root, { recursive: true });
   await writeFile(
     join(root, ".lando.yml"),

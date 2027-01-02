@@ -499,6 +499,7 @@ export const createWorkspace = (
       const { commit } = yield* checkWorkspaceSource({
         host,
         root: AbsolutePath.make(projectRoot),
+        name,
         ...(inputs.ref === undefined ? {} : { ref: inputs.ref }),
       });
       const mutation: Extract<LocalMutation, { readonly method: "create" }> = {

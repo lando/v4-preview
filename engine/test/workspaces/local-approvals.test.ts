@@ -1,6 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { cp, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { join } from "node:path";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { ProcessRunner, StateStore } from "@lando/sdk/services";
@@ -374,7 +374,7 @@ test.each(["readable", "broken", "replaced"] as const)(
                 ...runner,
                 run: (options) =>
                   // The first Git command in the final checkout runs before the pin is saved.
-                  options.env?.GIT_WORK_TREE?.startsWith(`${fixture.projectRoot}.workspaces${sep}`) === true
+                  options.env?.GIT_WORK_TREE?.startsWith(`${fixture.projectRoot}.`) === true
                     ? Deferred.succeed(published, undefined).pipe(Effect.andThen(Effect.never))
                     : runner.run(options),
               }),

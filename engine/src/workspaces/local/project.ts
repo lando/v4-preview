@@ -50,12 +50,6 @@ const notMainWorktree = () =>
     "Run this command from a project's main Git checkout.",
   );
 
-/** The workspaces folder may be a link, and the pin that records the physical path is not saved yet. */
-const unpinnedRoot = ({ repository, name, id }: TargetWorkspace) => {
-  const folder = workspaceFolder(repository.root, name, id);
-  return Effect.tryPromise(() => realpath(folder)).pipe(Effect.orElseSucceed(() => folder));
-};
-
 export const whereAmI = Effect.fnUntraced(function* (
   cwd: string,
   options?: { readonly host?: InertGitHost },
@@ -70,7 +64,7 @@ export const whereAmI = Effect.fnUntraced(function* (
   const state = yield* bucket.get;
   // Only Lando's own record decides this: containers can write every `.git` inside a workspace folder.
   for (const row of state?.workspaces ?? []) {
-    const checkoutRoot = row.checkout?.root ?? (yield* unpinnedRoot(row));
+    const checkoutRoot = row.checkout?.root ?? workspaceFolder(row.repository.root, row.name, row.id);
     if (isPathWithin(checkoutRoot, physical))
       return {
         kind: "workspace",

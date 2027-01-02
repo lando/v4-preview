@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { access, chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { GitRepositoryError } from "@lando/git/repository-error";
 import {
@@ -35,7 +35,7 @@ test("checks out the project plan into a clean, private, ignored workspace repos
     expect(completed.checkout.root).toBe(fixture.workspaceRoot);
     expect(completed.checkout.gitDir).toBe(join(fixture.workspaceRoot, ".git"));
     expect(await absent(fixture.workspaceRoot)).toBe("present");
-    expect(dirname(fixture.workspaceRoot)).toBe(`${fixture.projectRoot}.workspaces`);
+    expect(dirname(fixture.workspaceRoot)).toBe(dirname(fixture.projectRoot));
     expect(fixture.git(fixture.workspaceRoot, "symbolic-ref", "--short", "HEAD")).toBe(fixture.workspaceName);
     expect(fixture.git(fixture.workspaceRoot, "rev-parse", "HEAD")).toBe(fixture.commit);
     expect(fixture.git(fixture.workspaceRoot, "status", "--porcelain")).toBe("");
@@ -97,18 +97,6 @@ test("refuses a foreign folder at the workspace path and leaves it alone", () =>
     });
     expect(failure.message).toContain(fixture.workspaceRoot);
     expect(await readFile(join(fixture.workspaceRoot, "mine"), "utf8")).toBe("keep\n");
-  }));
-
-test("a workspaces folder that now links into the project is not called a folder in the way", () =>
-  withLocalFixture({}, async (fixture) => {
-    const folder = `${fixture.projectRoot}.workspaces`;
-    await symlink(fixture.projectRoot, folder, "junction");
-    const failure = await Effect.runPromise(
-      Effect.flip(fixture.provide(performCheckout(fixture.host, fixture.checkoutCommand()))),
-    );
-    expect(failure).toBeInstanceOf(GitRepositoryError);
-    expect(failure.message).toContain(`${folder} is a link into the project`);
-    expect(fixture.git(fixture.projectRoot, "status", "--porcelain")).toBe("");
   }));
 
 test("shows a Git failure from checkout as the Git error and leaves no folder", () =>
@@ -184,7 +172,7 @@ test("passes a missing project approval through with its own remediation and nev
   }));
 
 test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
-  "maps a failed workspace parent mkdir to git-failed naming the folder",
+  "a parent folder that became read-only is a Git failure that names it",
   () =>
     withLocalFixture({}, async (fixture) => {
       await chmod(fixture.parent, 0o555);
@@ -195,7 +183,7 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
         expect(failure).toBeInstanceOf(GitRepositoryError);
         expect(failure).toMatchObject({
           reason: "git-failed",
-          message: expect.stringContaining(`${fixture.projectRoot}.workspaces`),
+          paths: expect.arrayContaining([expect.stringContaining(fixture.parent)]),
         });
       } finally {
         await chmod(fixture.parent, 0o755);
