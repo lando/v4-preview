@@ -88,7 +88,7 @@ When a service sets `cap_add: [ALL]`, the question shows its `cap_drop` too, and
 
 Settings that only take power away from a service need no approval: `cap_drop`, `security_opt: ["no-new-privileges:true"]`, and `read_only`. You can drop everything and give back what the service needs, such as `cap_drop: [ALL]` with `cap_add: [CHOWN, SETUID, SETGID]`: `cap_add` asks only about powers that a container doesn't have by default in both Docker and Podman.
 
-Neither do settings that stay inside the app: files and folders in the project, named volumes, networks, ports, routes, resource limits, labels, `sysctls`, and `group_add`. A file you name yourself on the command line, such as `lando db:import ../dump.sql`, needs none either.
+Neither do settings that stay inside the app: files and folders in the project, named volumes, networks, ports, routes, `pages`, resource limits, labels, `sysctls`, and `group_add`. A file you name yourself on the command line, such as `lando db:import ../dump.sql`, needs none either.
 
 An unset environment variable doesn't ask. Neither do common settings such as `USER`, `HOME`, `LANG`, and `CI`, or values read from the project's own `.env` or other in-project files. Lando covers host-only tasks and steps with the approval to run them on your computer, not with separate variable approvals.
 
@@ -186,6 +186,12 @@ lando app:trust revoke
       <Run command="lando start" />
       <Verify event="post-start" />
     </Step>
+    <Hidden reason="Naming a page stays inside the app, so it never asks again">
+      <Step name="name-a-page">
+        <Run command="lando app:config:set pages.admin admin/" />
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"command\":\"app:start\"[\\s\\S]*\"ok\":true" } }} />
+      </Step>
+    </Hidden>
     <Hidden reason="The list of approved projects and revoking both work as the page says">
       <Step name="list-and-revoke">
         <Verify command="lando app:trust list --format=json" expect={{ stdout: { regex: "\"action\":\\s*\"list\"[\\s\\S]*shop\"" } }} />
