@@ -517,6 +517,20 @@ export const InfoAppliedStateIssue = Schema.Union([
 });
 export type InfoAppliedStateIssue = typeof InfoAppliedStateIssue.Type;
 
+export const InfoAppPage = Schema.Struct({
+  name: Schema.String.annotate({ description: "Name `lando open <name>` takes." }),
+  service: Schema.optionalKey(Schema.String).annotate({
+    description: "Service the page names. Omitted when the page follows what `lando open` opens.",
+  }),
+  path: Schema.String.annotate({
+    description: "Path of the page under its URL, as written in the Landofile; empty for the front page.",
+  }),
+  url: Schema.optionalKey(Schema.String).annotate({
+    description: "URL `lando open <name>` opens now. Omitted when nothing is serving the page.",
+  }),
+}).annotate({ description: "A page named under `pages:` in the Landofile." });
+export type InfoAppPage = typeof InfoAppPage.Type;
+
 export const InfoAppResult = Schema.Struct({
   app: Schema.String.annotate({ description: "Name of the inspected app." }),
   dataName: Schema.optionalKey(Schema.String).annotate({
@@ -525,6 +539,10 @@ export const InfoAppResult = Schema.Struct({
   }),
   services: Schema.Array(ServiceInfo).annotate({
     description: "Observed service status, endpoints, and connection metadata.",
+  }),
+  pages: Schema.optionalKey(Schema.Array(InfoAppPage)).annotate({
+    description:
+      "Pages the Landofile names, in the order written. With a service selection, only the pages of those services. Omitted when there are none or the Landofile does not load.",
   }),
   agentEnv: Schema.optionalKey(InfoAppAgentEnv).annotate({
     description: "Agent environment forwarding details, when configured.",

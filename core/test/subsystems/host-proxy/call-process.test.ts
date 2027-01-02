@@ -93,8 +93,8 @@ test.each([
 });
 
 test.each([
-  ["hostname", ["https://user:s3cr3tpass@demo.lndo.site"], false],
-  ["hostname", ["https://user:s3cr3tpass@demo.lndo.site"], true],
+  ["target", ["https://user:s3cr3tpass@demo.lndo.site"], false],
+  ["target", ["https://user:s3cr3tpass@demo.lndo.site"], true],
   ["path", ["--path", "https://x.test/?t=s3cr3tpass"], false],
 ] as const)(
   "child rejects an invalid open %s %j before bootstrap (broken config: %s)",

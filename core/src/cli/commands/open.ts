@@ -1,5 +1,16 @@
-import { type ResolvedAppTarget, loadUserLandofile } from "@lando/engine/landofile/app-resolution";
+import {
+  type ResolvedAppTarget,
+  loadUserLandofile,
+  loadUserLandofileAt,
+} from "@lando/engine/landofile/app-resolution";
 import { resolveAppliedStateTarget } from "@lando/engine/operations/applied-state-target";
+import {
+  type OpenTarget,
+  OpenTargetSchema,
+  joinOpenPath,
+  resolveOpenTargets,
+} from "@lando/engine/operations/open-targets";
+import { type AppPage, appPages } from "@lando/engine/operations/pages";
 import { observedAppPlan, requireOwningEngine } from "@lando/engine/providers/app-placement";
 import {
   type HostProxyOpenerError,
@@ -20,7 +31,7 @@ import type {
 } from "@lando/sdk/errors";
 import { HostProxyOpenUrlSchemeError } from "@lando/sdk/errors";
 import { PostOpenUrlEvent, PreOpenUrlEvent } from "@lando/sdk/events";
-import type { AppPlanBase, AppRef, StartedService } from "@lando/sdk/schema";
+import { type AppPlanBase, type AppRef, type StartedService, isPageName } from "@lando/sdk/schema";
 import { REDACTED } from "@lando/sdk/secrets";
 import type { ProcessRunner } from "@lando/sdk/services";
 import {
@@ -40,12 +51,8 @@ import { appendTerminalQr } from "../terminal-qr";
 import { collectOpenConnections } from "./open-connections";
 import { diagnoseBrowserRoute, diagnoseUnresolvedOpenTarget } from "./open-diagnosis";
 import { resolveHostnameTarget } from "./open-hostname";
-import { joinOpenPath, maskedOpenPath, validateOpenSelection } from "./open-input";
-import { type OpenTarget, OpenTargetSchema, resolveOpenTargets } from "./open-targets";
+import { maskedOpenPath, pagePathConflict, validateOpenSelection } from "./open-input";
 import { countFooter } from "./panel-counts";
-
-export type { OpenTarget } from "./open-targets";
-export { resolveOpenTargets } from "./open-targets";
 
 export const OpenLaunchOutcome = Schema.Literals(["opened", "printed", "headless-degraded"]);
 export type OpenLaunchOutcome = typeof OpenLaunchOutcome.Type;
@@ -70,7 +77,8 @@ export const isOpenableScheme = (url: string): boolean => {
 
 export interface OpenAppOptions {
   readonly service?: string;
-  readonly hostname?: string;
+  /** A page the Landofile names, or a hostname one of the app's routes serves. */
+  readonly target?: string;
   readonly path?: string;
   readonly all?: boolean;
   readonly print?: boolean;
@@ -84,11 +92,11 @@ export interface OpenAppOptions {
 export const openOptionsFromInput = (input: unknown): OpenAppOptions => {
   const flags = specFlagsOf(input);
   const service = stringFlag(flags, "service");
-  const hostname = stringFlag(specArgsOf(input), "hostname");
+  const target = stringFlag(specArgsOf(input), "target");
   const path = stringFlag(flags, "path");
   return {
     ...(service === undefined ? {} : { service }),
-    ...(hostname === undefined ? {} : { hostname }),
+    ...(target === undefined ? {} : { target }),
     ...(path === undefined ? {} : { path }),
     ...(typeof flags.all === "boolean" ? { all: flags.all } : {}),
     ...(typeof flags.print === "boolean" ? { print: flags.print } : {}),
@@ -118,10 +126,11 @@ export const openForPlan = Effect.fnUntraced(function* (
   plan: AppPlanBase,
   options: OpenAppOptions,
   connections: readonly StartedService[],
+  page?: AppPage,
 ): Effect.fn.Return<OpenAppResult, OpenAppError, ProcessRunner | EventService | RedactionService> {
   const selected = resolveOpenTargets(plan, options, connections);
   if (selected.length === 0)
-    return yield* Effect.fail(diagnoseUnresolvedOpenTarget(plan, options, connections));
+    return yield* Effect.fail(diagnoseUnresolvedOpenTarget(plan, options, connections, page));
 
   const targets: OpenTarget[] = [];
   for (const { routePath, ...target } of selected) {
@@ -166,7 +175,7 @@ const launchOpenTargets = Effect.fnUntraced(function* (
     return { app: plan.name, targets: pages, launch: "headless-degraded" as const, note: HEADLESS_NOTE };
   }
 
-  const explicitSelection = options.service !== undefined || options.hostname !== undefined;
+  const explicitSelection = options.service !== undefined || options.target !== undefined;
   if (
     options.json === true &&
     !(explicitSelection && (options.ttyPresent ?? invocation.io.stdoutIsTTY) === true)
@@ -180,7 +189,7 @@ const launchOpenTargets = Effect.fnUntraced(function* (
   const redactor = yield* redaction.forProfile("secrets", { hostEnv: env });
   const ref = openAppRef(plan);
   for (const { url } of targets) {
-    // Events carry the URL without --path, which may be a one-time login link.
+    // Events carry the URL without the page path, which may be a one-time login link.
     const summary = redactor.redactString(url);
     yield* events.publish(PreOpenUrlEvent.make({ app: ref, url: summary, timestamp: openNow() }));
     const openExit = yield* Effect.exit(openUrl(pageUrl(url), { platform }));
@@ -188,6 +197,42 @@ const launchOpenTargets = Effect.fnUntraced(function* (
     if (Exit.isFailure(openExit)) return yield* Effect.failCause(openExit.cause);
   }
   return { app: plan.name, targets: pages, launch: "opened" as const };
+});
+
+const decodeUrl = (text: string): string =>
+  text.replace(/(?:%[0-9a-f]{2})+/giu, (bytes) => {
+    try {
+      return decodeURIComponent(bytes);
+    } catch {
+      return bytes;
+    }
+  });
+
+/**
+ * Keep a known secret in the opened path, from `--path` or a named page, out of the result. A masked link opens nothing, so refuse to
+ * print one; a launched browser already has the full URL.
+ */
+export const hideSecretPath = Effect.fnUntraced(function* (
+  result: OpenAppResult,
+  { path }: OpenAppOptions,
+  source: "path" | "target" = "path",
+) {
+  if (path === undefined) return result;
+  const redaction = yield* RedactionService;
+  const redactor = yield* redaction.forProfile("secrets", { hostEnv: (yield* CliInvocation).env });
+  const redact = redactor.redactKnown ?? redactor.redactString;
+  // The URL parser re-encodes only some characters, and a form writes a space as `+`: spellings the
+  // redactor does not look for.
+  const pages = result.targets.map(({ url }) => url.slice(new URL(url).origin.length));
+  const spellings = [
+    path,
+    ...pages,
+    ...pages.flatMap((page) => [page, page.replaceAll("+", " ")].map(decodeUrl)),
+  ];
+  if (spellings.every((text) => redact(text) === text)) return result;
+  if (result.launch !== "opened") return yield* Effect.fail(maskedOpenPath(source));
+  const hidden = ({ url }: OpenTarget) => `${new URL(url).origin}/${REDACTED}`;
+  return { ...result, targets: result.targets.map((target) => ({ ...target, url: hidden(target) })) };
 });
 
 type OpenAppServices =
@@ -210,53 +255,44 @@ export const openApp = Effect.fn("OpenApp.open")(function* (
   const registry = yield* RuntimeProviderRegistry;
 
   const resolved = target ?? (yield* resolveAppliedStateTarget);
-  const plan = yield* observedAppPlan(
-    resolved?.plan ??
-      (yield* Effect.flatMap(loadUserLandofile(landofileService), (landofile) =>
-        AppPlanner.use((planner) => planner.plan(landofile, { purpose: "existing" })),
-      )),
-  );
+  const named = options.target !== undefined && isPageName(options.target);
+  const { plan: desired, landofile } =
+    resolved === undefined
+      ? yield* Effect.flatMap(loadUserLandofile(landofileService), (landofile) =>
+          AppPlanner.use((planner) => planner.plan(landofile, { purpose: "existing" })).pipe(
+            Effect.map((plan) => ({ plan, landofile })),
+          ),
+        )
+      : {
+          plan: resolved.plan,
+          // An applied plan records no pages, so an edited page opens without a start.
+          landofile: named
+            ? (resolved.landofile ?? (yield* loadUserLandofileAt(landofileService, resolved.root)))
+            : undefined,
+        };
+  const pages = named && landofile !== undefined ? appPages(landofile) : [];
+  const page = pages.find(({ name }) => name === options.target);
+  if (page !== undefined && options.path !== undefined) return yield* Effect.fail(pagePathConflict());
+  const plan = yield* observedAppPlan(desired);
 
   const provider = yield* registry.select(plan);
   yield* requireOwningEngine(provider, "user", [plan]);
-  if (options.hostname !== undefined) {
-    const selected = yield* resolveHostnameTarget(plan, options.hostname.toLowerCase(), provider);
-    return yield* launchOpenTargets(plan, options, [selected]);
+  if (page !== undefined) {
+    const pageOptions: OpenAppOptions = {
+      ...options,
+      ...(page.service === undefined ? {} : { service: page.service }),
+      ...(page.path === "" ? {} : { path: page.path }),
+    };
+    const connections = yield* collectOpenConnections(plan, pageOptions, provider);
+    const result = yield* openForPlan(plan, pageOptions, connections, page);
+    return yield* hideSecretPath(result, pageOptions, "target");
+  }
+  if (options.target !== undefined) {
+    const selected = yield* resolveHostnameTarget(plan, options.target.toLowerCase(), provider, pages);
+    return yield* hideSecretPath(yield* launchOpenTargets(plan, options, [selected]), options);
   }
   const connections = yield* collectOpenConnections(plan, options, provider);
-  return yield* openForPlan(plan, options, connections);
-});
-
-const decodeUrl = (text: string): string =>
-  text.replace(/(?:%[0-9a-f]{2})+/giu, (bytes) => {
-    try {
-      return decodeURIComponent(bytes);
-    } catch {
-      return bytes;
-    }
-  });
-
-/**
- * Keep a known secret in `--path` out of the result. A masked link opens nothing, so refuse to
- * print one; a launched browser already has the full URL.
- */
-export const hideSecretPath = Effect.fnUntraced(function* (result: OpenAppResult, { path }: OpenAppOptions) {
-  if (path === undefined) return result;
-  const redaction = yield* RedactionService;
-  const redactor = yield* redaction.forProfile("secrets", { hostEnv: (yield* CliInvocation).env });
-  const redact = redactor.redactKnown ?? redactor.redactString;
-  // The URL parser re-encodes only some characters, and a form writes a space as `+`: spellings the
-  // redactor does not look for.
-  const pages = result.targets.map(({ url }) => url.slice(new URL(url).origin.length));
-  const spellings = [
-    path,
-    ...pages,
-    ...pages.flatMap((page) => [page, page.replaceAll("+", " ")].map(decodeUrl)),
-  ];
-  if (spellings.every((text) => redact(text) === text)) return result;
-  if (result.launch !== "opened") return yield* Effect.fail(maskedOpenPath());
-  const hidden = ({ url }: OpenTarget) => `${new URL(url).origin}/${REDACTED}`;
-  return { ...result, targets: result.targets.map((target) => ({ ...target, url: hidden(target) })) };
+  return yield* hideSecretPath(yield* openForPlan(plan, options, connections), options);
 });
 
 export const renderOpenAppResult = (

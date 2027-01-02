@@ -24,6 +24,7 @@ import {
   observeInfoForPlan,
 } from "./info-plan-observation.ts";
 import { resolveInfoTarget } from "./info-target.ts";
+import { infoPages } from "./pages.ts";
 import { selectInfoPlan } from "./service-selection.ts";
 
 export type InfoAppError = SdkInfoAppError | ComposeKeyRejectedError | LandofileLoadExpressionError;
@@ -139,7 +140,21 @@ export const infoAppWithObservations = Effect.fn("AppOperation.info")(function* 
     ...(resolvedApplied === undefined ? {} : { resolvedApplied }),
     ...(options?.createConfig === true ? { createConfig: { desired } } : {}),
   });
-  if (options?.deep !== true) return observed;
-  const agentEnv = yield* resolveAgentEnvAudit(landofile?.document.agentEnv, process.env);
-  return { ...observed, result: { ...observed.result, agentEnv } };
+  const pages = infoPages(
+    observedPlan,
+    landofile ?? observedTarget?.landofile,
+    observed.result.services,
+    requested,
+  );
+  if (pages.length === 0 && options?.deep !== true) return observed;
+  return {
+    ...observed,
+    result: {
+      ...observed.result,
+      ...(pages.length === 0 ? {} : { pages }),
+      ...(options?.deep === true
+        ? { agentEnv: yield* resolveAgentEnvAudit(landofile?.document.agentEnv, process.env) }
+        : {}),
+    },
+  };
 });

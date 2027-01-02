@@ -1,12 +1,14 @@
-import { effectiveRoutePath } from "@lando/engine/operations/connection-url";
-import { activeHostHttpAddresses } from "@lando/engine/operations/service-connections";
-import type { AppPlanBase, EndpointPlan, EndpointRef, StartedService } from "@lando/sdk/schema";
+import type { AppPlanBase, EndpointPlan, EndpointRef, ServicePlan, StartedService } from "@lando/sdk/schema";
 import {
   SchemaKnownSecretsOnlyAnnotationId,
+  isWildcardHostname,
   routeListenerPreference,
   selectHttpEndpoint,
 } from "@lando/sdk/schema";
 import { Schema } from "effect";
+import { routerEnabled } from "../config/router-config.ts";
+import { effectiveRoutePath } from "./connection-url.ts";
+import { activeHostHttpAddresses } from "./service-connections.ts";
 
 export const OpenTargetSchema = Schema.Struct({
   service: Schema.String,
@@ -48,6 +50,41 @@ export const defaultHttpListeners = (
         (other) => other.port === listener.port && other.transport === listener.transport,
       ) === index,
   );
+};
+
+/** Whether a concrete route reaches the listener a plain `lando open` uses for this service. */
+export const hasDefaultRoute = (
+  plan: AppPlanBase,
+  service: Pick<ServicePlan, "name" | "endpoints" | "certs">,
+): boolean => {
+  const listeners = defaultHttpListeners(service.endpoints, service.certs !== undefined);
+  return (
+    routerEnabled(plan) &&
+    plan.routes.some(
+      (route) =>
+        route.service === service.name &&
+        !isWildcardHostname(route.hostname) &&
+        listeners.some((listener) => listener.transport === "tcp" && listener.port === route.backend.port),
+    )
+  );
+};
+
+/** What a browser would do to a target's hostname or route prefix instead of opening it as written. */
+export const browserRewrite = (
+  { hostname, url }: Pick<OpenTarget, "hostname" | "url">,
+  pathPrefix: string,
+): { readonly part: "hostname" } | { readonly part: "prefix"; readonly pathname: string } | undefined => {
+  const parsed = URL.parse(url);
+  if (parsed?.hostname !== hostname) return { part: "hostname" };
+  return parsed.pathname === effectiveRoutePath(pathPrefix)
+    ? undefined
+    : { part: "prefix", pathname: parsed.pathname };
+};
+
+/** Put a page's path under a resolved URL. `new URL(path, url)` would drop the route prefix. */
+export const joinOpenPath = (url: string, path: string): string => {
+  const { origin, pathname } = new URL(url);
+  return new URL(`${origin}${pathname.replace(/\/+$/u, "")}/${path.replace(/^[/\\]+/u, "")}`).href;
 };
 
 const preferHttps = (targets: readonly SelectedOpenTarget[]): readonly SelectedOpenTarget[] => {

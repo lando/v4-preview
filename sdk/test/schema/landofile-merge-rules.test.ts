@@ -44,6 +44,14 @@ test("replaces event steps when a local layer repeats a service", () => {
   expect(result).toEqual(local);
 });
 
+test("merges pages by name and replaces a repeated page", () => {
+  const base = { pages: { admin: { service: "web", path: "admin/" }, mail: { service: "mailpit" } } };
+  const local = { pages: { admin: { service: "cms" }, docs: "docs/" } };
+  expect(mergeLandofiles([base, local])).toEqual({
+    pages: { admin: { service: "cms" }, mail: { service: "mailpit" }, docs: "docs/" },
+  });
+});
+
 test.each(["cmds", "filters", "entries"])("replaces opaque extension arrays named %s", (key) => {
   // Given an opaque extension containing apparently named entries.
   const base = { "x-demo": { [key]: [{ name: "a", type: "one" }, { name: "b" }] } };

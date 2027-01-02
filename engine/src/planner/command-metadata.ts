@@ -14,6 +14,7 @@ const catalogFields = new Set([
   "includes",
   "commandAliases",
   "toolingEngine",
+  "pages",
   "tooling",
   "toolingDefaults",
   "services",

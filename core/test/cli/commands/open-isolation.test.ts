@@ -82,7 +82,7 @@ const fixture = async (
 
 const selections: readonly OpenAppOptions[] = [{}, { service: "web" }, { service: "web", all: true }];
 
-test.each([{}, { hostname: "web.myapp.lndo.site" }])(
+test.each([{}, { target: "web.myapp.lndo.site" }])(
   "public open refuses a record from another engine before inspecting it: %j",
   async (selection) => {
     // Given an applied record from one engine and a connection to another.
@@ -120,7 +120,7 @@ test("public open proceeds when the provider has no engine identity", async () =
   expect(inspected).toEqual(["web"]);
 });
 
-test.each([...selections, { hostname: "web.myapp.lndo.site" }])(
+test.each([...selections, { target: "web.myapp.lndo.site" }])(
   "public open isolates selected observations: %j",
   async (selection) => {
     // Given a healthy selected service and a sibling whose inspection fails.
@@ -138,7 +138,7 @@ test.each([...selections, { hostname: "web.myapp.lndo.site" }])(
   },
 );
 
-test.each([{ service: "missing" }, { hostname: "missing.test" }])(
+test.each([{ service: "missing" }, { target: "missing.test" }])(
   "missing open target avoids unrelated inspection: %j",
   async (selection) => {
     // Given
