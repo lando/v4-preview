@@ -205,7 +205,7 @@ final readonly class TranscodeVideoHandler
 
 The handler writes a 160×120 `video.mp4` and a `poster.jpg` of the first frame next to the upload. `+faststart` puts the MP4 index first so playback can start before the whole file downloads.
 
-FFmpeg decides how to read a file from its contents, not its name, and some formats, such as HLS playlists, tell it to open other files or URLs. `-protocol_whitelist file` keeps FFmpeg to local files, and `-format_whitelist mov,matroska` accepts only MP4, MOV, Matroska, and WebM uploads.
+FFmpeg can recognize a file by its contents, whatever its name, and some formats, such as `ffconcat` lists, tell it to open other files or URLs. `-protocol_whitelist file` keeps FFmpeg to local files, and `-format_whitelist mov,matroska` accepts only MP4, MOV, Matroska, and WebM uploads.
 
 When FFmpeg fails, Messenger tries the job three more times, after 1, 2, and 4 seconds, then moves it to the `failed` queue. `onFailure` copies that to the status: `queued` while a retry is coming, `failed` when there won't be one. A job you retry by hand from the `failed` queue goes back there if it fails again. The worker reads only `async`, so that job stays `failed`.
 
@@ -403,12 +403,12 @@ lando destroy -y
       <Verify command={`lando exec appserver -- sh -c 'head -c 257M /dev/zero > /tmp/big && curl -s -o /dev/null -w "%{http_code}" -F video=@/tmp/big http://localhost/videos; rm -f /tmp/big'`} expect={{ stdout: "400" }} />
       <Verify command="lando exec appserver -- curl -s -o /dev/null -w '%{http_code}' http://localhost/videos/000000000000" expect={{ stdout: "404" }} />
     </Step>
-    <Step name="rejected-playlist">
-      <Run command={`lando exec appserver -- sh -c 'printf "#EXTM3U\\n#EXT-X-TARGETDURATION:1\\n#EXTINF:1,\\n/app/public/index.php\\n#EXT-X-ENDLIST\\n" > /tmp/list.m3u8'`} />
-      <Run command={`lando exec appserver -- sh -c 'curl -s -F video=@/tmp/list.m3u8 http://localhost/videos | php -r "echo json_decode(stream_get_contents(STDIN))->id;" > /tmp/job-playlist'`} />
-      <Verify command={`lando exec appserver -- sh -c 'for i in $(seq 1 60); do curl -s "http://localhost/videos/$(cat /tmp/job-playlist)" | grep -q failed && echo failed && exit 0; sleep 1; done; exit 1'`} expect={{ stdout: "failed\n" }} />
+    <Step name="rejected-file-list">
+      <Run command={`lando exec appserver -- sh -c 'printf "ffconcat version 1.0\\nfile /tmp/sample.mp4\\n" > /tmp/list.mp4'`} />
+      <Run command={`lando exec appserver -- sh -c 'curl -s -F video=@/tmp/list.mp4 http://localhost/videos | php -r "echo json_decode(stream_get_contents(STDIN))->id;" > /tmp/job-list'`} />
+      <Verify command={`lando exec appserver -- sh -c 'for i in $(seq 1 60); do curl -s "http://localhost/videos/$(cat /tmp/job-list)" | grep -q failed && echo failed && exit 0; sleep 1; done; exit 1'`} expect={{ stdout: "failed\n" }} />
       <Verify command="lando console messenger:failed:show" expect={{ stdout: { regex: "TranscodeVideo[\\s\\S]*Format not on whitelist" } }} />
-      <Run command={`lando exec appserver -- sh -c 'php bin/console messenger:failed:retry "$(php bin/console messenger:failed:show | awk "/TranscodeVideo/ {print \\$1; exit}")" --force; curl -s "http://localhost/videos/$(cat /tmp/job-playlist)" | tee /tmp/retried'`} />
+      <Run command={`lando exec appserver -- sh -c 'php bin/console messenger:failed:retry "$(php bin/console messenger:failed:show | awk "/TranscodeVideo/ {print \\$1; exit}")" --force; curl -s "http://localhost/videos/$(cat /tmp/job-list)" | tee /tmp/retried'`} />
       <Verify command="lando exec appserver -- cat /tmp/retried" expect={{ stdout: { regex: "\"status\":\"failed\"" } }} />
       <Verify command="lando exec appserver -- sh -c 'sleep 2; php bin/console messenger:stats'" expect={{ stdout: { regex: "failed\\s+1\\s" } }} />
     </Step>
