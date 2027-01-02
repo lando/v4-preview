@@ -2,6 +2,7 @@ import {
   type SupportedPhpVersion,
   phpImageFor,
 } from "../plugins/service-lando/src/services/default-images.ts";
+import { STOCK_PHP_INI_DIRECTORY } from "../plugins/service-lando/src/services/php-ini-delivery.ts";
 import { phpXdebugBuildStep } from "../plugins/service-lando/src/services/php-xdebug.ts";
 import pins from "../plugins/service-lando/src/services/php-xdebug-pins.json" with { type: "json" };
 import { type PhpBuildCheck, parseSupportedPhpVersion, runPhpBuildChecks } from "./php-build-check.ts";
@@ -11,7 +12,7 @@ export const xdebugBuildCheck = (php: SupportedPhpVersion): PhpBuildCheck => {
   return {
     subject: `Xdebug ${version}`,
     image: phpImageFor(php, "cli"),
-    step: phpXdebugBuildStep(php, { mode: "debug" }),
+    step: phpXdebugBuildStep(php, { mode: "debug" }, STOCK_PHP_INI_DIRECTORY),
     verify: `$loaded = phpversion("xdebug"); if ($loaded !== "${version}") { echo "Xdebug is ", var_export($loaded, true), "\\n"; exit(1); }`,
   };
 };

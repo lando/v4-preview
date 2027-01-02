@@ -217,7 +217,7 @@ lando exec appserver -- php -r 'mail("you@example.test", "Mailpit check", "Hello
 lando info
 ```
 
-Start installs `msmtp` in `appserver` and points PHP's `sendmail_path` at `inbox`, so mail Drupal sends through PHP lands there. Open the `inbox` URL that `lando info` prints.
+Start points PHP's `mail()` in `appserver` at `inbox`, so mail Drupal sends through PHP lands there. Open the `inbox` URL that `lando info` prints.
 
 ## Read logs and open a shell
 

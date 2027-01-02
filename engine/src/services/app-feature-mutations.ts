@@ -51,6 +51,11 @@ const makeMutators = (
       record({ feature, serviceName: draft.serviceName, field: "environment", key: name, value });
       draft.environment[name] = value;
     },
+    addExtension: (key, value) => {
+      assertWritable();
+      record({ feature, serviceName: draft.serviceName, field: "extensions", key, value });
+      draft.extensions = { ...draft.extensions, [key]: value };
+    },
     addMount: (mount) => {
       assertWritable();
       draft.mounts.push({ ...mount });

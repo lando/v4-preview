@@ -3,7 +3,8 @@
  * per Linux architecture, bind-mounted read-only at creation, serves the
  * host-proxy client (`lando`), provider log-file follow (`log-file`), the
  * supervised exec process tree (`exec-run`), the service command supervisor
- * (`service-run`), the job scheduler (`schedule-serve`, `schedule-run`), and the scaffold
+ * (`service-run`), the job scheduler (`schedule-serve`, `schedule-run`), the mail
+ * client PHP's `sendmail_path` names (`sendmail`), and the scaffold
  * engine exposed as stable PATH commands `/usr/local/bin/lando-create-project`,
  * `/usr/local/bin/lando-drupal-scaffold`, `/usr/local/bin/lando-drupal-cms-scaffold`,
  * and `/usr/local/bin/lando-drupal-contrib-sync`.
@@ -130,6 +131,11 @@ export const CONTAINER_HELPER_SCHEDULER_EXECUTABLE = containerHelperCommandEngin
 export const CONTAINER_HELPER_PARK = "lando-park";
 
 export const CONTAINER_HELPER_PARK_EXECUTABLE = containerHelperCommandEngine(CONTAINER_HELPER_PARK);
+
+// The mail client PHP's `sendmail_path` runs; a role link only a helper that knows `sendmail` publishes.
+export const CONTAINER_HELPER_SENDMAIL = "lando-sendmail";
+
+export const CONTAINER_HELPER_SENDMAIL_EXECUTABLE = containerHelperCommandEngine(CONTAINER_HELPER_SENDMAIL);
 
 export const containerHelperCommandShim = (name: string): string =>
   `#!/bin/sh\n# Lando scaffold engine shim: execute the current helper for this architecture.\nexec ${containerHelperCommandEngine(name)} "$@"\n`;

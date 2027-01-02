@@ -213,7 +213,7 @@ export const CONFIG_LINT_RULES = {
       {
         id: "settings.unproven-runtime",
         summary:
-          "Settings on a custom image or build whose layout Lando cannot prove, so it does not know where the runtime reads them.",
+          "`cnf` or `conf` on a custom image or build whose layout Lando cannot prove, so it does not know where the database server reads them.",
       },
       {
         id: "extensions.unknown",

@@ -158,6 +158,13 @@ export const makeRecordingAppFeatureContext = (input: {
         args: [name, value],
         write: { field: "environment", key: name, value },
       }),
+    addExtension: (key, value) =>
+      record({
+        service: view,
+        mutator: "addExtension",
+        args: [key, value],
+        write: { field: "extensions", key, value },
+      }),
     addMount: (mount) => record({ service: view, mutator: "addMount", args: [mount] }),
     setAppMount: (mount) =>
       record({

@@ -58,7 +58,7 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
-    // Imports every bundled plugin, including their mutagen and PHP msmtp pins and the
+    // Imports every bundled plugin, including their mutagen pins and the
     // provider-image pins that `@lando/container-runtime` re-exports.
     // Without these edges pin generators and importers run in the same
     // wave and the import can observe the file mid-truncation (`Bun.write` is
@@ -67,7 +67,6 @@ export const CODEGEN_CATALOG = [
       "author-dependency-worker",
       "mutagen-versions",
       "docker-cli-versions",
-      "php-msmtp-pins",
       "tomcat-catalog",
       "node-releases",
       "provider-images",
@@ -87,12 +86,6 @@ export const CODEGEN_CATALOG = [
     id: "docker-cli-versions",
     ownership: "committed-pin",
     script: "build-docker-cli-versions.ts",
-    workspace: "repo",
-  },
-  {
-    id: "php-msmtp-pins",
-    ownership: "committed-pin",
-    script: "build-php-msmtp-pins.ts",
     workspace: "repo",
   },
   {
@@ -144,7 +137,6 @@ export const CODEGEN_CATALOG = [
       "author-dependency-worker",
       "mutagen-versions",
       "docker-cli-versions",
-      "php-msmtp-pins",
       "tomcat-catalog",
       "node-releases",
       "provider-images",
@@ -229,15 +221,15 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
-    // Imports @lando/service-lando and its PHP msmtp pins; see `bundled-plugins`.
-    dependsOn: ["php-msmtp-pins", "tomcat-catalog", "node-releases"],
+    // Imports @lando/service-lando and its generated pins; see `bundled-plugins`.
+    dependsOn: ["tomcat-catalog", "node-releases"],
     id: "service-type-reference",
     ownership: "derived",
     script: "build-service-type-reference.ts",
     workspace: "repo",
   },
   {
-    dependsOn: ["php-msmtp-pins", "tomcat-catalog", "node-releases"],
+    dependsOn: ["tomcat-catalog", "node-releases"],
     id: "service-listener-reference",
     ownership: "derived",
     script: "build-service-listener-reference.ts",

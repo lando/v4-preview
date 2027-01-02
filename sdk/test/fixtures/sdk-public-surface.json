@@ -952,7 +952,6 @@
       "LandofileVersionConstraintError",
       "LandofileWriteValidationError",
       "LogLevelSelectionError",
-      "MailpitMsmtpBaseFamilyError",
       "MalformedCliFlagValueError",
       "ManagedFileError",
       "ManagedFileTransactionError",

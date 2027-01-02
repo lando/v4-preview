@@ -72,6 +72,7 @@ const resolvePhpMyAdminService = (serviceType: ServiceType, serviceDefinition: R
   );
 
 const unusedMutators = {
+  addExtension: () => undefined,
   addMount: () => undefined,
   setAppMount: () => undefined,
   addBuildStep: () => undefined,

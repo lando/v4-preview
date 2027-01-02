@@ -138,32 +138,21 @@ describe("php.ini for a PHP service that doesn't run Lando's image", () => {
     { name: "a later file sets php.ini", texts: [`${type}, overrides: {image: acme/php}`, php] },
     { name: "a later file sets the image", texts: [`${type}, ${php}`, "overrides: {image: acme/php}"] },
     { name: "a later file sets a build", texts: [`${type}, ${php}`, "overrides: {build: .}"] },
-  ])("stays a mount when $name", async ({ texts }) => {
+  ])("becomes configFiles.php when $name", async ({ texts }) => {
     // When
     const result = await translate(...texts.map((fields) => `services: {web: {${fields}}}`));
     // Then
     const web = mergeLandofiles(
       result.outputs.map(({ fragment }) => fragment).filter(isPlainRecord),
     ).services;
-    expect(web).toMatchObject({
-      web: {
-        mounts: [
-          {
-            type: "bind",
-            source: "php.ini",
-            target: "/usr/local/etc/php/conf.d/zzz-lando-my-custom.ini",
-            readOnly: true,
-          },
-        ],
-      },
-    });
-    expect(web).not.toHaveProperty("web.configFiles");
+    expect(web).toMatchObject({ web: { configFiles: { php: "php.ini" } } });
+    expect(web).not.toHaveProperty("web.mounts");
   });
 
   test.each([
     { name: "image", own: { image: "acme/php" } },
     { name: "build", own: { build: { context: "." } } },
-  ])("stays a mount when a converted lower file sets its $name", async ({ own }) => {
+  ])("becomes configFiles.php when a converted lower file sets its $name", async ({ own }) => {
     // When
     const result = await Effect.runPromise(
       makeTestTranslator().translate({
@@ -180,8 +169,23 @@ describe("php.ini for a PHP service that doesn't run Lando's image", () => {
       }),
     );
     // Then
-    expect(result.outputs[0]?.fragment).toHaveProperty("services.web.mounts");
-    expect(result.outputs[0]?.fragment).not.toHaveProperty("services.web.configFiles");
+    expect(result.outputs[0]?.fragment).toHaveProperty("services.web.configFiles.php", "php.ini");
+    expect(result.outputs[0]?.fragment).not.toHaveProperty("services.web.mounts");
+    expect(JSON.stringify(result.diagnostics)).not.toContain("/usr/local/etc/php");
+  });
+
+  test("a later file outside the app replaces it", async () => {
+    // When
+    const result = await translate(
+      `services: {web: {${type}, overrides: {image: acme/php}, ${php}}}`,
+      "services: {web: {config: {php: ~/php.ini}}}",
+    );
+    // Then
+    const [first, later] = result.outputs.map(({ fragment }) => fragment);
+    expect(first).toHaveProperty("services.web.configFiles.php", "php.ini");
+    expect(later).toMatchObject({
+      services: { web: { configFiles: { _tag: "LandofileReset" }, mounts: [{ source: "~/php.ini" }] } },
+    });
   });
 });
 

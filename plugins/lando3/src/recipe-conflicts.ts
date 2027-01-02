@@ -3,7 +3,7 @@ import { isLandofileOverride, isLandofileReset, isPlainRecord, override, reset }
 import { typeId } from "./catalog.ts";
 import { type V4Wire, asList, definesService } from "./lowering-contract.ts";
 import { mapping } from "./recipe-layer-choices.ts";
-import { phpSettingsMount } from "./service-config-mount.ts";
+import { PHP_SETTINGS } from "./service-config-mount.ts";
 import { hasOwnApacheSite } from "./web-server-files.ts";
 
 const APACHE_SETTINGS = ["allowOverride", "uploadDirs"] as const;
@@ -30,22 +30,20 @@ export const withoutApacheSettings = (patch: V4Wire, inherited: V4Wire): V4Wire 
 };
 
 /**
- * Lando 4 installs `extensions` and loads `configFiles.php` only in its own PHP image. An app's own image brings the
- * extensions it needs, and gets the file as a plain mount.
+ * Lando 4 installs `extensions` only in its own PHP image; an app's own image brings the ones it needs. A later
+ * PHP settings mount at Lando 3's path replaces an earlier `configFiles.php`.
  */
 export const withoutPhpImageSettings = (patch: V4Wire, inherited: V4Wire): V4Wire | undefined => {
   const { build = inherited.build, image = inherited.image, type = inherited.type } = patch;
   if (typeId(type) !== "php" || !definesService({ build, image })) return undefined;
-  const { php } = mapping(inherited.configFiles);
-  const file = typeof php === "string" ? phpSettingsMount(php) : undefined;
-  if (inherited.extensions === undefined && file === undefined) return undefined;
-  const own = asList(patch.mounts);
-  // A later file's own settings file takes the same place.
-  const mounts = own.some((mount) => mapping(mount).target === file?.target) ? own : [file, ...own];
+  const replacesFile =
+    mapping(inherited.configFiles).php !== undefined &&
+    asList(patch.mounts).some((mount) => mapping(mount).target === PHP_SETTINGS);
+  if (inherited.extensions === undefined && !replacesFile) return undefined;
   return {
     ...patch,
     ...(inherited.extensions === undefined ? {} : { extensions: reset() }),
-    ...(file === undefined ? {} : { configFiles: reset(), mounts }),
+    ...(replacesFile ? { configFiles: reset() } : {}),
   };
 };
 

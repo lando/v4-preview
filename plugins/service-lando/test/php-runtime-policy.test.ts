@@ -58,11 +58,6 @@ test.each([
   expect(policy).toMatchObject({ artifactSource: source, processAuthority: authority, logMode });
   expect(Object.isFrozen(policy)).toBe(true);
   const parsed = Schema.decodeUnknownSync(PhpRuntimePolicy)(policy);
-  expect(
-    Object.isFrozen(
-      policy !== null && typeof policy === "object" && "baseFamily" in policy ? policy.baseFamily : undefined,
-    ),
-  ).toBe(true);
   expect(resolution.features.find(({ id }) => id === PHP_FEATURE_ID)?.config?.policy).toBe(policy);
   expect(
     parsed.logMode === "console-only"
@@ -86,7 +81,6 @@ for (const via of ["apache", "fpm", "cli"] satisfies readonly PhpVia[]) {
     expect(policy).toMatchObject({
       artifactSource: "stock",
       reference: phpImageFor("8.3", via),
-      baseFamily: { evidence: "stock" },
     });
   });
   test.each(aliases)(`takes the catalog's own ${via} image as stock through %s`, (repository) => {
@@ -102,7 +96,7 @@ for (const via of ["apache", "fpm", "cli"] satisfies readonly PhpVia[]) {
     });
   });
   test.each(aliases)(
-    `proves external bullseye family without claiming ${via} process authority through %s`,
+    `leaves an official ${via} image of another release to its author through %s`,
     (repository) => {
       // Given
       const service = Schema.decodeUnknownSync(ServiceConfig)({
@@ -117,7 +111,6 @@ for (const via of ["apache", "fpm", "cli"] satisfies readonly PhpVia[]) {
         artifactSource: "image",
         processAuthority: "image-default",
         logMode: "console-only",
-        baseFamily: { kind: "known", family: "debian-bullseye", evidence: "canonical-reference" },
       });
     },
   );

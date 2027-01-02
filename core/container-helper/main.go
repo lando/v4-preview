@@ -70,8 +70,10 @@ func dispatch(argv0 string, args []string, streams helperIO) int {
 			return runInitVolumeRoots(args[1:], streams)
 		case wordpressPluginSyncCommand:
 			return runWordpressPluginSync(args[1:], streams, nil)
+		case sendmailCommand:
+			return runSendmail(args[1:], streams)
 		}
 	}
-	fmt.Fprintln(streams.stderr, "Usage: lando [args...] (host-proxy client) | lando-container-helper exec-run --nonce <hex> [--tty <cols>x<rows>] [--umask-if-zero <mask>] -- <argv> | lando-container-helper service-run --stop-signal <decimal> --stop-timeout <seconds> -- <argv> | "+scheduleServeUsage+" | "+scheduleRunUsage+" | "+parkUsage+" | lando-container-helper log-file | lando-container-helper probe-http --url <url> --timeout <seconds> | lando-container-helper probe-tcp --host <host> --port <port> --timeout <seconds> [-- <argv>...] | "+initVolumeRootsUsage+" | lando-container-helper wordpress-plugin-sync <type> <slug> <version> | lando-create-project <package> [<version>] [--no-scripts] | "+drupalScaffoldUsage+" | "+drupalCmsScaffoldUsage+" | "+drupalContribUsage)
+	fmt.Fprintln(streams.stderr, "Usage: lando [args...] (host-proxy client) | lando-container-helper exec-run --nonce <hex> [--tty <cols>x<rows>] [--umask-if-zero <mask>] -- <argv> | lando-container-helper service-run --stop-signal <decimal> --stop-timeout <seconds> -- <argv> | "+scheduleServeUsage+" | "+scheduleRunUsage+" | "+parkUsage+" | lando-container-helper log-file | lando-container-helper probe-http --url <url> --timeout <seconds> | lando-container-helper probe-tcp --host <host> --port <port> --timeout <seconds> [-- <argv>...] | "+initVolumeRootsUsage+" | "+sendmailUsage+" | lando-container-helper wordpress-plugin-sync <type> <slug> <version> | lando-create-project <package> [<version>] [--no-scripts] | "+drupalScaffoldUsage+" | "+drupalCmsScaffoldUsage+" | "+drupalContribUsage)
 	return 64
 }

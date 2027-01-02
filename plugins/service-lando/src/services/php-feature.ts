@@ -31,9 +31,10 @@ import { PHP_COMPOSER_CACHE } from "./php-composer-cache.ts";
 import { phpExtensionListFile } from "./php-composer-extension-hint.ts";
 import { phpComposerPackagesBuildStep, resolvePhpComposerPackages } from "./php-composer-packages.ts";
 import { phpExtensionsBuildStep, resolvePhpExtensions } from "./php-extensions.ts";
+import { phpIniDirectory, scanPhpIniDirectory } from "./php-ini-delivery.ts";
 import { PHP_COMPOSER_STEP_ID, phpPrerequisiteBuildSteps, resolvePhpComposer } from "./php-prerequisites.ts";
 import { PhpRuntimePolicy } from "./php-runtime-policy.ts";
-import { addPhpConfigFileMount, phpIniMount, phpIniWarnings } from "./php-settings.ts";
+import { addPhpConfigFileMount, hasPhpIniFiles, phpIniMount, phpIniWarnings } from "./php-settings.ts";
 import {
   PHP_CLI_KEEP_ALIVE,
   PHP_LISTENERS,
@@ -75,6 +76,7 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
     // Evaluate support when the cached plan runs.
     ctx.addExtension("@lando/php-security-support", PHP_SECURITY_SUPPORT_THROUGH);
   }
+  const iniDirectory = phpIniDirectory(policy, service.environment);
   const xdebug = resolvePhpXdebug(service.xdebug);
   const composerRelease = resolvePhpComposer(service.composer);
   if (stock && composerRelease !== false) {
@@ -99,16 +101,20 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
       // WP-CLI pipes help through `less`, which the image does not have, and prints nothing without it.
       if (service.environment?.PAGER === undefined) ctx.addEnv("PAGER", "cat");
     }
-    if (xdebug !== false) ctx.addBuildStep(phpXdebugBuildStep(version, xdebug));
+    if (xdebug !== false) ctx.addBuildStep(phpXdebugBuildStep(version, xdebug, iniDirectory));
   }
   const packages = phpComposerPackagesBuildStep(resolvePhpComposerPackages(service.composer), {
     dependsOnComposerStep: stock && composerRelease !== false,
     composerStepId: PHP_COMPOSER_STEP_ID,
   });
   if (packages !== undefined) ctx.addBuildStep(packages);
-  addPhpConfigFileMount(ctx);
-  const iniMount = phpIniMount(service.ini, ctx.authoredMounts);
-  if (iniMount !== undefined) ctx.addMount(iniMount);
+  // `xdebug:` and `lando xdebug on|off` write their settings to the same directory.
+  if (hasPhpIniFiles(service) || xdebug !== false) {
+    scanPhpIniDirectory(ctx, iniDirectory);
+    addPhpConfigFileMount(ctx, iniDirectory);
+    const iniMount = phpIniMount(service.ini, iniDirectory, ctx.authoredMounts);
+    if (iniMount !== undefined) ctx.addMount(iniMount);
+  }
   const xhprof = phpXhprofStart(service);
   if (xhprof !== undefined) {
     for (const mount of phpXhprofMounts(xhprof, ctx.authoredMounts)) ctx.addMount(mount);

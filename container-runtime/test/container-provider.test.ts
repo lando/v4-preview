@@ -794,6 +794,7 @@ describe("assembleContainerRuntimeProvider", () => {
       ...web,
       command: ["nginx", "-g", "daemon off;"],
       environment: { FROM_SERVICE: "yes" },
+      extensions: { "@lando/core/environment-path-entries": { APP_PATH: "/lando", STEP_PATH: "/lando" } },
       mounts: [
         { type: "volume", store: "one-off_data", target: PortablePath.make("/data"), readOnly: false },
         {
@@ -833,7 +834,9 @@ describe("assembleContainerRuntimeProvider", () => {
         request: (request) =>
           request.path.startsWith("/libpod/images/")
             ? Effect.succeed({ status: 200, body: JSON.stringify({ Id: "sha256:image" }) })
-            : engine.request(request).pipe(Effect.orDie),
+            : request.method === "GET" && /^\/images\/.+\/json$/u.test(request.path)
+              ? Effect.succeed({ status: 200, body: '{"Config":{"Env":["APP_PATH=/image"]}}' })
+              : engine.request(request).pipe(Effect.orDie),
       },
       { containerHelper: true, virginPodman: true },
     );
@@ -857,7 +860,7 @@ describe("assembleContainerRuntimeProvider", () => {
                     facts.push(fact);
                   }),
               },
-              { command: ["sh", "-c", "composer install"], cwd: "/app", env: { STEP: "1" } },
+              { command: ["sh", "-c", "composer install"], cwd: "/app", env: { STEP_PATH: "/step" } },
             ),
           ),
         ),
@@ -894,7 +897,11 @@ describe("assembleContainerRuntimeProvider", () => {
       WorkingDir: "/app",
       Labels: { "dev.lando.role": "data-helper", "dev.lando.app": "one-off" },
     });
-    expect([...body.Env].sort()).toEqual(["FROM_SERVICE=yes", "STEP=1"]);
+    expect([...body.Env].sort()).toEqual([
+      "APP_PATH=/image:/lando",
+      "FROM_SERVICE=yes",
+      "STEP_PATH=/step:/lando",
+    ]);
     expect(body.HostConfig).toMatchObject({
       Binds: expect.arrayContaining(["one-off_data:/data", "/tmp/one-off/src:/app"]),
     });

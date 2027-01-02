@@ -47,7 +47,7 @@ export const ServiceCreateConfigCompletion = Schema.Literals([
   "network-names",
 ]).annotate({
   description:
-    "A request fact `lando start` completes only when it creates the container: the built image, the image's entrypoint or user, resolved environment values, the Lando helper bind, host ports the engine assigns, private copies of file-mode binds and inline files, or the network names a provider places for its machine.",
+    "A request fact `lando start` completes only when it creates the container: the built image, the image's entrypoint or user, environment values that need a secret, a route, or the image's own value, the Lando helper bind, host ports the engine assigns, private copies of file-mode binds and inline files, or the network names a provider places for its machine.",
 });
 
 /** What a provider derives for one service; mounts and provenance are added by `lando info`. */
@@ -97,9 +97,9 @@ export const ServiceCreateDescription = Schema.Struct({
   environment: Schema.Array(
     Schema.Struct({
       name: Schema.String,
-      kind: Schema.Literals(["literal", "secret", "secret-text", "route"]).annotate({
+      kind: Schema.Literals(["literal", "secret", "secret-text", "route", "extends-image"]).annotate({
         description:
-          "Value kind: literal text, a secret reference, text with secret references, or text with public route facts. Values are never shown.",
+          "Value kind: literal text, a secret reference, text with secret references, text with public route facts, or the image's own value with a directory added at the end. Values are never shown.",
       }),
     }),
   ).annotate({ description: "Environment variable names the request sets, with each value's kind." }),

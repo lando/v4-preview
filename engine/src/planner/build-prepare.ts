@@ -2,6 +2,10 @@ import {
   environmentSettings,
   environmentSettingsExtension,
 } from "@lando/container-runtime/create-fingerprint";
+import {
+  ENVIRONMENT_PATH_ENTRIES_EXTENSION_KEY,
+  environmentPathEntries,
+} from "@lando/container-runtime/environment-path-entries";
 import { PROJECT_USER_MAPPING_EXTENSION_KEY } from "@lando/container-runtime/project-user-realization";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { LandofileValidationError } from "@lando/sdk/errors";
@@ -135,6 +139,7 @@ export const createBuildPrepareJobs = Effect.fn("AppPlanner.buildPrepareJobs")(f
     const compose = Predicate.isObject(consumer.extensions.compose) ? consumer.extensions.compose : {};
     const features = serviceFeatureExtension(consumer.extensions);
     const mapping = consumer.extensions[PROJECT_USER_MAPPING_EXTENSION_KEY];
+    const pathEntries = environmentPathEntries(consumer);
     const job: ServicePlan = {
       name,
       type: consumer.type,
@@ -189,6 +194,7 @@ export const createBuildPrepareJobs = Effect.fn("AppPlanner.buildPrepareJobs")(f
           buildSteps: serviceFeatureBuildSteps(consumer.extensions).filter((step) => step.phase !== "app"),
         },
         ...(mapping === undefined ? {} : { [PROJECT_USER_MAPPING_EXTENSION_KEY]: mapping }),
+        ...(pathEntries === undefined ? {} : { [ENVIRONMENT_PATH_ENTRIES_EXTENSION_KEY]: pathEntries }),
         ...environmentSettingsExtension(environmentSettings(consumer)),
         [BUILD_PREPARE_JOB_EXTENSION_KEY]: {
           consumer: entry.name,
