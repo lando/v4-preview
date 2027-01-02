@@ -104,7 +104,8 @@ const removePrintedEntry = async (exec: Exec, home: string, caroot: string) => {
     .flatMap(({ detail }) => detail?.split("`") ?? [])
     .find((part) => part.includes("certutil -D"));
   if (command === undefined) throw new Error("No removal command was printed for the NSS fixture");
-  await checked(exec(["sh", "-ec", command]));
+  // Run it as the user would, without this suite's trust record override.
+  await checked(exec(["env", "-u", "NSS_TRUST_TYPE", "sh", "-ec", command]));
 };
 
 test.skipIf(socket === undefined || process.platform !== "linux")(
