@@ -80,9 +80,9 @@ lando app:config:upgrade acme-php.composer-memory-limit --local
 
 ## When Lando refuses to write
 
-The command writes nothing in two cases, and tells you what to do in each.
+Like `lando app:config set`, the command checks the whole Landofile before it saves, and writes nothing when the result would be invalid. It also refuses in two cases of its own, and tells you what to do in each.
 
-Another file decides the value. If `.lando.local.yml` holds the key an upgrade removes, editing `.lando.yml` would change nothing. The error names the file that holds it. When that file is the other one this command can write, the error gives the command to run, with or without `--local`. Otherwise it lists the change to make in that file yourself.
+Something else decides the value. If `.lando.local.yml` or a [variant](./your-landofile.mdx#switch-images-with-a-variant) holds the key an upgrade removes, editing the service in `.lando.yml` would change nothing. The error names the file and setting that hold it. When that's the other file this command can write, the error gives the command to run, with or without `--local`. Otherwise it lists the change to make there yourself.
 
 Lando can't edit the file in place. That covers a TypeScript Landofile, one that uses `template:`, services that share a YAML anchor, and an `environment` written as a list. The error lists each change to make by hand, one step per line, such as ``Set `services.web.environment.COMPOSER_MEMORY_LIMIT` to "-1".``
 

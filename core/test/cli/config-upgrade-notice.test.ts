@@ -62,11 +62,6 @@ const cli = async (
   return { exitCode, stdout: io.stdout(), stderr: io.stderr() };
 };
 
-const json = async (argv: readonly string[]) => {
-  const run = await cli([...argv, "--format=json"]);
-  return { ...run, envelope: JSON.parse(run.stdout) };
-};
-
 const linkPlugin = async (name: string, configUpgrades: readonly unknown[]) => {
   const directory = join(root, name);
   const manifest = { name, version: "1.0.0", api: 4, entry: "./index.ts", contributes: { configUpgrades } };
@@ -75,7 +70,6 @@ const linkPlugin = async (name: string, configUpgrades: readonly unknown[]) => {
     join(directory, "package.json"),
     JSON.stringify({ name, version: "1.0.0", type: "module", main: "./index.ts", landoPlugin: manifest }),
   );
-  // The listing must come from the manifest, so the module deliberately knows nothing about upgrades.
   await Bun.write(
     join(directory, "index.ts"),
     `export const plugin = { name: ${JSON.stringify(name)}, manifest: ${JSON.stringify(manifest)} };\n`,
@@ -91,121 +85,7 @@ beforeEach(async () => {
 });
 afterEach(() => rm(root, { recursive: true, force: true }));
 
-describe("lando app:config:upgrade", () => {
-  test("lists, previews, and applies an upgrade from a linked plugin's manifest", async () => {
-    expect(await linkPlugin("fixture-upgrades", [exampleUpgrade])).toMatchObject({ exitCode: 0 });
-    const command = "lando app:config:upgrade fixture.example-env";
-    const change = { op: "set", path: "services.web.environment.EXAMPLE", value: "1" };
-    const listing = { id: exampleUpgrade.id, reason: exampleUpgrade.reason, command, status: "pending" };
-    const source = await Bun.file(join(app, ".lando.yml")).text();
-
-    expect((await json(["app:config:upgrade"])).envelope.result).toEqual({
-      upgrades: [{ ...listing, changes: [change] }],
-    });
-    expect((await cli(["app:config:upgrade"])).stdout).toContain(
-      'set services.web.environment.EXAMPLE to "1"',
-    );
-
-    const applied = {
-      id: exampleUpgrade.id,
-      changed: true,
-      filePath: join(app, ".lando.yml"),
-      changes: [change],
-    };
-    expect((await json(["app:config:upgrade", exampleUpgrade.id, "--dry-run"])).envelope.result).toEqual({
-      ...applied,
-      dryRun: true,
-    });
-    expect(await Bun.file(join(app, ".lando.yml")).text()).toBe(source);
-
-    const { stdout } = await cli(["app:config:upgrade", exampleUpgrade.id]);
-    expect(stdout).toContain('set services.web.environment.EXAMPLE to "1"');
-    expect(stdout).toContain("lando start");
-    expect(stdout).not.toContain("rebuild");
-    expect(await Bun.file(join(app, ".lando.yml")).text()).toBe(
-      `${source}    environment:\n      EXAMPLE: "1"\n`,
-    );
-    expect((await json(["app:config:upgrade"])).envelope.result).toEqual({ upgrades: [] });
-    expect((await json(["app:config:upgrade", exampleUpgrade.id])).envelope.result).toMatchObject({
-      changed: false,
-      changes: [],
-    });
-  });
-
-  test("names the plugins that declare the same id, and doctor skips the section", async () => {
-    await linkPlugin("fixture-one", [exampleUpgrade]);
-    await linkPlugin("fixture-two", [exampleUpgrade]);
-    const listed = await json(["app:config:upgrade"]);
-    expect(listed.exitCode).toBe(1);
-    expect(listed.envelope.error._tag).toBe("PluginDescriptorMismatchError");
-    for (const name of ["fixture-one", "fixture-two", exampleUpgrade.id])
-      expect(listed.envelope.error.message).toContain(name);
-
-    const { result } = (await json(["doctor", "--app", "--section", "config-upgrades"])).envelope;
-    expect(result.skipped).toEqual([
-      expect.objectContaining({ section: "config-upgrades", reason: listed.envelope.error.message }),
-    ]);
-  });
-
-  test("a misspelled entry key fails the link by path", async () => {
-    const { appliesTo, ...entry } = exampleUpgrade;
-    const linked = await linkPlugin("fixture-upgrades", [{ ...entry, appliesto: appliesTo }]);
-    expect(linked.exitCode).toBe(1);
-    expect(linked.stdout + linked.stderr).toContain("contributes.configUpgrades[0].appliesto");
-  });
-
-  test.each([
-    [["--dismiss"]],
-    [["--dry-run"]],
-    [["--local"]],
-    [[exampleUpgrade.id, "--dismiss", "--dry-run"]],
-    [[exampleUpgrade.id, "--dismiss", "--local"]],
-  ])("%j is a usage error", async (args) => {
-    await linkPlugin("fixture-upgrades", [exampleUpgrade]);
-    expect((await cli(["app:config:upgrade", ...args])).exitCode).toBe(2);
-    expect(await Bun.file(join(root, "data", "config-upgrades.json")).exists()).toBe(false);
-  });
-
-  test("a dismissal that cannot be recorded fails the command", async () => {
-    await linkPlugin("fixture-upgrades", [exampleUpgrade]);
-    await Bun.write(join(root, "data", "config-upgrades.json"), "{broken");
-    const dismissed = await json(["app:config:upgrade", exampleUpgrade.id, "--dismiss"]);
-    expect(dismissed.exitCode).toBe(1);
-    expect(dismissed.envelope.error._tag).toBe("StateStoreError");
-  });
-});
-
-test("doctor warns about pending upgrades, passes dismissed ones, and passes when none are left", async () => {
-  await linkPlugin("fixture-upgrades", [exampleUpgrade, conflictingUpgrade]);
-  const section = async () => {
-    const { result } = (await json(["doctor", "--app", "--section", "config-upgrades"])).envelope;
-    return result.checks.filter((check: { section: string }) => check.section === "config-upgrades");
-  };
-  expect(await section()).toMatchObject([
-    {
-      subject: exampleUpgrade.id,
-      status: "warn",
-      context: {
-        changes: ['set services.web.environment.EXAMPLE to "1"'],
-        conflictsWith: [conflictingUpgrade.id],
-      },
-      solutions: [{ command: `lando app:config:upgrade ${exampleUpgrade.id}` }],
-    },
-    { subject: conflictingUpgrade.id, status: "warn" },
-  ]);
-  await cli(["app:config:upgrade", exampleUpgrade.id, "--dismiss"]);
-  const [dismissed, pending] = await section();
-  expect(dismissed).toMatchObject({ status: "pass", context: { status: "dismissed" } });
-  expect(pending).toMatchObject({ status: "warn" });
-  expect(pending.context).not.toHaveProperty("conflictsWith");
-  await cli(["app:config:upgrade", conflictingUpgrade.id]);
-  expect(await section()).toMatchObject([{ status: "pass", context: {} }]);
-
-  await Bun.write(join(app, ".lando.yml"), "name: [broken\n");
-  const { result } = (await json(["doctor", "--app", "--section", "config-upgrades"])).envelope;
-  expect(result.skipped).toMatchObject([{ section: "config-upgrades" }]);
-});
-
+// The guide's `runCli` has no terminal, and a child it starts has no test provider, so these run here.
 describe("the start notice", () => {
   const start = (options?: Parameters<typeof cli>[1], ...flags: readonly string[]) =>
     cli(["start", "--renderer=plain", ...flags], options);

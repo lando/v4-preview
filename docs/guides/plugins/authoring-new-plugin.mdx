@@ -1343,7 +1343,7 @@ for (const format of ["json", "yaml"] as const) {
 
 When apps that use your plugin should change their Landofile, declare the change under `contributes.configUpgrades` in the manifest. Lando then shows it in a one-time `lando start` notice, in `lando doctor --app`, and in `lando app:config:upgrade`, which applies it. [Apply a recommended Landofile upgrade](../landofile/config-upgrade.mdx) shows what your users see.
 
-An upgrade is data. Lando reads it from the manifest and never runs your plugin's code to list or apply it.
+An upgrade is data. Lando reads it from the manifest alone, so your plugin's module doesn't export anything for it.
 
 ```json
 {
