@@ -2,11 +2,11 @@ import { type BigIntStats, constants } from "node:fs";
 import { type FileHandle, lstat, open } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { walkPrivateAncestry, writeAccessVerdict } from "@lando/paths/private-write";
-import { Data, Effect } from "effect";
+import { Effect, Schema } from "effect";
 
-class PrivateCopyError extends Data.TaggedError("PrivateCopyError")<{
-  readonly reason: "unsafe" | "changed" | "exists" | "unverified";
-}> {}
+class PrivateCopyError extends Schema.TaggedError<PrivateCopyError>()("PrivateCopyError", {
+  reason: Schema.Literals(["unsafe", "changed", "exists", "unverified"]),
+}) {}
 const failure = (reason: PrivateCopyError["reason"]) => new PrivateCopyError({ reason });
 
 const io = <A>(run: () => Promise<A>) =>
