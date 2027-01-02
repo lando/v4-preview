@@ -3,7 +3,7 @@ import { ServiceExecError } from "@lando/sdk/errors";
 import type { ServiceRunObservation } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Exit, Stream } from "effect";
-import { planWith, withTempRoots } from "./build-app-runner-test-support.ts";
+import { planWith, providerId, withTempRoots } from "./build-app-runner-test-support.ts";
 import { captureBuild, retainedProvider, settlementStore } from "./build-app-settlement-support.ts";
 
 const trust = {
@@ -36,13 +36,13 @@ test.each(["before the step", "during exec creation", "during exec attachment"] 
         inspect: (target) =>
           Effect.sync(() => ({
             ...target,
-            providerId: retainedProvider.id,
+            providerId,
             publications: { status: "unknown" },
             containerId: `container-${target.service}`,
             ...(state.get(target.service) ?? { status: "running" }),
           })),
         execStream: ({ service }) =>
-          Stream.suspend(() => {
+          Stream.suspend((): ReturnType<RuntimeProviderShape["execStream"]> => {
             attempted.add(service);
             const exitCode = exits.get(service);
             if (exitCode === undefined) return Stream.make({ exitCode: 1 });
@@ -70,7 +70,7 @@ test.each(["before the step", "during exec creation", "during exec attachment"] 
         ["failed", trust.advisory.code],
         ["web", trust.advisory.code],
       ]);
-      expect(result.entries?.map(({ service, outcome }) => [service, outcome])).toEqual([
+      expect(result.entries?.map(({ service, outcome }) => [String(service), outcome])).toEqual([
         ["failed", "fail"],
         ["web", "fail"],
       ]);
@@ -87,7 +87,7 @@ test("an exec that ends without an exit status warns even when the job then exit
       inspect: (target) =>
         Effect.sync(() => ({
           ...target,
-          providerId: retainedProvider.id,
+          providerId,
           publications: { status: "unknown" },
           containerId: "container-seed",
           ...(inspections++ === 0 ? { status: "running" } : { status: "exited", exitCode: 0 }),
