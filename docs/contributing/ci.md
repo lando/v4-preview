@@ -1262,7 +1262,7 @@ Nightly runs every generated `[e2e]` guide scenario and the live integration sui
 | Job | Cells | Runs | Limit per cell |
 | --- | --- | --- | --- |
 | `guide-e2e` | Each platform, five shards | `run-guide-scenarios.ts --e2e --shard=<n>/5` | 60 minutes |
-| `provider-lando-e2e` | Each platform | `test:selection nightly-provider-e2e`, plus `test:selection ca-mkcert-homebrew-trust-live` on Linux x64 | 90 minutes |
+| `provider-lando-e2e` | Each platform | `test:selection nightly-provider-e2e`, plus `test:selection ca-mkcert-homebrew-trust-live` and `test:selection ca-mkcert-nss-trust-live` on Linux x64 | 90 minutes |
 
 One failing cell does not cancel the others, and a failed runtime bundle build fails only that platform's cells. Every cell downloads the container helper and the runtime bundle built for its commit, compiles `dist/lando` for its platform, prepares the managed `lando` provider with `lando setup`, requires a passing `lando doctor`, and pre-pulls images.
 

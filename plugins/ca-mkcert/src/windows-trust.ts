@@ -106,7 +106,8 @@ export const makeWindowsTrust = ({ processRunner, env, platform, paths }: Window
       return {
         state: "unknown",
         reason: "inspection-failed",
-        detail: "The local CA is not a readable certificate.",
+        detail:
+          "Lando could not read trust in the Windows Root stores: the local CA is not a readable certificate.",
       };
     }
     const ran = yield* run(powershell, thumbprintProbeArgs(sha1));
@@ -125,7 +126,7 @@ export const makeWindowsTrust = ({ processRunner, env, platform, paths }: Window
     return {
       state: "unknown",
       reason: "inspection-failed",
-      detail: `powershell.exe could not inspect the Windows Root stores (exit ${ran.success.exitCode}).`,
+      detail: `Lando could not read the Windows Root stores: powershell.exe exited with code ${ran.success.exitCode}.`,
     };
   });
 

@@ -602,6 +602,14 @@ export const TEST_SELECTIONS = [
     liveProvider: true,
   },
   {
+    id: "ca-mkcert-nss-trust-live",
+    paths: ["plugins/ca-mkcert/test/nss-trust.integration.test.ts"],
+    unit: "exclude",
+    jobs: [{ workflow: "nightly.yml", job: "provider-lando-e2e" }],
+    needs: "LANDO_TEST_DOCKER_SOCKET and network for Debian and Ubuntu NSS packages",
+    liveProvider: true,
+  },
+  {
     id: "nightly-tier",
     paths: NIGHTLY_TIER_TESTS,
     unit: "exclude",

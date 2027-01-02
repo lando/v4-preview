@@ -298,7 +298,7 @@ If you are looking for a public surface or policy:
 | Manifest-only router selection, static global-service requirements, and plan-cache identity | 04 + 10 + 11 | §4.3 + §9.5 + §10.2 |
 | Exact route-application acceptance, served-TLS proof, one-label default-domain certificates and proof hostnames, single-label HTTPS wildcard refusal, retained-route partition omission of uncoverable legacy HTTPS legs across selected stop/start/relaunch and global policy cleanup, router mutation lock, bounded convergence, warm-route reuse, and stopped-router withdrawal | 11 | §10.2.1 |
 | Certificate authority, proxy trust, Effect HTTP client, strict content decoding, redirect target policy (`outboundRedirects.allowPrivateHosts`), request policy, and downloads | 11 | §10.3 |
-| Trust store rows and kinds, browser NSS database discovery, scope, and private `certutil` view, `ca-mkcert:install-nss-certutil`, and `TrustStoreChange.changed` | 11 | §10.3 + §10.8 |
+| Trust store rows and kinds, shared browser NSS inventory and native read verdicts, write-only `certutil` and its conditional install, browser CA removal commands, and `TrustStoreChange.changed` | 11 | §10.3 + §10.8 |
 | Shared certificate-pair preparation, router leaf renewal, current-root checks, issuer repair, and watched certificate reload | 11 | §10.3 + §10.2.1 |
 | `@lando/sdk/certificates` container leaf paths (`serviceLeafCertificatePaths`, `SERVICE_LEAF_CERTIFICATE_DIR`), direct and cloned `build.prepare` `LANDO_SERVICE_KEY` redaction scope | 03 + 06 + 11 | §3.7 + §6.8 + §10.3 |
 | External-tool egress exception and browser authorization | 11 | §10.3.1 + §10.3.5 |

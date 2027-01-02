@@ -15,7 +15,7 @@ import {
   okResult,
   patchHostArtifact,
 } from "./_fixtures.ts";
-import { makeFakeCertutil } from "./support/fake-certutil.ts";
+import { makeFakeCertutil, writeNssFixture } from "./support/fake-certutil.ts";
 
 const { rootA } = TEST_CERTIFICATES;
 const apt = "/usr/bin/apt-get";
@@ -67,7 +67,32 @@ test.each([
   }
 });
 
-test.each([0, 42])("setup handles NSS package exit %d before inspecting or writing NSS", async (exitCode) => {
+test.each([
+  { trust: "C,,", offer: false },
+  { trust: "p,,", offer: false },
+  { trust: ",,", offer: false },
+  { trust: undefined, offer: true },
+])("an existing CA with browser trust $trust needs a certutil offer: $offer", async ({ trust, offer }) => {
+  const harness = await makeCaHarness();
+  try {
+    const nssdb = join(harness.root, ".pki", "nssdb");
+    await mkdir(harness.caRoot);
+    await writeFile(join(harness.caRoot, "rootCA.pem"), rootA);
+    writeNssFixture(nssdb, trust === undefined ? [] : [{ nickname: "local CA", trust, pem: rootA }]);
+    const { ca } = makeCa(harness, makeFakeMkcertRunner({ caRoot: harness.caRoot }), {
+      env: { HOME: harness.root, CAROOT: harness.caRoot, PATH: "" },
+      exists: (path) => path === apt,
+    });
+    const proposals = await Effect.runPromise(ca.planHostChanges ?? Effect.succeed([]));
+    expect(proposals.map(({ change }) => String(change.id))).toEqual(
+      offer ? ["ca-mkcert:install-nss-certutil"] : [],
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test.each([0, 42])("setup handles NSS package exit %d before writing NSS", async (exitCode) => {
   const harness = await makeCaHarness();
   const restore = patchHostArtifact(MKCERT_BIN);
   try {

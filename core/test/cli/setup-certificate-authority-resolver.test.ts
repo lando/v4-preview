@@ -172,7 +172,7 @@ describe("CA setup resolver", () => {
         code: "LANDO_CA_TRUST_INCOMPLETE",
         body: "Homebrew CA bundle at /b/cert.pem does not trust the local CA: `brew postinstall ca-certificates` failed: Permission denied.",
       },
-      { code: "LANDO_CA_TRUST_INCOMPLETE", body: "NSS database could not be checked for the local CA." },
+      { code: "LANDO_CA_TRUST_INCOMPLETE", body: "NSS database may not trust the local CA." },
     ]);
     expect(await Effect.runPromise(commandWarnings.list)).toEqual([
       {
@@ -184,7 +184,7 @@ describe("CA setup resolver", () => {
       },
       {
         code: "LANDO_CA_TRUST_INCOMPLETE",
-        message: "NSS database could not be checked for the local CA.",
+        message: "NSS database may not trust the local CA.",
         context: { store: "nss", state: "unknown", reason: "inspection-failed" },
       },
     ]);
