@@ -4,7 +4,7 @@ import { detectTemplateDirective } from "@lando/landofile/template-render";
 import { ConfigError, NotImplementedError, isErrnoCode } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { assertConfigReadable } from "./readiness.ts";
-import { editConfigInstruction, writeConfigCommand } from "./write-advice.ts";
+import { editConfigInstruction } from "./write-advice.ts";
 
 export type AppConfigVerb = "set" | "unset" | "edit";
 
@@ -24,10 +24,7 @@ export const appConfigTarget = (root: string, layer: "canonical" | "local" = "ca
 
 export type AppConfigTarget = ReturnType<typeof appConfigTarget>;
 
-export const assertAppConfigTarget = Effect.fnUntraced(function* (
-  target: AppConfigTarget,
-  verb: AppConfigVerb,
-) {
+export const assertAppConfigTarget = Effect.fnUntraced(function* (target: AppConfigTarget) {
   const file = target.typescriptFile;
   const exists = yield* Effect.tryPromise({
     try: () => lstat(file).then(() => true),
@@ -46,20 +43,20 @@ export const assertAppConfigTarget = Effect.fnUntraced(function* (
   );
   if (exists)
     return yield* new NotImplementedError({
-      message: `\`${writeConfigCommand(target, verb)}\` does not support the TypeScript Landofile at ${file}.`,
+      message: `Lando cannot edit the TypeScript Landofile at ${file}.`,
       commandId: "app:config",
       remediation: `Edit the TypeScript source at ${file} directly, or inspect it with \`lando app config view --source resolved\`.`,
     });
   yield* assertConfigReadable(target.root);
 });
 
-export const mutableAppConfigText = (target: AppConfigTarget, content: string, verb: "set" | "unset") => {
+export const mutableAppConfigText = (target: AppConfigTarget, content: string) => {
   const directive = detectTemplateDirective(content);
   return directive === undefined
     ? Effect.succeed(content)
     : Effect.fail(
         new NotImplementedError({
-          message: `\`${writeConfigCommand(target, verb)}\` does not support the templated Landofile at ${target.file} (\`template: ${directive.engineId}\`).`,
+          message: `Lando cannot change single settings in the templated Landofile at ${target.file} (\`template: ${directive.engineId}\`).`,
           commandId: "app:config",
           remediation: `${editConfigInstruction(target)} to preserve the template directive and authored source.`,
         }),

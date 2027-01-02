@@ -34,7 +34,7 @@ const save = () => {
     recoveryDir: Effect.succeed(dir),
   }).lockedBy((body) => body);
   return Effect.runPromise(
-    mutateConfig(store, { verb: "set", dryRun: false }, (attempt) =>
+    mutateConfig(store, { dryRun: false }, (attempt) =>
       attempt.writeText(file, attempt.text.replace("a: 1", "a: 2")),
     ).pipe(Effect.catch((error) => Effect.succeed(error))),
   );

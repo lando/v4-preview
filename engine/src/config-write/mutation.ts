@@ -21,13 +21,11 @@ import {
   publishIfUnchanged,
   readConfigSnapshotBytes,
 } from "./publish.ts";
-import { writeConfigCommand } from "./write-advice.ts";
 
 interface ConfigStoreFields<ERead, EWrite, RRead> {
   readonly file: string;
   /** The command family users run, for example `lando app:config`. */
   readonly command: string;
-  readonly local?: boolean;
   readonly commandId: string;
   readonly label: string;
   /** Checks that must hold before every read and again before publishing. */
@@ -53,8 +51,6 @@ export const configStore = <ERead, EWrite, RRead>(fields: ConfigStoreFields<ERea
   ): ConfigStore<ERead, EWrite, ELock, RRead, RLock> => ({ ...fields, withLock }),
 });
 
-type WriteVerb = "set" | "unset" | "edit";
-
 /** One attempt's view of the file: the text it read, and a writer bound to those bytes. */
 export interface ConfigWriteAttempt<ERead, EWrite, RRead> {
   readonly text: string;
@@ -70,23 +66,18 @@ export interface ConfigWriteAttempt<ERead, EWrite, RRead> {
 
 const SET_ATTEMPTS = 3;
 
-const storeCommand = (
-  store: Pick<ConfigStoreFields<unknown, unknown, unknown>, "command" | "local">,
-  verb: WriteVerb,
-) => writeConfigCommand({ configCommand: store.command, local: store.local === true }, verb);
-
-const symlinkRefusal = (store: ConfigStore<unknown, unknown, unknown, unknown, unknown>, verb: WriteVerb) =>
+const symlinkRefusal = (store: ConfigStore<unknown, unknown, unknown, unknown, unknown>) =>
   new NotImplementedError({
-    message: `\`${storeCommand(store, verb)}\` does not write through the symbolic link at ${store.file}.`,
+    message: `Lando does not write through the symbolic link at ${store.file}.`,
     commandId: store.commandId,
     remediation: `Edit the file the link points to directly, or replace the link at ${store.file} with a regular file.`,
   });
 
-const conflict = (store: ConfigStore<unknown, unknown, unknown, unknown, unknown>, verb: WriteVerb) =>
+const conflict = (store: ConfigStore<unknown, unknown, unknown, unknown, unknown>) =>
   new ConfigWriteConflictError({
     file: store.file,
-    message: `The ${store.label} kept changing during \`${storeCommand(store, verb)}\`.`,
-    remediation: `Retry \`${storeCommand(store, verb)}\` once nothing else is writing ${store.file}.`,
+    message: `The ${store.label} kept changing while Lando was editing it.`,
+    remediation: `Retry once nothing else is writing ${store.file}.`,
   });
 
 const readConfigTarget = async (file: string): Promise<ConfigSnapshot | "link"> => {
@@ -99,7 +90,6 @@ const readConfigTarget = async (file: string): Promise<ConfigSnapshot | "link"> 
 
 const readStore = <ERead, EWrite, ELock, RRead, RLock>(
   store: ConfigStore<ERead, EWrite, ELock, RRead, RLock>,
-  verb: WriteVerb,
 ) =>
   store.ready.pipe(
     Effect.andThen(
@@ -108,9 +98,7 @@ const readStore = <ERead, EWrite, ELock, RRead, RLock>(
         catch: store.readFailure,
       }),
     ),
-    Effect.flatMap((read) =>
-      read === "link" ? Effect.fail(symlinkRefusal(store, verb)) : Effect.succeed(read),
-    ),
+    Effect.flatMap((read) => (read === "link" ? Effect.fail(symlinkRefusal(store)) : Effect.succeed(read))),
   );
 
 // Windows can report EPERM for a reader that disallows replacement as well as for an
@@ -125,7 +113,6 @@ const blockedReplacement = (cause: unknown) =>
 const attemptFor = <ERead, EWrite, ELock, RRead, RLock>(
   store: ConfigStore<ERead, EWrite, ELock, RRead, RLock>,
   snapshot: ConfigSnapshot,
-  verb: WriteVerb,
 ): ConfigWriteAttempt<ERead, EWrite, RRead> => ({
   text: configSnapshotText(snapshot),
   writeText: Effect.fnUntraced(function* (file: string, content: string) {
@@ -135,7 +122,7 @@ const attemptFor = <ERead, EWrite, ELock, RRead, RLock>(
       content,
       snapshot,
       readSnapshot: readConfigTarget,
-      stale: () => conflict(store, verb),
+      stale: () => conflict(store),
       writeFailure: (cause) => ({ cause }),
     });
     for (let attempt = 0; ; attempt++) {
@@ -159,8 +146,8 @@ const attemptFor = <ERead, EWrite, ELock, RRead, RLock>(
       // The failed scope already ran stage cleanup. Recheck readiness and symlinks, then
       // stage afresh with the same snapshot guard immediately before the next rename.
       yield* Effect.sleep(delay);
-      const current = yield* readStore(store, verb);
-      if (!configSnapshotsMatch(snapshot, current)) return yield* Effect.fail(conflict(store, verb));
+      const current = yield* readStore(store);
+      if (!configSnapshotsMatch(snapshot, current)) return yield* Effect.fail(conflict(store));
     }
   }),
 });
@@ -171,12 +158,10 @@ const attemptFor = <ERead, EWrite, ELock, RRead, RLock>(
  */
 export const mutateConfig = <A, E, R, ERead, EWrite, ELock, RRead, RLock>(
   store: ConfigStore<ERead, EWrite, ELock, RRead, RLock>,
-  options: { readonly verb: "set" | "unset"; readonly dryRun: boolean },
+  options: { readonly dryRun: boolean },
   run: (attempt: ConfigWriteAttempt<ERead, EWrite, RRead>) => Effect.Effect<A, E, R>,
 ) => {
-  const once = readStore(store, options.verb).pipe(
-    Effect.flatMap((snapshot) => run(attemptFor(store, snapshot, options.verb))),
-  );
+  const once = readStore(store).pipe(Effect.flatMap((snapshot) => run(attemptFor(store, snapshot))));
   if (options.dryRun) return once;
   const attempt = (remaining: number): typeof once =>
     remaining <= 1
@@ -299,12 +284,12 @@ export const editConfig = Effect.fnUntraced(function* <
   },
   run: (attempt: ConfigEditAttempt<ERead, EWrite, RRead>) => Effect.Effect<A, E, R>,
 ) {
-  const snapshot = yield* readStore(store, "edit");
+  const snapshot = yield* readStore(store);
   const opened = configSnapshotText(snapshot);
   const { openEditor } = options;
   const edited = openEditor === undefined ? undefined : yield* Effect.promise(() => openEditor(opened));
   if (edited?.kind !== "edited") {
-    const outcome = yield* run({ ...attemptFor(store, snapshot, "edit"), edited });
+    const outcome = yield* run({ ...attemptFor(store, snapshot), edited });
     return { ...outcome, merged: false };
   }
   const buffer = edited.content;
@@ -312,10 +297,10 @@ export const editConfig = Effect.fnUntraced(function* <
     | { readonly _tag: "saved"; readonly outcome: A & { readonly merged: boolean } }
     | { readonly _tag: "refused"; readonly refusal: EditRefusal };
   const refused = (refusal: EditRefusal) => Effect.succeed<Saved>({ _tag: "refused", refusal });
-  const once = readStore(store, "edit").pipe(
+  const once = readStore(store).pipe(
     Effect.flatMap((current) =>
       Effect.gen(function* () {
-        const attempt = attemptFor(store, current, "edit");
+        const attempt = attemptFor(store, current);
         let nextEdited = edited;
         let merged = false;
         if (!configSnapshotsMatch(snapshot, current)) {

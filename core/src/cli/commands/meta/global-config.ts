@@ -108,18 +108,15 @@ export const globalConfigSet = Effect.fn("GlobalConfig.set")(function* (
     );
   }
   const dryRun = options.dryRun === true;
-  const outcome = yield* mutateConfig(
-    globalConfigStore(filePath, "set"),
-    { verb: "set", dryRun },
-    (attempt) =>
-      runSetVerb({
-        ...globalConfigDocument(filePath, "set", attempt),
-        key,
-        raw,
-        type: options.type,
-        redactValue: options.redactValue,
-        dryRun,
-      }),
+  const outcome = yield* mutateConfig(globalConfigStore(filePath), { dryRun }, (attempt) =>
+    runSetVerb({
+      ...globalConfigDocument(filePath, "set", attempt),
+      key,
+      raw,
+      type: options.type,
+      redactValue: options.redactValue,
+      dryRun,
+    }),
   );
   return {
     subcommand: "set",
@@ -147,10 +144,8 @@ export const globalConfigUnset = Effect.fn("GlobalConfig.unset")(function* (
     );
   }
   const dryRun = options.dryRun === true;
-  const outcome = yield* mutateConfig(
-    globalConfigStore(filePath, "unset"),
-    { verb: "unset", dryRun },
-    (attempt) => runUnsetVerb({ ...globalConfigDocument(filePath, "unset", attempt), key, dryRun }),
+  const outcome = yield* mutateConfig(globalConfigStore(filePath), { dryRun }, (attempt) =>
+    runUnsetVerb({ ...globalConfigDocument(filePath, "unset", attempt), key, dryRun }),
   );
   return {
     subcommand: "unset",
@@ -183,7 +178,7 @@ export const globalConfigEdit = Effect.fn("GlobalConfig.edit")(function* (
     );
   const dryRun = options.dryRun === true;
   const outcome = yield* editConfig(
-    globalConfigStore(filePath, "edit"),
+    globalConfigStore(filePath),
     {
       dryRun,
       openEditor: (text) =>

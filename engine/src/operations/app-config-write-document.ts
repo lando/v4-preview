@@ -22,15 +22,14 @@ import { validateLandofileReplacement } from "../services/landofile-live.ts";
 import { withAppMutationLock } from "./app-mutation-lock.ts";
 import { warnUnusedRecipeOption } from "./recipe-options.ts";
 
-export const appConfigStore = (target: AppConfigTarget, verb: AppConfigVerb) => {
-  const { file, root, configCommand, local } = target;
+export const appConfigStore = (target: AppConfigTarget) => {
+  const { file, root, configCommand } = target;
   return configStore({
     file,
     command: configCommand,
-    local,
     commandId: "app:config",
     label: "app Landofile",
-    ready: assertAppConfigTarget(target, verb),
+    ready: assertAppConfigTarget(target),
     readFailure: (cause) =>
       new ConfigError({
         message: `Failed to read ${file}`,
@@ -95,9 +94,7 @@ export const appConfigDocument = <ERead, EWrite, RRead>(
   return {
     file,
     readText:
-      edit.verb === "edit"
-        ? Effect.succeed(attempt.text)
-        : mutableAppConfigText(target, attempt.text, edit.verb),
+      edit.verb === "edit" ? Effect.succeed(attempt.text) : mutableAppConfigText(target, attempt.text),
     configCommand,
     local,
     schema: "LandofileShape" as const,

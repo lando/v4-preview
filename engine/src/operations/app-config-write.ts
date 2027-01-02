@@ -122,9 +122,9 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
   const { value: raw, type, redactValue } = options;
   const root = yield* mutationRoot(options.cwd);
   const target = appConfigTarget(root, options.local ? "local" : "canonical");
-  const store = appConfigStore(target, "set");
+  const store = appConfigStore(target);
   const dryRun = options.dryRun === true;
-  const outcome = yield* mutateConfig(store, { verb: "set", dryRun }, (attempt) =>
+  const outcome = yield* mutateConfig(store, { dryRun }, (attempt) =>
     Effect.gen(function* () {
       const document = appConfigDocument(target, attempt, { verb: "set", key });
       const content = yield* document.readText;
@@ -163,9 +163,9 @@ export const appConfigUnset = Effect.fn("AppConfig.unset")(function* (options: A
   if (key === undefined) return yield* Effect.fail(missingKey("unset", options.local));
   const root = yield* mutationRoot(options.cwd);
   const target = appConfigTarget(root, options.local ? "local" : "canonical");
-  const store = appConfigStore(target, "unset");
+  const store = appConfigStore(target);
   const dryRun = options.dryRun === true;
-  const outcome = yield* mutateConfig(store, { verb: "unset", dryRun }, (attempt) =>
+  const outcome = yield* mutateConfig(store, { dryRun }, (attempt) =>
     runUnsetVerb({
       ...appConfigDocument(target, attempt, { verb: "unset", key }),
       selectTarget: variantTarget,
@@ -219,7 +219,7 @@ const editedPaths = (
 export const appConfigEdit = Effect.fn("AppConfig.edit")(function* (options: AppConfigEditOptions) {
   const root = yield* mutationRoot(options.cwd);
   const target = appConfigTarget(root);
-  const store = appConfigStore(target, "edit");
+  const store = appConfigStore(target);
   const runner = options.editorRunner;
   const dryRun = options.dryRun === true;
   let change: { readonly before: string; readonly after: string } | undefined;

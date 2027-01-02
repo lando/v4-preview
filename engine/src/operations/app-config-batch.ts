@@ -36,7 +36,7 @@ export const setAppConfigBatch = Effect.fnUntraced(function* (
   const { file } = target;
   // A stale publication retries with fresh document bytes and the original input.
   const entries = yield* parseBatchInput(source, file);
-  return yield* mutateConfig(appConfigStore(target, "set"), { verb: "set", dryRun }, (attempt) =>
+  return yield* mutateConfig(appConfigStore(target), { dryRun }, (attempt) =>
     Effect.gen(function* () {
       const document = appConfigDocument(target, attempt, { verb: "set" });
       const text = yield* document.readText;
