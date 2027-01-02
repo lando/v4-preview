@@ -76,6 +76,7 @@ export const makeNssWriter =
             stdin: "",
             timeoutMs: request.timeoutMs,
           })
+          // Callers run this uninterruptibly, so only this timeout can stop certutil, never Ctrl-C.
           .pipe(Effect.interruptible, Effect.timeout(request.timeoutMs + 100));
       }),
     ).pipe(
