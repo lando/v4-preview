@@ -1,12 +1,12 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { appendFile, mkdir, symlink, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { uninitializedWorkspaceContent } from "@lando/git/workspace-repository";
 import { pinGitWorktree } from "@lando/git/worktree-pin";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { ProcessExecError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { ProviderId } from "@lando/sdk/schema";
-import type { LandoEvent } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { type LandoEvent, ProcessRunner } from "@lando/sdk/services";
+import { Effect, Stream } from "effect";
 import { makeEngineGitHost } from "../../src/services/git-host.ts";
 import { openLocalWorkspaces, whereAmI } from "../../src/workspaces/local.ts";
 import { withLocalFixture } from "./local-adapters-fixture.ts";
@@ -215,6 +215,115 @@ test("uninitializedWorkspaceContent uses a private Git view: ignores container .
       ),
     );
     expect(refused).toMatchObject({ _tag: "GitRepositoryError", reason: "git-redirected" });
+  });
+});
+
+test("LFS check-attr or per-file read failures do not hide unpopulated submodule or sibling LFS notices", async () => {
+  await withLocalFixture({ services, routes: false }, async (fixture) => {
+    const subOrigin = join(fixture.parent, "sub-lfs-error-origin");
+    await mkdir(subOrigin, { recursive: true });
+    fixture.git(subOrigin, "init", "-q", "--initial-branch=main");
+    await writeFile(join(subOrigin, "lib.txt"), "submodule library\n");
+    fixture.git(subOrigin, "add", "-A");
+    fixture.git(subOrigin, "commit", "-qm", "sub init");
+    const subCommit = fixture.git(subOrigin, "rev-parse", "HEAD");
+
+    await fixture.projectFile(
+      ".gitmodules",
+      `[submodule "vendor/lib"]\n\tpath = vendor/lib\n\turl = ${subOrigin}\n`,
+    );
+    await fixture.projectFile(".gitattributes", "*.bin filter=lfs diff=lfs merge=lfs -text\n");
+    const pointerA = `version https://git-lfs.github.com/spec/v1\noid sha256:${"d".repeat(64)}\nsize 100\n`;
+    const pointerB = `version https://git-lfs.github.com/spec/v1\noid sha256:${"e".repeat(64)}\nsize 200\n`;
+    await fixture.projectFile("assets/a.bin", pointerA);
+    await fixture.projectFile("assets/b.bin", pointerB);
+    fixture.git(fixture.projectRoot, "add", ".gitmodules", ".gitattributes", "assets/a.bin", "assets/b.bin");
+    fixture.git(
+      fixture.projectRoot,
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      `160000,${subCommit},vendor/lib`,
+    );
+    await mkdir(join(fixture.projectRoot, "vendor", "lib"), { recursive: true });
+    fixture.git(fixture.projectRoot, "commit", "-qm", "add submodule and two lfs pointers");
+
+    const location = await Effect.runPromise(fixture.provide(whereAmI(fixture.projectRoot)));
+    const local = await Effect.runPromise(fixture.provide(openLocalWorkspaces(location)));
+    const created = await Effect.runPromise(
+      fixture.provide(local.create({ name: "lfs-resilient", ref: "HEAD", ...smallClaim })),
+    );
+    const folder = created.receipt.workspace?.directory;
+    if (folder === undefined) throw new Error("Expected workspace folder.");
+
+    // 1. A check-attr failure still returns the discovered unpopulated submodule.
+    const checkAttrFailed = await Effect.runPromise(
+      fixture.provide(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const realRunner = yield* ProcessRunner;
+            let sawCheckAttr = false;
+            const failingRunner = {
+              ...realRunner,
+              run: (options: Parameters<typeof realRunner.run>[0]) =>
+                options.args?.includes("check-attr")
+                  ? Effect.suspend(() => {
+                      sawCheckAttr = true;
+                      return Effect.fail(
+                        new ProcessExecError({
+                          cmd: options.cmd,
+                          message: "Simulated check-attr failure.",
+                          remediation: "Retry.",
+                        }),
+                      );
+                    })
+                  : realRunner.run(options),
+              streamWithExit: (options: Parameters<typeof realRunner.streamWithExit>[0]) =>
+                options.args?.includes("check-attr")
+                  ? Stream.suspend(() => {
+                      sawCheckAttr = true;
+                      return Stream.fail(
+                        new ProcessExecError({
+                          cmd: options.cmd,
+                          message: "Simulated check-attr failure.",
+                          remediation: "Retry.",
+                        }),
+                      );
+                    })
+                  : realRunner.streamWithExit(options),
+            };
+            const host = yield* makeEngineGitHost().pipe(Effect.provideService(ProcessRunner, failingRunner));
+            const pin = yield* pinGitWorktree(host, folder);
+            const result = yield* uninitializedWorkspaceContent(host, pin);
+            expect(sawCheckAttr).toBe(true);
+            return result;
+          }),
+        ),
+      ),
+    );
+    expect(checkAttrFailed).toEqual({ submodules: ["vendor/lib"], lfsFiles: [] });
+
+    // 2. An unreadable LFS file skips only that file and still returns submodules and sibling LFS pointers.
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      const unreadable = join(folder, "assets", "a.bin");
+      await chmod(unreadable, 0o000);
+      try {
+        const partialLfs = await Effect.runPromise(
+          fixture.provide(
+            Effect.scoped(
+              Effect.gen(function* () {
+                const host = yield* makeEngineGitHost();
+                const pin = yield* pinGitWorktree(host, folder);
+                return yield* uninitializedWorkspaceContent(host, pin);
+              }),
+            ),
+          ),
+        );
+        expect(partialLfs).toEqual({ submodules: ["vendor/lib"], lfsFiles: ["assets/b.bin"] });
+      } finally {
+        await chmod(unreadable, 0o644);
+      }
+    }
   });
 });
 

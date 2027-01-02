@@ -513,6 +513,47 @@ const hasAttributeRules = (path: string) =>
     });
   }, "Could not inspect workspace Git attributes.");
 
+const detectUninitializedLfsFiles = Effect.fnUntraced(function* (
+  root: string,
+  view: Effect.Success<ReturnType<typeof openWorktreeView>>,
+  regular: readonly { readonly path: string; readonly oid: string }[],
+) {
+  if (regular.length === 0) return [] as readonly string[];
+  const hasTreeAttributes = regular.some(
+    ({ path }) => path === ".gitattributes" || path.endsWith("/.gitattributes"),
+  );
+  const hasAttributes =
+    hasTreeAttributes ||
+    (yield* hasAttributeRules(join(view.dir, "info", "attributes"))) ||
+    (yield* hasAttributeRules(join(view.dir, "xdg", "git", "attributes")));
+  if (!hasAttributes) return [] as readonly string[];
+  const attributes = nulFields(
+    yield* gitBytes(view.git, ["check-attr", "-z", "--stdin", "filter"], {
+      stdin: nulBytes(regular.map(({ path }) => path)),
+    }),
+  );
+  if (attributes.length !== regular.length * 3) return [] as readonly string[];
+  const lfsCandidates = [];
+  for (const [at, entry] of regular.entries()) {
+    if (attributes[at * 3] === entry.path && attributes[at * 3 + 2] === "lfs") lfsCandidates.push(entry);
+  }
+  if (lfsCandidates.length === 0) return [] as readonly string[];
+  const blobs = yield* readSmallBlobs(
+    view.git,
+    lfsCandidates.map(({ oid }) => oid),
+  );
+  const lfsFiles: string[] = [];
+  for (const entry of lfsCandidates) {
+    const pointer = readLfsPointer(blobs.get(entry.oid)?.toString("latin1") ?? "");
+    if (pointer === undefined) continue;
+    const state = yield* readLfsFile(root, entry.path, pointer).pipe(
+      Effect.orElseSucceed(() => "other" as const),
+    );
+    if (state === "pointer") lfsFiles.push(displayGitPath(entry.path));
+  }
+  return lfsFiles.sort();
+});
+
 /**
  * Inspects a workspace checkout in a private Git view (generated config, copied index, and
  * `O_NOFOLLOW`-copied attributes) for unpopulated submodules (gitlinks without `.git`) and
@@ -531,52 +572,24 @@ export const uninitializedWorkspaceContent = (host: InertGitHost, pin: GitWorktr
       for (const entry of entries) {
         if (entry.stage !== "0") continue;
         if (entry.mode === "160000") {
-          const marker = yield* readWorktreePath(repo.pin.root, `${entry.path}/.git`);
-          if (marker === undefined) submodules.push(displayGitPath(entry.path));
+          const marker = yield* readWorktreePath(repo.pin.root, `${entry.path}/.git`).pipe(
+            Effect.map((info) => ({ ok: true as const, present: info !== undefined })),
+            Effect.orElseSucceed(() => ({ ok: false as const, present: true })),
+          );
+          if (marker.ok && !marker.present) submodules.push(displayGitPath(entry.path));
         } else if (entry.mode === "100644" || entry.mode === "100755") {
           regular.push(entry);
         }
       }
 
-      const lfsFiles: string[] = [];
-      const hasTreeAttributes = regular.some(
-        ({ path }) => path === ".gitattributes" || path.endsWith("/.gitattributes"),
+      // Isolate the advisory LFS probe so a check-attr/blob error never hides discovered submodules.
+      const lfsFiles = yield* detectUninitializedLfsFiles(repo.pin.root, view, regular).pipe(
+        Effect.orElseSucceed(() => [] as readonly string[]),
       );
-      const hasAttributes =
-        hasTreeAttributes ||
-        (yield* hasAttributeRules(join(view.dir, "info", "attributes"))) ||
-        (yield* hasAttributeRules(join(view.dir, "xdg", "git", "attributes")));
-      if (regular.length > 0 && hasAttributes) {
-        const attributes = nulFields(
-          yield* gitBytes(view.git, ["check-attr", "-z", "--stdin", "filter"], {
-            stdin: nulBytes(regular.map(({ path }) => path)),
-          }),
-        );
-        if (attributes.length === regular.length * 3) {
-          const lfsCandidates = [];
-          for (const [at, entry] of regular.entries()) {
-            if (attributes[at * 3] === entry.path && attributes[at * 3 + 2] === "lfs")
-              lfsCandidates.push(entry);
-          }
-          if (lfsCandidates.length > 0) {
-            const blobs = yield* readSmallBlobs(
-              view.git,
-              lfsCandidates.map(({ oid }) => oid),
-            );
-            for (const entry of lfsCandidates) {
-              const pointer = readLfsPointer(blobs.get(entry.oid)?.toString("latin1") ?? "");
-              if (pointer === undefined) continue;
-              if ((yield* readLfsFile(repo.pin.root, entry.path, pointer)) === "pointer") {
-                lfsFiles.push(displayGitPath(entry.path));
-              }
-            }
-          }
-        }
-      }
 
       return {
         submodules: submodules.sort(),
-        lfsFiles: lfsFiles.sort(),
+        lfsFiles,
       } satisfies UninitializedWorkspaceContent;
     }),
   );
