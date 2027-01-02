@@ -103,10 +103,52 @@ test("activation probes and refreshes concurrently, announcing changed trust and
 
   expect(actual.checks?.map(({ verdict }) => verdict)).toEqual(["ready"]);
   expect(actual.notices.map(({ body }) => body)).toEqual([expect.stringContaining("/profiles/changed")]);
-  expect(actual.warnings.map(({ code }) => code)).toEqual(["LANDO_CA_TRUST_INCOMPLETE"]);
+  expect(actual.warnings.map(({ code, context }) => [code, context?.state])).toEqual([
+    ["LANDO_CA_TRUST_INCOMPLETE", "untrusted"],
+  ]);
   expect(actual.warnings[0]?.message).toContain("/profiles/locked does not trust the local CA");
   expect(actual.warnings[0]?.message).toContain("/profiles/unreadable may not trust the local CA");
   expect(actual.warnings[0]?.remediation).toContain("`lando setup`");
+});
+
+test("one warning for unknown browser trust keeps each distinct remedy once", async () => {
+  const unlock = "Unlock the certificate store in Firefox.";
+  const importRoot = "Import rootCA.pem in Chromium.";
+  const { provide, warnings } = harness(
+    Effect.succeed([
+      {
+        id: "nss",
+        name: "Firefox",
+        location: "/profiles/work",
+        changed: false,
+        state: "unknown",
+        remediation: unlock,
+      },
+      {
+        id: "nss",
+        name: "Firefox",
+        location: "/profiles/home",
+        changed: false,
+        state: "unknown",
+        remediation: unlock,
+      },
+      { id: "nss", name: "Chromium", changed: false, state: "unknown", remediation: importRoot },
+    ]),
+  );
+
+  await Effect.runPromise(provide(scanAppUrls(scanInput)));
+
+  const actual = await Effect.runPromise(warnings);
+  expect(actual).toMatchObject([
+    {
+      code: "LANDO_CA_TRUST_INCOMPLETE",
+      context: { state: "unknown" },
+      remediation: `${unlock} ${importRoot}`,
+    },
+  ]);
+  const [warning] = actual;
+  expect(warning?.remediation?.split(unlock)).toHaveLength(2);
+  expect(warning?.remediation?.split(importRoot)).toHaveLength(2);
 });
 
 test("activation escapes browser profile names and locations in trust notices", async () => {

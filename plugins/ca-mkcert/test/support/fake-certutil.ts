@@ -27,6 +27,7 @@ export interface FakeCertutil {
   /** Each `pkcs11.txt` NSS read, whose `library=` lines it loads into the certutil process. */
   readonly moduleConfigs: () => ReadonlyArray<string>;
   readonly entries: (dir: string) => ReadonlyArray<NssEntry> | undefined;
+  readonly replaceEntries: (dir: string, entries?: readonly NssEntry[]) => void;
 }
 
 const BAD_DATABASE = "certutil: function failed: SEC_ERROR_BAD_DATABASE: security library: bad database.";
@@ -43,7 +44,9 @@ export const writeNssFixture = (dir: string, entries: ReadonlyArray<NssEntry> = 
     CREATE INDEX IF NOT EXISTS subject ON nssPublic(a101);
     DELETE FROM nssPublic;`);
   key.run(
-    "CREATE TABLE IF NOT EXISTS metaData(id TEXT PRIMARY KEY, item1 BLOB, item2 BLOB); DELETE FROM metaData;",
+    `CREATE TABLE IF NOT EXISTS metaData(id TEXT PRIMARY KEY, item1 BLOB, item2 BLOB);
+     DELETE FROM metaData WHERE id <> 'password';
+     INSERT OR IGNORE INTO metaData(id,item1,item2) VALUES('password',randomblob(20),x'01');`,
   );
   const inserted = new Set<string>();
   for (const { nickname, pem, trust, trustRecord, unsigned } of entries) {
@@ -111,6 +114,7 @@ export const makeFakeCertutil = (
   databases: Readonly<Record<string, ReadonlyArray<NssEntry>>> = {},
   options: {
     readonly addError?: string;
+    readonly afterAdd?: (dir: string) => void;
     readonly exitAfterAdd?: "timeout" | "hang";
     readonly fallback?: Context.Service.Shape<typeof ProcessRunner>;
   } = {},
@@ -120,6 +124,10 @@ export const makeFakeCertutil = (
   const calls: Array<{ readonly cmd: string; readonly args: ReadonlyArray<string> }> = [];
   const opened: string[] = [];
   const moduleConfigs: string[] = [];
+  const replaceEntries = (dir: string, entries: readonly NssEntry[] = []) => {
+    writeNssFixture(dir, entries);
+    state.set(dir, [...entries]);
+  };
 
   const answer = async ({ cmd, args, env }: ProcessSpawnOptions): Promise<ProcessResult> => {
     const given = (args[args.indexOf("-d") + 1] ?? "").replace(/^sql:/u, "");
@@ -147,16 +155,15 @@ export const makeFakeCertutil = (
         pem,
         trustRecord,
       });
-      writeNssFixture(dir, kept);
-      state.set(dir, kept);
+      replaceEntries(dir, kept);
+      options.afterAdd?.(dir);
       return partial
         ? { exitCode: 255, stdout: "", stderr: options.addError ?? "" }
         : { exitCode: 0, stdout: "", stderr: "" };
     }
     if (args[0] === "-D") {
       const kept = entries.filter((entry) => entry.nickname !== nickname);
-      writeNssFixture(dir, kept);
-      state.set(dir, kept);
+      replaceEntries(dir, kept);
       return { exitCode: 0, stdout: "", stderr: "" };
     }
     throw new Error(`unexpected certutil operation: ${args[0]}`);
@@ -185,5 +192,6 @@ export const makeFakeCertutil = (
     opened: () => [...opened],
     moduleConfigs: () => [...moduleConfigs],
     entries: (dir) => state.get(dir),
+    replaceEntries,
   };
 };

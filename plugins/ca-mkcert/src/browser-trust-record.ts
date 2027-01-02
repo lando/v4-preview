@@ -1,17 +1,17 @@
-import { lstatSync, realpathSync } from "node:fs";
 import { stat } from "node:fs/promises";
-import { join } from "node:path";
 import { isErrnoCode } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { defineTransitions } from "@lando/sdk/transitions";
 import { DateTime, Effect, Schema } from "effect";
 import type { NssDatabase } from "./nss-databases.ts";
+import type { ReadableNssStore } from "./nss-store.ts";
 
+const Sha256 = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u));
 const BrowserTrustAddition = Schema.Struct({
   directory: AbsolutePath,
-  cert9Identity: Schema.String.check(Schema.isPattern(/^\d+:\d+$/u)),
-  rootSha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)),
+  saltSha256: Schema.optionalKey(Sha256),
+  rootSha256: Sha256,
   addedAt: Schema.DateTimeUtcFromString,
 });
 export const BrowserTrustRecord = Schema.Struct({ additions: Schema.Array(BrowserTrustAddition) });
@@ -39,30 +39,19 @@ type BrowserTrustKey = Omit<typeof BrowserTrustAddition.Type, "addedAt">;
 
 export const browserTrustKey = (
   database: NssDatabase,
-  cert9: string,
+  { identity: { saltSha256 } }: ReadableNssStore,
   rootSha256: string,
-): BrowserTrustKey | undefined => {
-  try {
-    const realDirectory = realpathSync(database.dir);
-    if (!database.allowed(realDirectory) || realpathSync(join(database.dir, "cert9.db")) !== cert9) {
-      return undefined;
-    }
-    const file = lstatSync(cert9, { bigint: true });
-    if (!file.isFile()) return undefined;
-    // Snap advances its `current` link when it copies a profile to the next revision.
-    return {
-      directory: AbsolutePath.make(database.dir),
-      cert9Identity: `${file.dev}:${file.ino}`,
-      rootSha256,
-    };
-  } catch (cause) {
-    if (cause instanceof Error) return undefined;
-    throw cause;
-  }
-};
+): BrowserTrustKey => ({
+  // Snap advances its `current` link when it copies a profile to the next revision.
+  directory: AbsolutePath.make(database.dir),
+  ...(saltSha256 === undefined ? {} : { saltSha256 }),
+  rootSha256,
+});
 
 export const sameBrowserTrustKey = (a: BrowserTrustKey, b: BrowserTrustKey): boolean =>
-  a.directory === b.directory && a.cert9Identity === b.cert9Identity && a.rootSha256 === b.rootSha256;
+  a.directory === b.directory &&
+  a.rootSha256 === b.rootSha256 &&
+  (a.saltSha256 === undefined || b.saltSha256 === undefined || a.saltSha256 === b.saltSha256);
 
 export const recordBrowserTrustAddition = Effect.fnUntraced(function* (
   current: BrowserTrustRecord | null,

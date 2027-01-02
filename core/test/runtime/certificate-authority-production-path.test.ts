@@ -105,7 +105,7 @@ test("bundled mkcert issues certs when the production runtime prepares a plan, n
             }),
           );
           const authority = yield* Context.get(context, CertificateAuthorityResolver).resolve;
-          yield* authority.setup({ force: false });
+          yield* authority.setup({ force: false, skipTrustInstall: true });
           const issuedBySetup = issuances.length;
           const plan = yield* planWithCapabilities(
             literalLandofile(landofile, appRoot),
@@ -120,7 +120,7 @@ test("bundled mkcert issues certs when the production runtime prepares a plan, n
 
     // Then: selection, issued files, CA material, and service plan metadata are production-shaped.
     expect(result.authorityId).toBe("mkcert");
-    // Trust is a planned host change; setup handed no approval, so mkcert never touched a store.
+    // This fixture exercises root creation and issuance, not host trust changes.
     expect(await exists(setupMarker)).toBe(false);
     expect(result.issuedWhilePlanning).toBe(0);
     // Setup needs one throwaway issuance to create the root; preparation needs the service leaf.

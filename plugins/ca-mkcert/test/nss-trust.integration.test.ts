@@ -1,13 +1,15 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProcessResult } from "@lando/sdk/services";
 import { TEST_CERTIFICATES } from "@lando/sdk/test";
 import { Effect } from "effect";
 
+import { openBrowserTrust } from "../src/browser-trust-record.ts";
 import { makeNssTrust } from "../src/nss-trust.ts";
 import { makeLocalCaHostMaintainer } from "../src/uninstall-trust.ts";
 import { browserTrustState } from "./support/browser-trust-state.ts";
@@ -126,15 +128,14 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
           const tty: Exec = (args) =>
             docker(["exec", "-t", "--user", `${uid}:${gid}`, "-e", "NSS_TRUST_TYPE=NSS", name, ...args]);
           const list = (dir: string) => checked(exec(["certutil", "-L", "-d", `sql:${dir}`]));
-          const trustFor = (home: string, path = "") =>
+          const trustFor = (home: string, path = "", stateStore = browserTrustState(home)) =>
             makeNssTrust({
               processRunner: containerWriter(tty, root),
-              stateStore: browserTrustState(home),
+              stateStore,
               env: { HOME: home, PATH: path },
               platform: "linux",
             });
-          const install = async (home: string) => {
-            const trust = trustFor(home, bin);
+          const install = async (home: string, trust = trustFor(home, bin)) => {
             const before = await Effect.runPromise(trust.inspect(ROOT));
             return Effect.runPromise(trust.install(root, ROOT, before));
           };
@@ -193,6 +194,33 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
               entry.state,
               entry.reason,
             ]);
+            if (entry.name === "absent") {
+              const state = browserTrustState(home);
+              const trust = trustFor(home, bin, state);
+              const [after] = await install(home, trust);
+              expect(after).toMatchObject({ changed: true, status: { state: "trusted" } });
+              {
+                using key = new Database(join(dir, "key4.db"), { readonly: true });
+                const password = key
+                  .query<{ item1: Uint8Array }, []>("SELECT item1 FROM metaData WHERE id = 'password'")
+                  .get();
+                if (password === null) throw new Error("NSS did not create the password metadata");
+                const receipt = await Effect.runPromise(
+                  openBrowserTrust(state).pipe(Effect.flatMap((bucket) => bucket.get)),
+                );
+                expect(receipt?.additions[0]?.saltSha256).toBe(
+                  createHash("sha256").update(password.item1).digest("hex"),
+                );
+              }
+              const old = join(home, "old-db");
+              await rename(dir, old);
+              await cp(old, dir, { recursive: true });
+              const nickname = "mkcert development CA 4096";
+              await checked(exec(["certutil", "-D", "-d", `sql:${dir}`, "-n", nickname]));
+
+              expect(await Effect.runPromise(trust.refresh({ caroot: root, root: ROOT }))).toEqual([]);
+              expect(await list(dir)).not.toContain(nickname);
+            }
             if (entry.name === "primary-password") {
               const [after] = await install(home);
               expect(after?.status).toMatchObject({

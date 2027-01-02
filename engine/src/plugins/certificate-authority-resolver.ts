@@ -161,9 +161,6 @@ export class CertificateAuthorityResolver extends Context.Service<
         if (!isCertificateAuthorityFactory(factory)) {
           return yield* Effect.fail(loadError(`Certificate authority ${id} does not export a make factory.`));
         }
-        const pluginStateRoot = yield* preparePluginStateRoot(paths, pluginName).pipe(
-          mapFailures((cause) => loadError(`Failed to prepare plugin state for ${pluginName}.`, cause)),
-        );
         const layer = yield* Effect.try({
           try: () =>
             factory.make(
@@ -171,7 +168,7 @@ export class CertificateAuthorityResolver extends Context.Service<
                 id: pluginName,
                 managedFileService,
                 stateStore,
-                pluginStateRoot,
+                pluginStateRoot: () => preparePluginStateRoot(paths, pluginName),
                 privateFileAccess,
                 httpClient,
               }),

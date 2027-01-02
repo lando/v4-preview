@@ -1,8 +1,22 @@
-import { Context, type Effect, type Redacted } from "effect";
+import { Clock, Context, Effect, type Redacted } from "effect";
 
 import type { CaError } from "../errors/index.ts";
 import type { CertificateSpec, TrustStoreChange, TrustStoreStatus } from "../schema/index.ts";
 import type { HostChangeApplier, HostChangeApplyError, HostChangeProposal } from "./host-change.ts";
+
+/** Total budget for checking and updating browser trust during activation. */
+export const BROWSER_TRUST_REFRESH_MS = 9_000;
+
+/** Monotonic clock shared by the caller's deadline and browser write admission. */
+export const browserTrustClockMs = Clock.monotonicTimeNanos.pipe(
+  Effect.map((nanoseconds) => Number(nanoseconds / 1_000_000n)),
+);
+
+/** The activation's deadline on `browserTrustClockMs`, if the caller supplied one. */
+export const BrowserTrustRefreshDeadline = Context.Reference<number | undefined>(
+  "@lando/core/BrowserTrustRefreshDeadline",
+  { defaultValue: () => undefined },
+);
 
 export interface CaSetupOptions {
   readonly force: boolean;
@@ -76,9 +90,12 @@ export class CertificateAuthority extends Context.Service<
     /**
      * Refresh browser trust for the existing, system-trusted root in existing user-writable
      * stores. Runs only for local HTTPS activation, alongside scanning and within the caller's
-     * deadline. Must be interruptible; never prompts, elevates, downloads or installs tools,
+     * deadline. Waits are interruptible; once a write starts it must settle and save its receipt
+     * before honoring cancellation. Do not start a write without time left to finish it. Never
+     * prompts, elevates, downloads or installs tools,
      * creates a root or browser store, or writes the system store. Report only stores that changed
-     * or whose updates failed. Leave unreadable stores and deliberate browser distrust alone.
+     * or whose updates failed. Leave unreadable stores, busy records, and deliberate removals or
+     * distrust alone. Records identify the same database across profile copies, not just one inode.
      * Absent means the authority does not support refresh.
      */
     readonly refreshTrust?: Effect.Effect<ReadonlyArray<TrustStoreChange>, CaError>;

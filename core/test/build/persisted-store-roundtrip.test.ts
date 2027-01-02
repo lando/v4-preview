@@ -61,7 +61,7 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
     additions: [
       {
         directory: "/tmp/home/.zen/custom",
-        cert9Identity: "75:1234",
+        saltSha256: "b".repeat(64),
         rootSha256: SHA256_HEX,
         addedAt: ISO_TIMESTAMP,
       },

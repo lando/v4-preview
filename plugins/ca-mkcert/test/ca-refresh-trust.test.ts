@@ -43,6 +43,8 @@ const fixture = async (
       const tool = join(bin, process.platform === "win32" ? "certutil.cmd" : "certutil");
       await writeFile(tool, "");
       await chmod(tool, 0o755);
+    } else {
+      await writeFile(join(bin, process.platform === "win32" ? "apt.cmd" : "apt"), "", { mode: 0o755 });
     }
     await mkdir(harness.caRoot);
     await writeFile(rootFile, rootA);
@@ -143,16 +145,17 @@ test("start honors a removal from a database setup recorded; explicit setup adds
   }
 });
 
-test.each(["replaced file", "new root"] as const)(
+test.each(["recreated database", "new root"] as const)(
   "a %s does not inherit a removal decision",
   async (change) => {
     const f = await fixture();
     try {
       await f.setup();
-      if (change === "replaced file") {
-        await rename(join(f.dir, "cert9.db"), join(f.dir, "old-cert9.db"));
-        writeNssFixture(f.dir);
+      if (change === "recreated database") {
+        await rm(f.dir, { recursive: true });
+        f.certutil.replaceEntries(f.dir);
       } else {
+        f.certutil.replaceEntries(f.dir);
         await writeFile(f.rootFile, rootB);
       }
 
@@ -164,13 +167,29 @@ test.each(["replaced file", "new root"] as const)(
   },
 );
 
+test("a replaced cert9 file with the same database salt keeps the user's removal", async () => {
+  const f = await fixture();
+  try {
+    await f.setup();
+    f.certutil.replaceEntries(f.dir);
+    const cert = join(f.dir, "cert9.db");
+    await rename(cert, `${cert}.old`);
+    await cp(`${cert}.old`, cert);
+
+    expect(await f.refresh()).toEqual([]);
+    expect(f.certutil.calls()).toHaveLength(1);
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("setup repairs trust without claiming ownership of an existing certificate", async () => {
   const f = await fixture({
     entries: [{ nickname: "My CA", trust: "C,,", pem: rootA, trustRecord: "pkcs11" }],
   });
   try {
     expect((await f.setup()).trustStores.find(({ id }) => id === "nss")).toMatchObject({ changed: true });
-    writeNssFixture(f.dir);
+    f.certutil.replaceEntries(f.dir);
 
     expect(await f.refresh()).toMatchObject([{ state: "trusted", changed: true }]);
   } finally {
@@ -203,7 +222,10 @@ test.each([
 ] as const)("reports $reason only for a database that needs an import", async ({ reason, ...options }) => {
   const f = await fixture(options);
   try {
-    expect(await f.refresh()).toMatchObject([{ id: "nss", changed: false, reason }]);
+    const rows = await f.refresh();
+    expect(rows).toMatchObject([{ id: "nss", changed: false, reason }]);
+    if (reason === "certutil-missing")
+      expect(rows[0]?.remediation).toContain("sudo apt install libnss3-tools");
     expect(f.certutil.entries(f.dir)).toEqual([]);
   } finally {
     await f.cleanup();
@@ -235,34 +257,39 @@ test("a successful addition prunes records for removed browser directories", asy
   }
 });
 
-test("a Snap revision copy keeps the stable directory and does not touch trust or state", async () => {
-  const f = await fixture({ snap: true, withFallbackDatabase: true });
-  try {
-    // Keep the native fallback unopened until after setup has recorded the Snap path.
-    const unopened = join(f.root, "unopened");
-    await rename(f.fallbackDir, unopened);
-    await f.setup();
-    const original = await f.record();
-    expect(original?.additions.map(({ directory }) => directory)).toEqual([f.stable]);
-    const next = join(f.snap, "43");
-    const current = join(f.snap, "current");
-    await cp(join(f.snap, "42"), next, { recursive: true });
-    await rm(current);
-    await symlink(next, current, process.platform === "win32" ? "junction" : "dir");
-    await rm(join(f.snap, "42"), { recursive: true });
-    const before = { runs: f.childRuns(), opens: f.stateOpens() };
+test.each(["present", "removed"] as const)(
+  "a Snap revision copy preserves a %s certificate",
+  async (trust) => {
+    const f = await fixture({ snap: true, withFallbackDatabase: true });
+    try {
+      // Keep the native fallback unopened until after setup has recorded the Snap path.
+      const unopened = join(f.root, "unopened");
+      await rename(f.fallbackDir, unopened);
+      await f.setup();
+      const original = await f.record();
+      expect(original?.additions.map(({ directory }) => directory)).toEqual([f.stable]);
+      if (trust === "removed") f.certutil.replaceEntries(f.dir);
+      const next = join(f.snap, "43");
+      const current = join(f.snap, "current");
+      await cp(join(f.snap, "42"), next, { recursive: true });
+      await rm(current);
+      await symlink(next, current, process.platform === "win32" ? "junction" : "dir");
+      await rm(join(f.snap, "42"), { recursive: true });
+      const before = { runs: f.childRuns(), opens: f.stateOpens() };
 
-    expect(await f.refresh()).toEqual([]);
-    expect({ runs: f.childRuns(), opens: f.stateOpens() }).toEqual(before);
-    expect(await f.record()).toEqual(original);
+      expect(await f.refresh()).toEqual([]);
+      expect(f.childRuns()).toBe(before.runs);
+      if (trust === "present") expect(f.stateOpens()).toBe(before.opens);
+      expect(await f.record()).toEqual(original);
 
-    await rename(unopened, f.fallbackDir);
-    expect(await f.refresh()).toMatchObject([{ location: f.fallbackDir, changed: true }]);
-    expect((await f.record())?.additions.map(({ directory }) => directory)).toEqual([
-      f.stable,
-      f.fallbackDir,
-    ]);
-  } finally {
-    await f.cleanup();
-  }
-});
+      await rename(unopened, f.fallbackDir);
+      expect(await f.refresh()).toMatchObject([{ location: f.fallbackDir, changed: true }]);
+      expect((await f.record())?.additions.map(({ directory }) => directory)).toEqual([
+        f.stable,
+        f.fallbackDir,
+      ]);
+    } finally {
+      await f.cleanup();
+    }
+  },
+);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -29,19 +29,20 @@ const resolveAuthority = (
     }),
   );
 
-const authorityFactory = [
-  "export const certificateAuthority = { make(ctx) {",
-  "  return Layer.succeed(CertificateAuthority, CertificateAuthority.of({",
-  '    id: "custom-ca",',
-  "    setup: () => Effect.succeed({ trustStores: [] }),",
-  "    root: Effect.succeed({ certificate: ctx.managedFiles.pluginId, trusted: true }),",
-  "    trustStores: Effect.succeed([]),",
-  '    issueCert: () => Effect.die("not exercised"),',
-  "  }));",
-  "} };",
-].join("\n");
+const authorityFactory = (setup = "Effect.succeed({ trustStores: [] })") =>
+  [
+    "export const certificateAuthority = { make(ctx) {",
+    "  return Layer.succeed(CertificateAuthority, CertificateAuthority.of({",
+    '    id: "custom-ca",',
+    `    setup: () => ${setup},`,
+    "    root: Effect.succeed({ certificate: ctx.managedFiles.pluginId, trusted: true }),",
+    "    trustStores: Effect.succeed([]),",
+    '    issueCert: () => Effect.die("not exercised"),',
+    "  }));",
+    "} };",
+  ].join("\n");
 
-const writeDiscoveredAuthority = async (root: string, exports = authorityFactory): Promise<string> => {
+const writeDiscoveredAuthority = async (root: string, exports = authorityFactory()): Promise<string> => {
   const userDataRoot = join(root, "data");
   const registryRoot = join(userDataRoot, "plugins");
   const packageRoot = join(root, "custom-ca");
@@ -53,7 +54,7 @@ const writeDiscoveredAuthority = async (root: string, exports = authorityFactory
   await writeFile(
     join(packageRoot, "ca.mjs"),
     [
-      `import { Effect, Layer } from ${JSON.stringify(effectUrl)};`,
+      `import { Effect, Layer, Schema } from ${JSON.stringify(effectUrl)};`,
       `import { CertificateAuthority } from ${JSON.stringify(servicesUrl.href)};`,
       exports,
       "",
@@ -143,6 +144,38 @@ describe("runtime certificate authority discovery", () => {
 
     expect(authority.id).toBe("custom-ca");
     expect(await Effect.runPromise(authority.root)).toMatchObject({ certificate: "@example/custom-ca" });
+  });
+
+  test("reads the authority root before accessing its state and can use the store after repair", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-ca-discovery-"));
+    tempRoots.push(root);
+    const userDataRoot = await writeDiscoveredAuthority(
+      root,
+      authorityFactory(
+        'ctx.stateStore.open({ key: "receipt.json", version: 1, schema: Schema.String }).pipe(Effect.flatMap((bucket) => bucket.set("configured")), Effect.as({ trustStores: [] }))',
+      ),
+    );
+    const stateScope = join(userDataRoot, "plugin-state", "@example");
+    await mkdir(stateScope, { recursive: true });
+    const stateRoot = join(stateScope, "custom-ca");
+    await writeFile(stateRoot, "not a directory");
+
+    const authority = await Effect.runPromise(
+      resolveAuthority(
+        { policy: "discovery", discovery: { bundled: false, system: false, user: true, app: false } },
+        { userDataRoot: AbsolutePath.make(userDataRoot) },
+      ),
+    );
+
+    expect(await Effect.runPromise(authority.root)).toEqual({
+      certificate: "@example/custom-ca",
+      trusted: true,
+    });
+    await rm(stateRoot);
+    await Effect.runPromise(authority.setup({ force: false }));
+    expect(JSON.parse(await readFile(join(stateRoot, "receipt.json"), "utf8"))).toMatchObject({
+      data: "configured",
+    });
   });
 
   test.each([

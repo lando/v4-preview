@@ -103,6 +103,11 @@ export type StateWrite<A, B> =
   | { readonly _tag: "Set"; readonly value: A; readonly result: B }
   | { readonly _tag: "Remove"; readonly result: B };
 
+/** A deferred external change runs under the bucket lock and cannot be interrupted before its receipt. */
+export type StateMutation<A, B> =
+  | StateWrite<A, B>
+  | { readonly _tag: "Commit"; readonly write: Effect.Effect<StateWrite<A, B>> };
+
 /** One declared operation applied to the record a bucket holds. */
 export interface StateTransition<A, State extends string, Operation extends string, E> {
   readonly transitions: Transitions<State, Operation>;
@@ -130,7 +135,7 @@ export interface StateBucket<A> {
   readonly update: (f: (cur: A | null) => A) => Effect.Effect<A, StateStoreError>;
   readonly modify: <B>(f: (cur: A | null) => readonly [B, A]) => Effect.Effect<B, StateStoreError>;
   readonly mutate: <B, E = never>(
-    f: (cur: A | null) => Effect.Effect<StateWrite<A, B>, E>,
+    f: (cur: A | null) => Effect.Effect<StateMutation<A, B>, E>,
   ) => Effect.Effect<B, E | StateStoreError>;
   /** Returns the stored record after the operation; a settled operation writes nothing. */
   readonly transition: <State extends string, Operation extends string, E>(

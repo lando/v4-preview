@@ -3,14 +3,20 @@ import { join } from "node:path";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import type { TrustStoreStatus } from "@lando/sdk/schema";
 import type { ProcessRunner } from "@lando/sdk/services";
-import { type Context, Effect } from "effect";
+import { type Context, Effect, type Scope } from "effect";
 
 import type { HostEnv } from "./homebrew-trust.ts";
 import { parseCertificate } from "./host-trust.ts";
 import { failureDetail } from "./mkcert-command.ts";
 import { type NssImport, type NssTarget, makeNssChanges } from "./nss-changes.ts";
 import { type NssDatabase, inventoryNssDatabases } from "./nss-databases.ts";
-import { type NssStore, inspectNssStore, nssDisplayText, usableNssLabel } from "./nss-store.ts";
+import {
+  type NssStore,
+  type ReadableNssStore,
+  inspectNssStore,
+  nssDisplayText,
+  usableNssLabel,
+} from "./nss-store.ts";
 import {
   installNssCertutil,
   nssInstallLimit,
@@ -31,6 +37,10 @@ type NssVerdict = { readonly action: "add" | "repair" | "leave"; readonly status
 export interface NssInspection extends NssVerdict {
   readonly database: NssDatabase;
   readonly changed: boolean;
+}
+
+export interface NssInstallResult extends NssInspection {
+  readonly addition?: { readonly store: ReadableNssStore; readonly ownsNickname: boolean };
 }
 
 const verdict = (database: NssDatabase, store: NssStore): NssVerdict => {
@@ -135,73 +145,80 @@ export const makeNssTrust = ({
   );
   const findCertutil = () => Bun.which("certutil", { PATH: env.PATH ?? "" });
 
-  const write = makeNssWriter(processRunner);
+  const prepareWrite = makeNssWriter(processRunner);
 
-  const installInto = Effect.fnUntraced(function* (
+  const prepareInstall = Effect.fnUntraced(function* (
     binary: string,
     input: NssImport,
     { entry: { database }, store: before, matches, timeoutMs }: NssTarget,
-  ) {
+  ): Effect.fn.Return<Effect.Effect<NssInstallResult>, never, Scope.Scope> {
     const { action, status } = verdict(database, before);
     const unchanged = { database, action, status, changed: false };
-    if (action === "leave") return unchanged;
+    if (action === "leave") return Effect.succeed(unchanged);
     const nickname = mkcertNickname(input.root);
-    const added = yield* write(binary, before.files, { kind: "add", nickname, root: input.root, timeoutMs });
-    const after = inspectNssStore(database, input.root);
-    const inspected = verdict(database, after);
-    const verifiedImport =
-      before.kind === "absent" &&
-      after.kind === "present" &&
-      after.label === nickname &&
-      matches(after.files.cert9) &&
-      inspected.status.state === "trusted";
-    if (added.exitCode !== 0 && !verifiedImport) {
-      let detail = failureDetail(added);
-      const lockedToken =
-        detail.includes("SEC_ERROR_TOKEN_NOT_LOGGED_IN") || detail.includes("SEC_ERROR_BAD_PASSWORD");
-      if (lockedToken)
-        detail = "A primary password protects this certificate store, so Lando could not update it.";
-      if (
-        before.kind === "absent" &&
-        after.kind === "present" &&
-        after.label === nickname &&
-        usableNssLabel(after) &&
-        after.legacy === "missing" &&
-        after.modern === "missing" &&
-        matches(after.files.cert9)
-      ) {
-        // certutil can insert the certificate before it discovers that it cannot set trust.
-        const removed = yield* write(binary, after.files, {
-          kind: "delete",
-          nickname: after.label,
-          timeoutMs,
-        });
-        if (removed.exitCode !== 0)
-          detail += ` Could not remove the incomplete import: ${failureDetail(removed)}`;
-      } else if (before.kind === "absent" && after.kind === "unreadable") {
-        detail += ` Could not check for an incomplete import: ${nssDisplayText(after.reason)}`;
+    const request = { kind: "add", nickname, root: input.root, timeoutMs } as const;
+    const add = yield* prepareWrite(binary, before.files, request);
+    return Effect.gen(function* () {
+      const added = yield* add;
+      const after = inspectNssStore(database, input.root);
+      const inspected = verdict(database, after);
+      if (after.kind !== "unreadable" && !matches(after)) {
+        return {
+          ...unchanged,
+          status: {
+            ...status,
+            state: "unknown",
+            reason: "database-replaced",
+            detail: "The browser database moved or was replaced.",
+            remediation: "Run `lando setup` to review and install browser trust.",
+          },
+        } satisfies NssInstallResult;
       }
-      return {
-        ...unchanged,
-        status: {
-          ...status,
-          state: "untrusted",
-          reason: "install-failed",
-          detail,
-          remediation: lockedToken
-            ? `In ${database.browser}'s certificate settings, unlock the certificate store, import ${join(input.caroot, "rootCA.pem")}, and trust it to identify websites.`
-            : `Close ${database.browser} if it reports the database is locked, then run \`lando setup\` again.`,
-        },
-      } satisfies NssInspection;
-    }
-    return inspected.status.state === "trusted"
-      ? {
-          ...inspected,
-          database,
-          changed: true,
-          status: { ...inspected.status, detail: `Restart ${database.browser} to use it.` },
+      const ownsNickname = after.kind === "present" && after.label === nickname && usableNssLabel(after);
+      const addition =
+        before.kind === "absent" && after.kind === "present" && inspected.status.state === "trusted"
+          ? { store: after, ownsNickname }
+          : undefined;
+      if (added.exitCode !== 0 && addition === undefined) {
+        let detail = failureDetail(added);
+        const lockedToken =
+          detail.includes("SEC_ERROR_TOKEN_NOT_LOGGED_IN") || detail.includes("SEC_ERROR_BAD_PASSWORD");
+        if (lockedToken)
+          detail = "A primary password protects this certificate store, so Lando could not update it.";
+        if (
+          before.kind === "absent" &&
+          after.kind === "present" &&
+          ownsNickname &&
+          after.legacy === "missing" &&
+          after.modern === "missing"
+        ) {
+          // certutil can insert the certificate before it discovers that it cannot set trust.
+          const removed = yield* Effect.scoped(
+            Effect.flatten(prepareWrite(binary, after.files, { kind: "delete", nickname, timeoutMs })),
+          );
+          if (removed.exitCode !== 0)
+            detail += ` Could not remove the incomplete import: ${failureDetail(removed)}`;
+        } else if (before.kind === "absent" && after.kind === "unreadable") {
+          detail += ` Could not check for an incomplete import: ${nssDisplayText(after.reason)}`;
         }
-      : { ...inspected, database, changed: false };
+        return {
+          ...unchanged,
+          status: {
+            ...status,
+            state: "untrusted",
+            reason: "install-failed",
+            detail,
+            remediation: lockedToken
+              ? `In ${database.browser}'s certificate settings, unlock the certificate store, import ${join(input.caroot, "rootCA.pem")}, and trust it to identify websites.`
+              : `Close ${database.browser} if it reports the database is locked, then run \`lando setup\` again.`,
+          },
+        } satisfies NssInstallResult;
+      }
+      const changed = inspected.status.state === "trusted" && (before.kind === "present" || ownsNickname);
+      const result = { ...inspected, database, changed, ...(addition === undefined ? {} : { addition }) };
+      const detail = `Restart ${database.browser} to use it.`;
+      return changed ? { ...result, status: { ...result.status, detail } } : result;
+    });
   });
 
   const changes = makeNssChanges({
@@ -210,7 +227,7 @@ export const makeNssTrust = ({
     setupToolRemediation: Effect.map(nssInstallLimit(exists), (limit) =>
       toolMissingRemediation(env.PATH ?? "", limit),
     ),
-    installInto,
+    prepareInstall,
   });
   const inspect = Effect.fn("Nss.inspect")(function* (root: string) {
     return (yield* located).map((database) => inspectDatabase(database, root));

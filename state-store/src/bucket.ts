@@ -1,7 +1,13 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { StateStoreError } from "@lando/sdk/errors";
 import type { AbsolutePath } from "@lando/sdk/schema";
-import type { StateBucket, StateBucketSpec, StateTransition, StateWrite } from "@lando/sdk/services";
+import type {
+  StateBucket,
+  StateBucketSpec,
+  StateMutation,
+  StateTransition,
+  StateWrite,
+} from "@lando/sdk/services";
 import { planTransition } from "@lando/sdk/transitions";
 import { Clock, Effect } from "effect";
 import { FrameDecodeError, encodeFrame, isCustomCodec, makeSchemaCodec, readFrame } from "./codec.ts";
@@ -189,7 +195,7 @@ export const buildStateBucket = <A, I>(
           }),
         );
 
-  const applyWrite = <B>(write: StateWrite<A, B>): Effect.Effect<B, StateStoreError> => {
+  const applyWrite = <B>(write: StateMutation<A, B>): Effect.Effect<B, StateStoreError> => {
     switch (write._tag) {
       case "Keep":
         return Effect.succeed(write.result);
@@ -197,18 +203,21 @@ export const buildStateBucket = <A, I>(
         return writeValue(write.value).pipe(Effect.as(write.result));
       case "Remove":
         return backend.remove(file).pipe(Effect.as(write.result));
+      case "Commit":
+        return Effect.uninterruptible(Effect.flatMap(write.write, applyWrite));
     }
   };
 
   const lockedWrite = <B, E>(
     operation: string,
-    f: (cur: A | null) => Effect.Effect<StateWrite<A, B>, E>,
+    f: (cur: A | null) => Effect.Effect<StateMutation<A, B>, E>,
   ): Effect.Effect<B, E | StateStoreError> =>
     lock(operation, readForMutation.pipe(Effect.flatMap(f), Effect.flatMap(applyWrite)));
 
   const mutate = Effect.fn("StateBucket.mutate")(
-    <B, E>(f: (cur: A | null) => Effect.Effect<StateWrite<A, B>, E>): Effect.Effect<B, E | StateStoreError> =>
-      lockedWrite("mutate", f),
+    <B, E>(
+      f: (cur: A | null) => Effect.Effect<StateMutation<A, B>, E>,
+    ): Effect.Effect<B, E | StateStoreError> => lockedWrite("mutate", f),
   );
 
   const transition = Effect.fn("StateBucket.transition")(

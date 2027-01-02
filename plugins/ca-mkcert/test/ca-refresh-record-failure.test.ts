@@ -12,7 +12,7 @@ import { browserTrustState, privateFileAccess } from "./support/browser-trust-st
 import { makeFakeCertutil } from "./support/fake-certutil.ts";
 
 const cases = ["corrupt", "newer format", "locked", "unwritable"] as const;
-type Fault = (typeof cases)[number];
+type Fault = (typeof cases)[number] | "busy";
 
 const withFault = async (
   fault: Fault,
@@ -45,8 +45,9 @@ const withFault = async (
       await writeFile(path, fault === "corrupt" ? "{" : JSON.stringify({ version: 2, data: {} }));
     }
     const failure = new StateStoreError({
-      reason: fault === "locked" ? "lock" : "io",
-      operation: fault === "locked" ? "mutate" : "set",
+      reason: fault === "locked" || fault === "busy" ? "lock" : "io",
+      operation: fault === "locked" || fault === "busy" ? "mutate" : "set",
+      ...(fault === "busy" ? { lockFailure: "timeout" } : {}),
       path,
       remediation: "Restore write access to the fixture file.",
     });
@@ -57,10 +58,11 @@ const withFault = async (
           Effect.map((bucket) => ({
             ...bucket,
             mutate: (f) => {
-              if (fault === "locked") return Effect.fail(failure);
+              if (fault === "locked" || fault === "busy") return Effect.fail(failure);
               if (fault !== "unwritable") return bucket.mutate(f);
               return bucket.mutate((current) =>
                 f(current).pipe(
+                  Effect.flatMap((write) => (write._tag === "Commit" ? write.write : Effect.succeed(write))),
                   Effect.flatMap((write) =>
                     write._tag === "Set" ? Effect.fail(failure) : Effect.succeed(write),
                   ),
@@ -135,5 +137,12 @@ test("start reports verified trust when it cannot save the record", async () => 
     expect(imports()).toEqual([TEST_CERTIFICATES.rootA]);
     expect(await Effect.runPromise(refresh)).toEqual([]);
     expect(await receipt()).toBeUndefined();
+  });
+});
+
+test("a busy browser trust record is skipped without a warning or import", async () => {
+  await withFault("busy", async ({ refresh, imports }) => {
+    expect(await Effect.runPromise(refresh)).toEqual([]);
+    expect(imports()).toEqual([]);
   });
 });
