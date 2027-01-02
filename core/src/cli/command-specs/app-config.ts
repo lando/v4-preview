@@ -295,14 +295,12 @@ export const appConfigTranslateSpec: LandoCommandSpec<AppConfigTranslateResult> 
 
 const makeAppConfigVerbSpec = (
   subcommand: Extract<AppConfigSubcommand, "set" | "unset" | "edit" | "validate">,
-): LandoCommandSpec<AppConfigResult> =>
-  withMaskedSelection<AppConfigResult>({
-    ...builtInMeta(`app:config:${subcommand}`),
-    resultSchema: AppConfigResultSchema,
-    redactionTokens: appConfigRedactionTokens,
-    run: (input) => runAppConfigInput(input, subcommand),
-    render: renderAppConfigInput,
-  });
+): LandoCommandSpec<AppConfigResult> => ({
+  ...builtInMeta(`app:config:${subcommand}`),
+  resultSchema: AppConfigResultSchema,
+  run: (input) => runAppConfigInput(input, subcommand),
+  render: renderAppConfigInput,
+});
 
 export const appConfigSetSpec = makeAppConfigVerbSpec("set");
 export const appConfigUnsetSpec = makeAppConfigVerbSpec("unset");

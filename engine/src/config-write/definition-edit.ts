@@ -1,5 +1,5 @@
 import { isPlainRecord, landofileValueHooks } from "@lando/sdk/landofile";
-import { type ValidationIssuePath, formatValidationIssuePath } from "@lando/sdk/schema";
+import type { ValidationIssuePath } from "@lando/sdk/schema";
 import {
   LANDOFILE_YAML_POLICY,
   type YamlDocument,
@@ -13,7 +13,7 @@ import {
 } from "@lando/sdk/yaml";
 import { Result } from "effect";
 import { setAtPath } from "./dot-path";
-import { unsupported } from "./unsupported-edit";
+import { documentTooLarge, unsupported } from "./unsupported-edit";
 import { fragment } from "./yaml-fragment";
 import { authoredTreesEqual } from "./yaml-verify";
 
@@ -93,6 +93,7 @@ export const projectDefinitionEdit = (
     }
   } catch (error) {
     if (!(error instanceof YamlReadError)) throw error;
+    if (error.problem.code === "size") return Result.fail(documentTooLarge(error.problem.limit));
     return refuse("The edit would invalidate a YAML reference or exceed the document's projection limits.");
   }
   return Result.succeed(undefined);
@@ -128,41 +129,4 @@ export const changedLocations = (
     );
   }
   return [path];
-};
-
-/** A merge can propagate mapping keys from the replacement into selectors outside the requested path. */
-export const safeSetAffectedPaths = (
-  paths: readonly ValidationIssuePath[],
-  selected: ValidationIssuePath,
-  value: unknown,
-): string[] => {
-  if (paths.length === 0) return [];
-  const keys = new Set<string>();
-  const pending = [value];
-  const seen = new WeakSet<object>();
-  while (pending.length > 0) {
-    const part = pending.pop();
-    if ((!Array.isArray(part) && !isPlainRecord(part)) || seen.has(part)) continue;
-    seen.add(part);
-    if (Array.isArray(part)) {
-      for (const child of part) pending.push(child);
-    } else {
-      for (const [key, child] of Object.entries(part)) {
-        keys.add(key);
-        pending.push(child);
-      }
-    }
-  }
-  const visible = new Set<string>();
-  for (const path of paths) {
-    if (path.length === 0) continue;
-    let prefix = 0;
-    while (prefix < path.length && path[prefix] === selected[prefix]) prefix++;
-    const sensitive = path.findIndex(
-      (key, index) => index >= prefix && typeof key === "string" && keys.has(key),
-    );
-    if (sensitive !== 0)
-      visible.add(formatValidationIssuePath(sensitive < 0 ? path : path.slice(0, sensitive)));
-  }
-  return [...visible];
 };

@@ -49,9 +49,9 @@ test("validates and publishes a derived service with its required command as one
       changed: true,
       dryRun: true,
       key: "[redacted]",
-      value: "[redacted]",
       affectedPaths: ["entry[0]", "entry[2]"],
     });
+    expect(preview).not.toHaveProperty("value");
     expect(JSON.stringify(preview)).not.toMatch(/worker|canary/);
     expect(mutate).not.toHaveBeenCalled();
     expect(publish).not.toHaveBeenCalled();
@@ -71,6 +71,7 @@ test("validates and publishes a derived service with its required command as one
 
     const repeat = await run(batch(source));
     expect(repeat).toMatchObject({ changed: false, affectedPaths: [] });
+    expect(repeat).not.toHaveProperty("value");
     expect(JSON.stringify(repeat)).not.toMatch(/worker|canary/);
     expect(publish).toHaveBeenCalledTimes(1);
     expect(await Bun.file(file).text()).toBe(saved);

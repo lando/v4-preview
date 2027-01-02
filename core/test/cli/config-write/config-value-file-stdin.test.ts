@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { resolve } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { Cause, Effect, Exit } from "effect";
 import { resolveConfigSetValue } from "../../../src/cli/commands/config-value-file.ts";
@@ -35,7 +36,14 @@ const readHostValue = async (io: "stdio" | "spread" | "buffered", payload: strin
       `,
       io,
     ],
-    { stdin: "pipe", stdout: "pipe", stderr: "inherit", ipc: () => {}, signal: AbortSignal.timeout(5_000) },
+    {
+      cwd: resolve(import.meta.dirname, "../../../.."),
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "inherit",
+      ipc: () => {},
+      signal: AbortSignal.timeout(5_000),
+    },
   );
   await child.stdin.write(payload);
   await child.stdin.end();
@@ -49,10 +57,17 @@ test.each([
   ["stdio", "first\nsecond\r\n", "first\nsecond"],
   ["spread", "first\nsecond\r\n", "first\nsecond"],
   ["buffered", "first\nsecond\r\n", "first\nsecond"],
-  ["stdio", "", ""],
 ] as const)("reads a closed pipe through %s host IO", async (io, text, expected) => {
   const result = await readHostValue(io, text);
   expect(result).toMatchObject({ _tag: "Success", success: { value: expected, redactValue: true } });
+});
+
+test("rejects a closed stdin pipe with no value bytes", async () => {
+  const result = await readHostValue("stdio", "");
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "CommandInputValidationError", field: "value-file", reason: "empty-content" },
+  });
 });
 
 const readStdin = (stream: ReadableStream<Uint8Array>) =>

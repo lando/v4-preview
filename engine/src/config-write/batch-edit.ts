@@ -9,7 +9,7 @@ import { prepareConfigEdit } from "./prepare-edit.ts";
 import { selectedEntryRefusal } from "./selected-entry.ts";
 import { parseConfigPath, resolveSetPath } from "./selector.ts";
 import { variantTarget } from "./variant-target.ts";
-import type { ConfigWriteAdvice } from "./write-advice.ts";
+import { type ConfigWriteAdvice, documentSizeRemediation } from "./write-advice.ts";
 import { projectSetModes, writeIntent, writePathRefusal } from "./write-intent.ts";
 import { readEditDocument } from "./yaml-locate.ts";
 
@@ -27,6 +27,22 @@ const refusal = (file: string, index: number, message: string) =>
     issues: [validationIssue(["entry", index], message)],
     remediation: "Correct the indicated batch entry and retry. The file was left unchanged.",
   });
+
+const batchEditFailure = (
+  error: LandofileWriteValidationError,
+  fallback: () => LandofileWriteValidationError,
+  stage: "projection" | "splice",
+) => {
+  if (!error.issues.some(({ reason }) => reason === "document-too-large")) return fallback();
+  const message = "The YAML used for this edit exceeds the document size limit.";
+  const smallerValue = stage === "projection" ? " You can also retry with a smaller value." : "";
+  return new LandofileWriteValidationError({
+    file: error.file,
+    message,
+    issues: [{ path: [], reason: "document-too-large", message }],
+    remediation: `${documentSizeRemediation}${smallerValue} The file was left unchanged.`,
+  });
+};
 
 const overlaps = (left: ValidationIssuePath, right: ValidationIssuePath) => {
   for (let i = 0; i < Math.min(left.length, right.length); i++) {
@@ -88,10 +104,8 @@ const planBatch = Effect.fnUntraced(function* <E, R>(input: BatchInput<E, R>) {
       value: projectSetModes(document, { ...location, tree }, raw ?? "", value),
     };
     const intent = writeIntent(document, { ...location, tree }, edit);
-    if (
-      Result.isFailure(intent) ||
-      selectedEntryRefusal(resolved.success, { ...edit, next: intent.success.next }, location)
-    )
+    if (Result.isFailure(intent)) return yield* batchEditFailure(intent.failure, invalid, "projection");
+    if (selectedEntryRefusal(resolved.success, { ...edit, next: intent.success.next }, location))
       return yield* invalid();
 
     // Always reserve the explicit target, even if unchanged. A new shared parent
@@ -119,7 +133,7 @@ export const prepareBatchEdit = Effect.fnUntraced(function* <E, R>(input: BatchI
     const invalid = () => refusal(input.file, index, "The batch edit cannot preserve the authored YAML.");
 
     const intent = writeIntent(document, { ...location, tree }, edit);
-    if (Result.isFailure(intent)) return yield* invalid();
+    if (Result.isFailure(intent)) return yield* batchEditFailure(intent.failure, invalid, "projection");
     const { changed, definition, next } = intent.success;
     if (!changed) continue;
     if (!isPlainRecord(next)) return yield* invalid();
@@ -132,7 +146,7 @@ export const prepareBatchEdit = Effect.fnUntraced(function* <E, R>(input: BatchI
       definition,
       document,
       operation: "set",
-    }).pipe(mapFailures(invalid));
+    }).pipe(mapFailures((error) => batchEditFailure(error, invalid, "splice")));
     tree = next;
     if (index + 1 < plan.length) document = readEditDocument(text, location.policy);
     for (const path of intent.success.paths) paths.push(path);

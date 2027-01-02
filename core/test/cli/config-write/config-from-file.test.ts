@@ -112,7 +112,6 @@ test.each([
     const result = {
       subcommand: "set" as const,
       key: "[redacted]",
-      value: "[redacted]",
       filePath: "/f",
       changed: affectedPaths.length > 0,
       affectedPaths,

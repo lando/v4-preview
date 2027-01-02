@@ -186,7 +186,7 @@ Lando warns once per command about an unknown key, with the closest match when i
 
 You can write a list as `[one, two]`, use `|` or `>` for multiline text, and reuse values with anchors, aliases, and `<<`. Write a populated mapping as an indented block, not an inline JSON object. The only syntax reserved for Landofiles is the `!override` and `!reset` tags.
 
-If validation finds a bad value supplied by an alias, the issue names the setting that received it. Use `lando config set` at the definition to change the shared value. Preview with `--dry-run --format=json`: `affectedPaths` lists each affected setting. With `--value-file`, Lando lists the mapping that receives the value through `<<` instead of printing keys from your input. It leaves out a path when even the mapping's name would reveal input. Neither `set` nor `unset` can change `hostEvents` indirectly through an anchor.
+If validation finds a bad value supplied by an alias, the issue names the setting that received it. Use `lando config set` at the definition to change the shared value. Preview with `--dry-run --format=json`: `affectedPaths` lists each affected setting. When a mapping receives the value through `<<`, Lando lists that mapping instead of printing keys from your input. It leaves out a path when even the mapping's name would reveal input. Neither `set` nor `unset` can change `hostEvents` indirectly through an anchor.
 
 Double-quoted YAML treats `\t` and `\n` as escapes, so `"C:\temp\new"` becomes a tab and a newline. A backslash that starts no escape, as in `"C:\Users\me"`, is a parse error. Use single quotes (`'C:\temp\new'`) or doubled backslashes (`"C:\\temp\\new"`) for Windows paths. Lando warns at load when a path-like root value decodes with control characters. In `--format=json` that warning has code `LANDO_CONFIG_CONTROL_CHARACTER` and the same `path` and `file` context, and its `remediation` is the quoting fix. The warning never repeats the value.
 
@@ -359,12 +359,14 @@ lando config describe router.httpPort
 lando config describe telemetry
 ```
 
-Leave out the key to list every top-level key, or name a mapping such as `router` to list its keys. `--format=json` adds `schema`, the JSON Schema for that key, so a script or agent can check a value before writing it. A key Lando doesn't know fails with `ConfigKeyNotFoundError`, which lists the valid keys at that level and suggests the closest one. `lando app:config describe` and `lando global:config describe` answer the same question for Landofile keys.
+Leave out the key to list every top-level key, or name a mapping such as `router` to list its keys. `--format=json` adds `schema`, the JSON Schema for that key, so a script or agent can check a value before writing it. For a key that takes a list or mapping, such as `notify.commands`, the description also points you to `--value-file` with `--type yaml` for multiline YAML. A key Lando doesn't know fails with `ConfigKeyNotFoundError`, which lists the valid keys at that level and suggests the closest one. `lando app:config describe` and `lando global:config describe` answer the same question for Landofile keys.
 
   <Scenario id="describe-key" render>
     <Step name="describe-port">
       <Run command="lando config describe router.httpPort --format=json" />
       <Verify command="lando config describe router.httpPort --format=json" expect={{ stdout: { regex: "\"summary\":\\s*\"an integer from 1 to 65535\"" } }} />
+      <Verify command="lando config describe notify.commands --jq '.result.description'" expect={{ stdout: { regex: "--value-file[^\\n]*--type yaml" } }} />
+      <Verify command="lando config describe notify.commands --renderer=plain" expect={{ stdout: { regex: "--value-file[^\\n]*--type yaml" } }} />
     </Step>
   </Scenario>
 
@@ -481,7 +483,7 @@ lando config set notify.commands --type yaml --value-file commands.yml
 printf '[app:start, app:stop]\n' | lando config set notify.commands --type yaml --value-file -
 ```
 
-Pass either the argument or `--value-file`, not both. A `set` that uses `--value-file` always confirms with `[redacted]` in place of the value. `lando config get notify.commands` shows what was stored, as it does for any key. `lando global:config set` takes the flag too. [Read a value from a file or stdin](../landofile/your-landofile.mdx#read-a-value-from-a-file-or-stdin) covers how Lando reads the content and what it refuses.
+Pass either the argument or `--value-file`, not both. Whichever you use, `set` confirms the key and the file without repeating the value, so run `lando config get notify.commands` to see what was stored. A file or stdin with no content is refused, so a producer that prints nothing can't clear the key. `lando global:config set` takes the flag too. [Read a value from a file or stdin](../landofile/your-landofile.mdx#read-a-value-from-a-file-or-stdin) covers how Lando reads the content and what it refuses.
 
 When no reading of the value fits, the error reports the one that got past the type check. For example, `lando config set router.httpPort 99999999` fails with `Expected a value between 1 and 65535`. In `--format=json`, the issue's `kind` is `value` for a failed range or allowed-value check, `type` for the wrong type, and `unexpected` or `missing` for a key that shouldn't or must be there.
 
@@ -667,7 +669,7 @@ lando config edit
 
 `edit` uses `$VISUAL` or `$EDITOR`; pass `--editor` to choose another editor. Add `--dry-run` to `set`, `unset`, or `edit` to run the same validation and report the result, including `"dryRun": true` in `--format=json`, without writing `config.yml`. A dry-run `edit` still opens your editor; Lando validates the buffer you save and then discards it.
 
-A change that would leave `config.yml` as it is still validates and writes nothing: `set` to the value the file already holds reports `logLevel is already set to "debug" (text) (no change)`, `unset` of a key the file doesn't hold reports `(no change)`, and `edit` where you save the buffer untouched reports `no edits made to config (no change)`. JSON carries `"changed": false` in each case, dry run or not. Both compare against `config.yml` alone: a value that only a drop-in, env override, or default supplies is not a key in the file, so `set` to that value writes it and `unset` of it changes nothing and keeps the effective value.
+A change that would leave `config.yml` as it is still validates and writes nothing: `set` to the value the file already holds reports `logLevel was already set as requested (no change)`, `unset` of a key the file doesn't hold reports `(no change)`, and `edit` where you save the buffer untouched reports `no edits made to config (no change)`. JSON carries `"changed": false` in each case, dry run or not. Both compare against `config.yml` alone: a value that only a drop-in, env override, or default supplies is not a key in the file, so `set` to that value writes it and `unset` of it changes nothing and keeps the effective value.
 
 `set` and `unset` hold a lock on `config.yml` while they read, validate, and write, so two commands at once never lose a change, and they apply their change on top of a save another program makes meanwhile. `edit` takes that lock only when you save. If `config.yml` changed while the editor was open, Lando merges your edits into the current file line by line and saves the merged file, reporting `"merged": true`. When your edits overlap the other change, Lando writes nothing and fails with `ConfigWriteConflictError`: `config.yml` keeps the other change, and your buffer is saved under `config-recovery` in your user data root, at the path the error's `recoveryFile` field and remediation give. Run `lando config edit` again and copy your edits from that file into the current one. Lando never writes through a symbolic link: if `config.yml` is a link, for example one a dotfiles manager created, `set`, `unset`, and `edit` fail with `NotImplementedError` and leave the link alone, so edit the file it points to. [When another writer changes the file](../landofile/your-landofile.mdx#when-another-writer-changes-the-file) covers the checks and their one limit.
 
@@ -1123,7 +1125,7 @@ console.log(failure._tag, failure.issues?.[0]?.source, failure.remediation);`}
   <Scenario id="infer-numeric-value" render>
     <Step name="preview-port">
       <Run command="lando config set router.httpPort 8080 --dry-run --format=json" />
-      <Verify command="lando config set router.httpPort 8080 --dry-run --format=json" expect={{ stdout: { regex: "\"value\":\\s*8080\\s*[,}]" } }} />
+      <Verify command={`lando config set router.httpPort 8080 --dry-run --jq '.result | [.key, .dryRun, has("value")]'`} expect={{ stdout: '["router.httpPort",true,false]\n' }} />
     </Step>
   </Scenario>
 

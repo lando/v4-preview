@@ -238,6 +238,7 @@ If you are looking for a public surface or policy:
 | Same-app wildcard route ties (`wildcard-tie`), `LANDO_ROUTE_WILDCARD_TIE` | 06 + 07 + 08 | §6.6 + §7.8 + §8.11.1 |
 | Built-in command registry | 08 | §8.2 |
 | Config verb inputs, supported flags, positional arguments, and duplicate selectors for `config`, `global:config`, and `app:config` | 08 | §8.2.1 + §8.2.2 |
+| Config `set` from a file or stdin (`--value-file`), empty input, value-free receipts, and `describe` guidance | 08 | §8.2.1 |
 | Checkout-only Landofile writes (`app:config set` and `unset` with `--local`), layer precedence, and Git warnings | 07 + 08 | §7.2 + §7.8 + §8.2.1 |
 | App `set` and `unset` results: authored `changed` versus `effective` source, resets and absence, including dry runs and no-ops | 08 | §8.2.1 |
 | Lint after an app config write, its filters, cap, and time limit, and the `LANDO_CONFIG_LINT_FINDINGS` warning | 07 + 08 | §7.7.5 + §8.2.1 + §8.11.1 |

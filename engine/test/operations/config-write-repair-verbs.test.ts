@@ -117,11 +117,12 @@ test("rejects newly introduced issues outside the written key", async () => {
 
 test("chooses the first acceptable interpretation despite unrelated issues", async () => {
   // Given an unrelated issue shared by both interpretations.
-  const { io } = fixture();
+  const { io, writes } = fixture();
   // When both text and numeric candidates are acceptable.
   const outcome = await Effect.runPromise(
     runSetVerb({ ...io, raw: "90", decode: () => Result.fail([validationIssue(["name"], "Invalid name")]) }),
   );
   // Then the original text wins rather than a later inferred value.
-  expect(outcome.value).toBe("90");
+  expect(outcome).toMatchObject({ changed: true, affectedPaths: ["port"] });
+  expect(writes.map((text) => Bun.YAML.parse(text))).toMatchObject([{ port: "90" }]);
 });

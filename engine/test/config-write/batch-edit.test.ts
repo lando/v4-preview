@@ -6,6 +6,7 @@ import { Effect, Result } from "effect";
 import { prepareBatchEdit } from "../../src/config-write/batch-edit.ts";
 import { parseBatchInput } from "../../src/config-write/batch-input.ts";
 import { landofileSyntax } from "../../src/config-write/document.ts";
+import { runSetVerb } from "../../src/config-write/verbs.ts";
 
 const prepare = (
   source: string,
@@ -105,6 +106,51 @@ test("a disjoint anchor edit keeps its references and reports exact propagated p
     text: anchored.replace("other: 2", "other: 5").replace("retries: 1", "retries: 3"),
     paths: [["other"], ["base", "retries"], ["web", "retries"]],
   });
+});
+
+test.each([
+  ["plain document", "qz: g\n", 9],
+  ["anchored document", "qz: &v g\ncopy: *v\n", 9],
+  ["oversized anchor projection", "qz: &v g\ncopy: *v\n", 4],
+] as const)("reports a private document-wide size refusal for %s", async (_name, original, headroom) => {
+  const file = "/app/.lando.yml";
+  const text = `name: capped\n${original}`;
+  const small = await prepare(text, [{ key: "qz", value: "fits" }], file);
+  expect(small).toMatchObject({ _tag: "Success", success: { changedIndexes: [0] } });
+
+  const value = "private-payload".padEnd(1_048_576 - headroom, "g");
+  const entries = Effect.runSync(parseBatchInput(`qz: ${value}`, file));
+  const result = await prepare(text, entries, file);
+  if (Result.isSuccess(result)) throw new Error("Accepted an oversized batch candidate");
+  const failure = result.failure;
+  expect(failure).toMatchObject({
+    _tag: "LandofileWriteValidationError",
+    issues: [{ path: [], reason: "document-too-large" }],
+  });
+  expect(failure).not.toHaveProperty("path");
+  expect(failure.issues[0]).not.toHaveProperty("suggestion");
+  expect(JSON.stringify(failure)).not.toMatch(/qz|private-payload|g{32}|\b(?!1048576\b)\d{7}\b/);
+
+  // A private batch must preserve the same stage-specific advice as a single edit.
+  const single = await Effect.runPromise(
+    Effect.flip(
+      runSetVerb({
+        file,
+        syntax: landofileSyntax(file),
+        configCommand: "lando app:config",
+        readText: Effect.succeed(text),
+        decode: () => Result.succeed(true),
+        writeText: () => Effect.void,
+        dryRun: true,
+        key: "qz",
+        raw: value,
+        type: "string",
+      }),
+    ),
+  );
+  expect(single._tag).toBe("LandofileWriteValidationError");
+  expect(failure.remediation).toMatch(/\S/);
+  expect(failure.remediation).toBe(single.remediation);
 });
 
 test("a service selector redirected to its sole variant collides with an explicit variant selector", async () => {

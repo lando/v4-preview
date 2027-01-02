@@ -50,7 +50,7 @@ describe("global config content-layer compilation", () => {
     // When
     const result = await run(globalConfigSet({ key: "router.httpPort", value: "8080" }, file()));
     // Then
-    expect(result.value).toBe(8080);
+    expect(result).not.toHaveProperty("value");
     expect(Bun.YAML.parse(await readFile(file(), "utf8"))).toEqual({
       services: { web: { init: "{{ recipe.flag }}" } },
       router: { httpPort: 8080 },
@@ -127,9 +127,13 @@ describe("global config content-layer compilation", () => {
     await writeFile(file(), typedService);
     // When an unrelated value is set and then unset.
     const set = await run(globalConfigSet({ key: "services.web.type", value: "php" }, file()));
+    expect(Bun.YAML.parse(await readFile(file(), "utf8"))).toMatchObject({
+      services: { web: { type: "php" } },
+    });
     const unset = await run(globalConfigUnset({ key: "services.web.type" }, file()));
     // Then the expression remains authoring data, not a baked boolean.
-    expect(set).toMatchObject({ subcommand: "set", value: "php", changed: true });
+    expect(set).toMatchObject({ subcommand: "set", key: "services.web.type", changed: true });
+    expect(set).not.toHaveProperty("value");
     expect(unset).toMatchObject({ subcommand: "unset", changed: true });
     expect(Bun.YAML.parse(await readFile(file(), "utf8"))).toEqual({
       services: { web: { init: "{{ recipe.flag }}" } },

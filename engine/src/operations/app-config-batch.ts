@@ -87,7 +87,6 @@ export const setAppConfigBatch = Effect.fnUntraced(function* (
       return {
         subcommand: "set" as const,
         key: REDACTED,
-        value: REDACTED,
         filePath: file,
         changed,
         dryRun,

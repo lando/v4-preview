@@ -14,10 +14,7 @@ export const preexistingConfigIssuesWarning = (
     message: otherFile
       ? "Pre-existing issues remain in the configuration."
       : `Pre-existing issues remain in ${file}.`,
-    issues: issues.map((original) => {
-      // Authored selectors and advice can carry an identity taken from the new value.
-      const { displayPath: _displayPath, suggestion: _suggestion, ...indexed } = original;
-      const issue: ValidationIssue = indexedSelectors ? indexed : original;
+    issues: issues.map((issue) => {
       if (issue.suggestion !== undefined) return issue;
       const target = issueFile(issue);
       if (target !== file) {

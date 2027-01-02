@@ -60,7 +60,7 @@ describe("meta global config set", () => {
     const result = await run(
       globalConfigSet({ key: "router.httpPort", value: "8080" }, filePath()).pipe(Effect.provide(approve)),
     );
-    expect(result.value).toBe(8080);
+    expect(result).not.toHaveProperty("value");
     expect(Bun.YAML.parse(await readFileText())).toMatchObject({ router: { httpPort: 8080 } });
   });
 
@@ -121,7 +121,7 @@ describe("meta global config set", () => {
     // When
     const result = await run(globalConfigSet({ key: "router.httpPort", value: "8080" }, filePath()));
     // Then
-    expect(result.value).toBe(8080);
+    expect(result).not.toHaveProperty("value");
     expect(Bun.YAML.parse(await readFileText())).toMatchObject({ router: { httpPort: 8080 } });
   });
 

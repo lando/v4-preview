@@ -6,7 +6,7 @@ import {
 } from "../../src/cli/commands/config-write-render.ts";
 import type { RenderContext } from "../../src/cli/renderer-boundary.ts";
 
-/** The text a config write prints for a value its command already masked. */
+/** The text a config write prints for its receipt. */
 export const renderConfigWriteResult = (
   input: ConfigWriteRenderInput,
   ctx?: RenderContext,
@@ -14,5 +14,5 @@ export const renderConfigWriteResult = (
   const presented = presentConfigWriteResult(input);
   return presented === undefined
     ? undefined
-    : renderConfigPresentation(presented, Schema.Unknown, { value: input.value }, ctx, []);
+    : renderConfigPresentation(presented, Schema.Unknown, {}, ctx, []);
 };

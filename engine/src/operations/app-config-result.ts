@@ -106,7 +106,6 @@ export const AppConfigResultSchema = Schema.Union([
         "Changed selectors, or zero-based entry[n] positions for --from-file. Empty for an unchanged edit.",
     }),
     key: Schema.String,
-    value: SelectedValue,
     changed: Schema.Boolean,
     effective: Schema.optionalKey(AppConfigSetEffective),
   }),
