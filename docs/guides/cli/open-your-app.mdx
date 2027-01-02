@@ -85,6 +85,8 @@ lando info
 lando info --jq '.result.pages'
 ```
 
+`lando info` hides values that look like secrets, such as the `abc` in `?token=abc`. `lando open <name> --print` shows the full URL.
+
 ## Print the URL or show a QR code
 
 ```sh

@@ -248,17 +248,18 @@ export const openApp = Effect.fn("OpenApp.open")(function* (
       AppPlanner.use((planner) => planner.plan(landofile, { purpose: "existing" })),
     ));
   const plan = yield* observedAppPlan(desired);
+  const recorded = resolved?.phase === "applied" || plan !== desired;
   // A container can run this command on the host and edit the Landofile, so a started app's pages
   // come from its record, never from the file.
   const pages =
     options.target === undefined || !isPageName(options.target)
       ? undefined
-      : { planned: plan.pages ?? [], recorded: resolved?.phase === "applied" || plan !== desired };
+      : { planned: plan.pages ?? [], recorded };
   const page = pages?.planned.find(({ name }) => name === options.target);
   if (page !== undefined && options.path !== undefined) return yield* Effect.fail(pagePathConflict());
 
   const provider = yield* registry.select(plan);
-  yield* requireOwningEngine(provider, "user", [plan]);
+  yield* requireOwningEngine(provider, "user", recorded ? [plan] : []);
   if (page !== undefined) {
     const pageOptions: OpenAppOptions = {
       ...options,

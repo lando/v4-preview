@@ -55,6 +55,11 @@ const pages: readonly PagePlan[] = [
   { name: "typo", service: ServiceName.make("mial"), path: "" },
 ];
 
+const engineIdentity = {
+  fingerprint: `podman-storage-v1:${"a".repeat(64)}`,
+  endpoint: "/run/podman/podman.sock",
+};
+
 /** A started app. Nothing may load its Landofile, which a container can edit. */
 const world = async (
   state: {
@@ -71,6 +76,8 @@ const world = async (
   const events: unknown[] = [];
   const provider = {
     ...TestRuntimeProvider,
+    engineIdentity,
+    readEngineIdentity: Effect.succeed(engineIdentity),
     inspect: ({ app, service }: Parameters<typeof TestRuntimeProvider.inspect>[0]) => {
       inspected.push(service);
       return Effect.succeed({
@@ -153,7 +160,7 @@ const world = async (
   const target = {
     phase: "applied",
     app,
-    plan: makeAppliedAppPlanFixture(appliedPlanRecord(plan)),
+    plan: makeAppliedAppPlanFixture({ ...appliedPlanRecord(plan), engineIdentity }),
     root,
   } as const;
   const open = (options: OpenAppOptions) =>
@@ -211,6 +218,10 @@ describe("lando open <page>", () => {
     expect(await open({ target: "inbox", print: true })).toMatchObject({
       ok: true,
       value: { targets: [{ url: "https://mail.test:8443/messages?view=new#top" }] },
+    });
+    expect(await open({ print: true })).toMatchObject({
+      ok: true,
+      value: { targets: [{ url: "https://web.test:8443/shop" }] },
     });
     expect(await failure({ target: "admn" })).not.toMatchObject({
       remediation: expect.stringContaining("just added"),
