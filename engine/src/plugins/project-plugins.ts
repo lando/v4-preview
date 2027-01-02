@@ -464,7 +464,7 @@ export interface ProjectPluginSelection {
   /** What approving all of those covers, for the user. */
   readonly items: readonly PendingApproval[];
   /** Plugins that Lando will not run as they are, with why. */
-  readonly refused: readonly HostApprovalRequiredError[];
+  readonly refused: readonly { readonly name: string; readonly error: HostApprovalRequiredError }[];
   /** Those of them that the user approved, and whose files changed since they were read. */
   readonly interrupted: readonly HostApprovalRequiredError[];
   readonly unusable: readonly UnusablePlugin[];
@@ -611,7 +611,9 @@ const selectRegistered = Effect.fn("ProjectPlugins.select")(function* ({
   const missing = read.length === 0 ? new Set<ReadPlugin>() : yield* withoutApproval(canonicalRoot, read);
   const approved: PluginManifestEntry[] = [];
   const waiting: WaitingProjectPlugin[] = [];
-  const refusals = outcomes.flatMap((outcome) => (outcome.kind === "refused" ? [outcome.error] : []));
+  const refusals: ProjectPluginSelection["refused"][number][] = outcomes.filter(
+    (outcome) => outcome.kind === "refused",
+  );
   const interrupted: HostApprovalRequiredError[] = [];
   const unusable: UnusablePlugin[] = outcomes.filter((outcome) => outcome.kind === "unusable");
   for (const plugin of read) {
@@ -623,14 +625,14 @@ const selectRegistered = Effect.fn("ProjectPlugins.select")(function* ({
     if (loaded._tag === "Success") approved.push(loaded.success);
     else if (loaded.failure._tag === "UnusablePlugin") unusable.push(loaded.failure);
     else {
-      const refusal = new HostApprovalRequiredError({
+      const error = new HostApprovalRequiredError({
         appRoot: canonicalRoot,
         items: [writeApproval(plugin.grant.items[0])],
         message: `Lando cannot run the plugin ${JSON.stringify(plugin.name)}. ${loaded.failure.message}`,
         remediation: loaded.failure.remediation,
       });
-      refusals.push(refusal);
-      if (loaded.failure.reason === "changing") interrupted.push(refusal);
+      refusals.push({ name: plugin.name, error });
+      if (loaded.failure.reason === "changing") interrupted.push(error);
     }
   }
   return {
@@ -730,7 +732,7 @@ export const admitProjectPlugins = Effect.fnUntraced(function* (
   if (interruption !== undefined) return yield* interruption;
   if (mode === "skip") return false;
   const [refusal] = selection.refused;
-  if (refusal !== undefined) return yield* refusal;
+  if (refusal !== undefined) return yield* refusal.error;
   const grants = selection.waiting.map(({ grant }) => grant);
   if (!Arr.isReadonlyArrayNonEmpty(grants)) return false;
   yield* requireApprovals({ canonicalRoot: selection.canonicalRoot, grants }, mode);
@@ -749,11 +751,13 @@ export const projectPluginDiagnostics = (
       loser: { pluginName: name, source: "app" },
     }),
   ),
+  // An approval would not make Lando run these.
   ...(selection?.refused ?? []).map(
-    (error): ManifestDiagnostic => ({
-      _tag: error._tag,
+    ({ name, error }): ManifestDiagnostic => ({
+      _tag: "PluginLoadError",
       message: error.message,
       remediation: error.remediation,
+      loser: { pluginName: name, source: "app" },
     }),
   ),
 ];

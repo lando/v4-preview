@@ -159,12 +159,13 @@ export const pluginHelpRows = (rows: PluginCommandListing["rows"]) =>
     }));
 
 const pluginNotice = (diagnostics: readonly PluginCommandDiagnostic[]): string => {
-  const waits = ({ _tag }: PluginCommandDiagnostic) => _tag === "HostApprovalRequiredError";
-  const waiting = diagnostics
-    .filter(waits)
+  const leftOut = ({ _tag, loser }: PluginCommandDiagnostic) =>
+    _tag === "HostApprovalRequiredError" || (_tag === "PluginLoadError" && loser?.source === "app");
+  const missing = diagnostics
+    .filter(leftOut)
     .map(({ message, remediation }) => (remediation === undefined ? message : `${message} ${remediation}`));
-  const conflicts = diagnostics.filter((diagnostic) => !waits(diagnostic));
-  return [...waiting, ...(conflicts.length === 0 ? [] : [pluginConflictNotice(conflicts)])].join("\n");
+  const conflicts = diagnostics.filter((diagnostic) => !leftOut(diagnostic));
+  return [...missing, ...(conflicts.length === 0 ? [] : [pluginConflictNotice(conflicts)])].join("\n");
 };
 
 const pluginConflictNotice = (diagnostics: readonly { readonly message: string }[]): string => {

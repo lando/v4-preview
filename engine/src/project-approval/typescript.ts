@@ -147,7 +147,7 @@ export const admitProjectCode = Effect.fnUntraced(function* <R = never>(
   }
   const plugins = input.plugins === undefined ? undefined : yield* input.plugins;
   const [refusal] = plugins?.refused ?? [];
-  if (refusal !== undefined) return yield* refusal;
+  if (refusal !== undefined) return yield* refusal.error;
   const waiting = plugins?.waiting ?? [];
   yield* requireProjectApprovals(
     stateStore,

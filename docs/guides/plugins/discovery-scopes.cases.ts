@@ -235,6 +235,43 @@ export const cases: readonly GuideCase[] = [
       }),
   },
   {
+    id: "doctor-tells-waiting-from-refused",
+    reason: "An approval helps a plugin that waits. One that Lando refuses needs a fix first.",
+    tags: ["plugins", "approval", "doctor"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const project = yield* pluginProject(context, {
+          plugins: { demo: "@example/demo", other: "@example/other" },
+        });
+        yield* write(
+          join(project.folder("other"), "package.json"),
+          JSON.stringify({ landoPlugin: { name: "@example/renamed", version: "1.0.0", api: 4 } }),
+        );
+        const { stdout } = yield* project.run("doctor --format=json");
+        const { checks }: { checks: readonly { readonly name: string; readonly subject?: string }[] } =
+          lastResult(stdout).result;
+        expect(
+          checks.filter(({ name, subject }) => name === "plugin-catalog" && subject !== undefined),
+        ).toEqual([
+          expect.objectContaining({
+            subject: "@example/demo",
+            status: "warn",
+            solutions: [{ kind: "manual", description: expect.stringContaining("lando app:trust") }],
+          }),
+          expect.objectContaining({
+            subject: "@example/other",
+            status: "fail",
+            solutions: [{ kind: "manual", description: expect.stringContaining("Use the same name") }],
+          }),
+        ]);
+        const help = (yield* project.run("help --all")).stdout;
+        expect(help).toContain("Use the same name");
+        expect(help).not.toContain("Plugin command conflicts");
+        expect(yield* project.ran).toEqual([]);
+      }),
+  },
+  {
     id: "misspelled-commands-do-not-ask",
     reason: "Only a command that a waiting plugin has is worth a question. Others are unknown.",
     tags: ["plugins", "approval"],
