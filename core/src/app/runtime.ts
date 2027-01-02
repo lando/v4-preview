@@ -1,7 +1,7 @@
-import type { ResolvedAppTarget } from "@lando/engine/landofile/app-resolution";
+import { bindApp, bindRun } from "@lando/engine/app/handle";
 import { provideRuntime, runtimeServiceContext } from "@lando/engine/runtime/observability";
 import { acquireScratchAppWithPlan, scratchProjectRoot } from "@lando/engine/scratch-app/service";
-import type { App, AppSelector, LandoRuntime, ScratchAcquireError } from "@lando/sdk/app";
+import type { LandoRuntime, ScratchAcquireError } from "@lando/sdk/app";
 import {
   AppResolveError,
   type ConfigError,
@@ -10,39 +10,16 @@ import {
   ScratchAppError,
 } from "@lando/sdk/errors";
 import { AbsolutePath, type BootstrapLevel } from "@lando/sdk/schema";
-import { RuntimeCwd, type ScratchAcquireInput, ScratchAppService } from "@lando/sdk/services";
-import { Context, Effect, Layer, Scope, type Tracer } from "effect";
-import type { AppRuntimeServices, LandoRuntimeOptions } from "../runtime/layer";
+import { type ScratchAcquireInput, ScratchAppService } from "@lando/sdk/services";
+import { Effect, Layer, type Scope, type Tracer } from "effect";
+import type { LandoRuntimeOptions } from "../runtime/layer";
 import type { GuaranteedBootstrapServices } from "../runtime/layers/index";
 import { makeLandoRuntime } from "./held-runtime-layer";
-import { buildAppHandle, resolveApp } from "./resolve";
 import { bindWorktrees, unavailableWorktrees } from "./worktrees";
 
 /** The scratch input acquires the default app in the caller's scope. */
 export type OpenLandoRuntimeOptions = LandoRuntimeOptions & {
   readonly scratch?: ScratchAcquireInput;
-};
-
-const bindRun = <Services>(context: Context.Context<Services>) => {
-  const services = Context.omit(Scope.Scope)(context);
-  return Effect.fn("LandoRuntime.run")(<A, E, R>(program: Effect.Effect<A, E, R>) =>
-    provideRuntime(program, services),
-  );
-};
-
-const bindApp = (
-  context: Context.Context<AppRuntimeServices>,
-  runtimeScope: Scope.Scope,
-  defaultTarget?: ResolvedAppTarget,
-) => {
-  const capturedCwd = AbsolutePath.make(Context.get(context, RuntimeCwd));
-  return Effect.fn("LandoRuntime.app")((selector?: AppSelector): Effect.Effect<App, AppResolveError> => {
-    const program =
-      selector === undefined && defaultTarget !== undefined
-        ? buildAppHandle(defaultTarget)
-        : resolveApp(selector ?? { cwd: capturedCwd });
-    return provideRuntime(Effect.provideService(program, Scope.Scope, runtimeScope), context);
-  });
 };
 
 const unavailableApp = (bootstrap: BootstrapLevel) =>
@@ -110,15 +87,10 @@ const openRetainedRuntime = Effect.fn("LandoRuntime.open")(function* (options: O
   }
 
   if (bootstrap === "app") {
-    const context = runtimeServiceContext(
-      yield* Layer.build(makeLandoRuntime({ ...runtimeOptions, bootstrap })),
-    );
-    return {
-      run: bindRun(context),
-      app: bindApp(context, yield* Effect.scope),
-      worktrees: bindWorktrees(context),
-      scratch: unavailableScratch(bootstrap),
-    };
+    const held = makeLandoRuntime({ ...runtimeOptions, bootstrap });
+    const { openRetainedApp } = yield* Effect.promise(() => import("@lando/engine/app/handle"));
+    const retained = yield* openRetainedApp(held, bindWorktrees);
+    return { ...retained, scratch: unavailableScratch(bootstrap) };
   }
 
   const context = runtimeServiceContext(

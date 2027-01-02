@@ -37,12 +37,14 @@ describe("bootstrap layers", () => {
     const tooling = await readFile(resolve(layersDir, "tooling.ts"), "utf8");
     const provider = await readFile(resolve(layersDir, "provider.ts"), "utf8");
     const app = await readFile(resolve(layersDir, "app.ts"), "utf8");
+    const appGraph = await readFile(resolve(repoRoot, "engine/src/app/bootstrap.ts"), "utf8");
     const global = await readFile(resolve(layersDir, "global.ts"), "utf8");
     const scratch = await readFile(resolve(layersDir, "scratch.ts"), "utf8");
 
     // When: command-registry and subscriber-runtime composition is inspected.
-    const subscriberInstall =
-      "SubscriberRuntimeLayer.layerWithPrivateFileAccess(\n    bundledPluginModules(),\n    BUILT_IN_COMMAND_IDS,\n  )";
+    const subscriberInstall = "SubscriberRuntimeLayer.layerWithPrivateFileAccess(";
+    const coreSubscriberInputs =
+      /layerWithPrivateFileAccess\(\s*bundledPluginModules\(\),\s*BUILT_IN_COMMAND_IDS,/;
     const commandRegistryInstall = "CommandRegistryLayer.layer";
 
     // Then: pre-command tiers install neither command subscribers nor a command registry.
@@ -55,18 +57,25 @@ describe("bootstrap layers", () => {
     expect(commands).toContain("export const makeCommandsBootstrapBaseLayer");
     expect(countOccurrences(commands, commandRegistryInstall)).toBe(1);
     expect(countOccurrences(commands, subscriberInstall)).toBe(1);
+    expect(commands).toMatch(coreSubscriberInputs);
 
     // Then: later tiers build on the commands base without reinstalling the registry.
     for (const source of [tooling, provider]) {
       expect(countOccurrences(source, "makeCommandsBootstrapBaseLayer(inputs)")).toBe(1);
       expect(countOccurrences(source, commandRegistryInstall)).toBe(0);
       expect(countOccurrences(source, subscriberInstall)).toBe(1);
+      expect(source).toMatch(coreSubscriberInputs);
     }
 
     // Then: the app tier builds on the provider base and installs subscribers once.
     expect(countOccurrences(app, "makeProviderBootstrapBaseLayer(inputs)")).toBe(1);
     expect(countOccurrences(app, commandRegistryInstall)).toBe(0);
-    expect(countOccurrences(app, subscriberInstall)).toBe(1);
+    expect(countOccurrences(app, "makeAppGraph(")).toBe(1);
+    expect(countOccurrences(app, subscriberInstall)).toBe(0);
+    expect(countOccurrences(appGraph, commandRegistryInstall)).toBe(0);
+    expect(countOccurrences(appGraph, subscriberInstall)).toBe(1);
+    expect(app).toContain("commandIds: BUILT_IN_COMMAND_IDS");
+    expect(appGraph).toMatch(/layerWithPrivateFileAccess\(\s*bundledPluginModules\(\),\s*commandIds,/);
 
     // Then: global builds on the provider layer without a second registry or subscriber.
     expect(countOccurrences(global, "makeProviderBootstrapLayer(inputs)")).toBe(1);
