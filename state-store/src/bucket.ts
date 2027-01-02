@@ -35,7 +35,7 @@ const codecError = (operation: "get" | "set", path: string, cause: unknown): Sta
     remediation:
       operation === "set"
         ? "The value could not be saved. Correct the value or the code that produced it, then retry."
-        : "The durable state file is corrupt; remove it or restore a backup.",
+        : "The durable state file is corrupt. Restore a backup of it. If you delete it, Lando forgets what it recorded there.",
   });
 
 export const buildStateBucket = <A, I>(

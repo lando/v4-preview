@@ -27,7 +27,8 @@ describe("storeErrorRemediation", () => {
       reason: "decode",
       operation: "get",
       path: "/tmp/x",
-      remediation: "The durable state file is corrupt; remove it or restore a backup.",
+      remediation:
+        "The durable state file is corrupt. Restore a backup of it. If you delete it, Lando forgets what it recorded there.",
     });
     expect(storeErrorRemediation(decode, "domain fallback")).toBe("domain fallback");
     expect(storeErrorRemediation(new Error("io"), "domain fallback")).toBe("domain fallback");
