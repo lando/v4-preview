@@ -1,4 +1,4 @@
-import { LineCounter, isAlias, isCollection, isNode, isPair, parseDocument } from "yaml";
+import { LineCounter, isAlias, isCollection, isNode, isPair, isScalar, parseDocument } from "yaml";
 import { limits } from "../diagnostics.ts";
 import { indexWorkflowSource } from "../source-context.ts";
 import { type LanguageSource, languageError, languageSource, sourceNameLimit } from "./errors.ts";
@@ -20,7 +20,13 @@ export const preflightLanguage = (name: string, content: string, warnings: Warni
   if (content.length > limits.fileBytes || new TextEncoder().encode(content).length > limits.fileBytes)
     throw languageError("file-limit", source);
   const counter = new LineCounter();
-  const document = parseDocument(content, { uniqueKeys: false, lineCounter: counter });
+  const document = parseDocument(content, {
+    uniqueKeys: false,
+    lineCounter: counter,
+    // Strict language parsing accepts core tags only. The YAML library otherwise
+    // constructs native values such as Date and Uint8Array for non-core tags.
+    ...(warnings === "reject-warnings" ? { schema: "core", resolveKnownTags: false } : {}),
+  });
   const at = (offset: number | undefined): LanguageSource => {
     const p = offset === undefined ? undefined : counter.linePos(offset);
     return languageSource({ file: name, ...(p === undefined ? {} : { line: p.line, column: p.col }) });
@@ -66,6 +72,16 @@ export const preflightLanguage = (name: string, content: string, warnings: Warni
         { ...item, node: node.key, depth: depth + 1 },
       );
     } else if (isNode(node)) {
+      // Explicit numeric, boolean and null tags require plain scalar style.
+      if (
+        warnings === "reject-warnings" &&
+        isScalar(node) &&
+        node.tag !== undefined &&
+        node.tag !== "!" &&
+        node.tag !== "tag:yaml.org,2002:str" &&
+        node.type !== "PLAIN"
+      )
+        throw languageError("yaml-syntax", source);
       const range = node.range;
       let bytes = scalarBytes.get(node);
       if (bytes === undefined) {
