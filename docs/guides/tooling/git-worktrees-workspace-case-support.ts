@@ -284,13 +284,18 @@ export const workspaceExportPatch: GuideCase["run"] = (context) =>
     yield* write(join(folder, "notes.txt"), "not tracked\n");
     yield* write(join(shop, ".gitignore"), "spike.patch\n");
     const receipt = Schema.decodeUnknownSync(WorkspaceExport)(yield* workspaceSucceed(context, shop, args));
+    const patch = Bun.file(join(shop, "spike.patch"));
+    const saved = yield* Effect.promise(() => patch.bytes());
     expect(receipt).toMatchObject({
+      bytes: saved.byteLength,
+      sha256: new Bun.CryptoHasher("sha256").update(saved).digest("hex"),
       baseCommit: git(context, shop, "rev-parse", "HEAD"),
       complete: false,
       omitted: [{ path: "notes.txt", reason: "untracked" }],
     });
     git(context, shop, "apply", "--check", "spike.patch");
     expect((yield* workspaceRefuse(context, shop, args)).error.reason).toBe("output-exists");
+    expect(yield* Effect.promise(() => patch.bytes())).toEqual(saved);
   });
 
 export const workspaceFetchCommits: GuideCase["run"] = (context) =>
