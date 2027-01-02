@@ -221,6 +221,12 @@ export const rememberProjectExposure = (plan: AppPlanBase, input: ExposureInput)
 };
 export const reviewedInput = (plan: AppPlanBase) => reviewedPlans.get(plan.metadata);
 
+/** What the project of a plan exposes. None for a plan that Lando did not just make. */
+export const planExposureGrants = Effect.fnUntraced(function* (plan: AppPlanBase) {
+  const input = reviewedInput(plan);
+  return input === undefined ? [] : (yield* exposureRequest({ ...input, plan })).request.grants;
+});
+
 /** Container invocations can run without activation, but still use the project's environment grants. */
 export const planEnvironmentGrants = Effect.fnUntraced(function* (plan: AppPlanBase) {
   const input = reviewedInput(plan);
