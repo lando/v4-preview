@@ -166,7 +166,7 @@ elevationSuite("lando setup elevation", scenarios, (variant, runs) => {
     expect(run.paths[mkcert]).toBeNull();
     // Sudo may only check for non-interactive access, not run setup commands.
     expect(
-      run.sudoCalls.every((call) => ["-n -v", "-n true"].includes(call.join(" "))),
+      run.sudoCalls.every((call) => ["-n -v", "-n /usr/bin/true"].includes(call.join(" "))),
       JSON.stringify(run.sudoCalls),
     ).toBe(true);
   });

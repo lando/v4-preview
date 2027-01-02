@@ -103,17 +103,23 @@ const runSudo = (context: SudoSessionContext, purpose: string, spawn: ProcessSpa
 
 type SudoAccess = "ticket" | "passwordless" | "none";
 
-// Mixed PASSWD/NOPASSWD rules can require a password for -v but not for commands.
+// Mixed PASSWD/NOPASSWD rules can require a password for -v but not for commands. The command is an
+// absolute path because sudo may look a bare name up in the caller's PATH.
 const probeSudoAccess = Effect.fnUntraced(function* (
   runner: Context.Service.Shape<typeof ProcessRunner>,
   sudo: string,
   timeoutMs?: number,
 ): Effect.fn.Return<SudoAccess, ProcessExecError | ProcessTimeoutError> {
-  const options = { cmd: sudo, ...(timeoutMs === undefined ? {} : { timeoutMs }) };
-  const validation = yield* runner.run({ ...options, args: ["-n", "-v"] });
-  if (validation.exitCode === 0) return "ticket";
-  const passwordless = yield* runner.run({ ...options, args: ["-n", "true"] });
-  return passwordless.exitCode === 0 ? "passwordless" : "none";
+  const allows = (...args: ReadonlyArray<string>) =>
+    runner
+      .run({ cmd: sudo, args: ["-n", ...args], ...(timeoutMs === undefined ? {} : { timeoutMs }) })
+      .pipe(
+        Effect.flatMap(({ exitCode }) =>
+          exitCode === SIGINT_EXIT_CODE ? Effect.interrupt : Effect.succeed(exitCode === 0),
+        ),
+      );
+  if (yield* allows("-v")) return "ticket";
+  return (yield* allows("/usr/bin/true")) ? "passwordless" : "none";
 });
 
 export const checkSudoAccess = (context: SudoSessionContext, sudo: string, purpose: string) =>
@@ -312,7 +318,8 @@ export const openAskpassSession = Effect.fnUntraced(function* (
     transport: "askpass",
     elevate: Effect.fnUntraced(function* (command, options) {
       const commandFor = commandPurpose(command);
-      if (!forgetsTicket && (yield* checkSudoAccess(context, transport.sudo, commandFor)) === "none")
+      // Passwordless access may not cover this command; askpass then authorizes it and leaves a ticket.
+      if (!forgetsTicket && (yield* checkSudoAccess(context, transport.sudo, commandFor)) !== "ticket")
         yield* ownTicket;
       return yield* runSudo(context, commandFor, {
         cmd: transport.sudo,
