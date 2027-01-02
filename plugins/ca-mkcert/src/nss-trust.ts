@@ -1,4 +1,3 @@
-/** Native browser trust inspection and consented, user-level NSS writes. */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { TrustStoreStatus } from "@lando/sdk/schema";
@@ -27,11 +26,9 @@ const mkcertNickname = (root: string): string => {
 
 type NssVerdict = { readonly action: "add" | "repair" | "leave"; readonly status: TrustStoreStatus };
 
-export interface NssInspection {
+export interface NssInspection extends NssVerdict {
   readonly database: NssDatabase;
-  readonly status: TrustStoreStatus;
   readonly changed: boolean;
-  readonly action: NssVerdict["action"];
 }
 
 const verdict = (database: NssDatabase, store: NssStore): NssVerdict => {

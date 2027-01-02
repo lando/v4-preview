@@ -14,14 +14,14 @@ import { type NssInspection, makeNssTrust } from "./nss-trust.ts";
 import { makeSystemTrust } from "./system-trust.ts";
 import { type WindowsTrustPaths, makeWindowsTrust } from "./windows-trust.ts";
 
-const storeKey = ({ id, location }: TrustStoreStatus): string => JSON.stringify([id, location ?? null]);
-
-/** Non-NSS repairs report a change when setup took the store from untrusted to trusted. */
 const markChange = (before: ReadonlyArray<TrustStoreStatus>, row: TrustStoreStatus): TrustStoreChange => ({
   ...row,
   changed:
     row.state === "trusted" &&
-    before.some((previous) => previous.state === "untrusted" && storeKey(previous) === storeKey(row)),
+    before.some(
+      (previous) =>
+        previous.state === "untrusted" && previous.id === row.id && previous.location === row.location,
+    ),
 });
 
 export interface TrustStoresOptions {

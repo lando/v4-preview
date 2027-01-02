@@ -1,4 +1,3 @@
-/** Profile registrations in Gecko's INI and selectable-profile databases. */
 import { readFile, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
 

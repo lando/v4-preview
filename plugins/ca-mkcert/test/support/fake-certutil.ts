@@ -1,3 +1,6 @@
+import { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { readFile, readlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { ProcessResult, ProcessRunner, ProcessSpawnOptions } from "@lando/sdk/services";
@@ -177,7 +180,3 @@ export const makeFakeCertutil = (
     entries: (dir) => state.get(dir),
   };
 };
-
-import { Database } from "bun:sqlite";
-import { createHash } from "node:crypto";
-import { mkdirSync } from "node:fs";
