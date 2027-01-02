@@ -78,7 +78,7 @@ describe("built-in command registry contract", () => {
     }
   });
 
-  test("workspace commands are hidden aliases of their canonical ids", async () => {
+  test("workspace commands answer to their short names and need no app", async () => {
     const registry = await import("../../src/cli/built-in-command-registry.ts");
 
     expect(registry.resolveBuiltInCommand("workspace:budget")?.id).toBe("apps:workspace:budget");
@@ -102,7 +102,6 @@ describe("built-in command registry contract", () => {
       ["apps:workspace:stop", "app"],
     ] as const) {
       const meta = registry.builtInCommandCatalog[id]?.meta;
-      expect(meta?.hidden, id).toBe(true);
       expect(meta?.bootstrap, id).toBe(bootstrap);
       expect(meta?.appIndependent, id).toBe(true);
     }

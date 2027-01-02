@@ -233,6 +233,7 @@ test("unavailable discovery is explained by colon resolution and unknown-command
       "Run `lando help --all` to list commands. Plugin commands could not be listed: Discovery broke. Fix it.",
   });
   expect(await catalog.unknownCommandGuidance(["app"])).toEqual({
+    topic: true,
     remediation:
       "Run `lando help app` to list commands. Plugin commands could not be listed: Discovery broke. Fix it.",
   });

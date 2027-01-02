@@ -200,7 +200,7 @@ describe("native registry help", () => {
 });
 
 describe("native unknown-command failures", () => {
-  test("reports a reserved workspace name as not available yet", async () => {
+  test("names the workspace commands for an unknown one", async () => {
     const result = await runCli(["workspace:nope", "--format=json"]);
     const envelope: unknown = JSON.parse(result.stdout);
 
@@ -212,10 +212,21 @@ describe("native unknown-command failures", () => {
         _tag: "UnknownCommandError",
         commandToken: "workspace:nope",
         suggestions: [],
-        remediation: expect.stringMatching(/reserved for apps:workspace:nope.*not available yet/),
+        remediation: expect.stringMatching(/reserved for Lando's workspace commands.*lando help workspace/),
       },
     });
   });
+
+  test.each(["workspace", "worktree"])(
+    "bare lando %s says that it isn't a command and names its help topic",
+    async (topic) => {
+      const result = await runCli([topic]);
+
+      expect(result.exitCode).toBe(2);
+      expect(result.stderr).toContain(`"${topic}" isn't a command by itself.`);
+      expect(result.stderr).toContain(`Run \`lando help ${topic}\` to list commands.`);
+    },
+  );
 
   test("Given a unique built-in suffix, when dispatched, then the canonical command is suggested without resolving the suffix", async () => {
     const result = await runCli(["includes:verify"]);

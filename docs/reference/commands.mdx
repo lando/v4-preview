@@ -1127,6 +1127,195 @@ Flags:
 | --- | --- |
 | `--yes, -y` | Accepted so scripts can confirm every destructive command the same way. This command does not prompt. |
 
+## `lando apps:workspace:budget`
+
+Show or change how much CPU and memory the workspaces on this computer may reserve.
+
+Aliases: `lando workspace:budget`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--cpus` | CPUs that all workspaces may reserve together, such as 6 or 1.5. |
+| `--memory` | Memory that all workspaces may reserve together, such as 512MiB or 16GiB. |
+| `--reset` | Go back to the default: every CPU and half the memory of this computer. |
+
+Examples:
+
+- `lando workspace:budget`
+- `lando workspace:budget --cpus 6 --memory 16GiB`
+
+## `lando apps:workspace:create`
+
+Create a workspace on a new branch, in its own folder beside the project, and start its app.
+
+Aliases: `lando workspace:create`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `name` | Name for the workspace and its new branch, in lowercase letters, digits, and hyphens. Required unless --request is given. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--cpus` | Limit each container to this many CPUs, such as 1.5, and reserve them from the workspace budget. Without it, containers get no new limit and Lando reserves up to 2. |
+| `--dry-run` | Check whether the workspace fits on this computer, without creating it. |
+| `--memory` | Limit each container to this much memory, such as 512MiB or 4GiB, and reserve it from the workspace budget. Without it, containers get no new limit and Lando reserves up to 4GiB. |
+| `--ref` | Commit, branch, or tag to start from (default: your current commit, if you have no uncommitted changes). |
+| `--request` | Continue an interrupted create by its request ID. |
+| `--ttl` | How long the app may run, such as 30m, 2h, or 1d. After that, Lando stops it the next time you create or start a workspace. |
+| `--wait` | How long to wait for enough free CPUs and memory, such as 30s or 5m, up to 10m (default: don't wait). |
+
+Examples:
+
+- `lando workspace:create fix-cart`
+- `lando workspace:create fix-cart --ref main`
+- `lando workspace:create fix-cart --cpus 2 --memory 2GiB`
+
+## `lando apps:workspace:export`
+
+Save a stopped workspace's changes to tracked files as a patch. Linux only.
+
+Aliases: `lando workspace:export`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `workspace` | Workspace name or ID. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--max-size` | Largest patch to save, in whole MiB (default 8MiB, max 32MiB). |
+| `--output` | New patch file, in a folder of yours that other users can't write to. |
+
+Examples:
+
+- `lando workspace:export fix-cart --output ~/fix-cart.patch`
+
+## `lando apps:workspace:fetch`
+
+Bring a workspace's commits into this project without changing its branches or files.
+
+Aliases: `lando workspace:fetch`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `workspace` | Workspace name or ID. |
+
+Examples:
+
+- `lando workspace:fetch fix-cart`
+
+## `lando apps:workspace:list`
+
+List this project's workspaces and whether each one is running.
+
+Aliases: `lando workspace:list`
+
+## `lando apps:workspace:remove`
+
+Bring a workspace's commits into this project, then delete its folder and its app's data. Runs no Landofile events.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
+Aliases: `lando workspace:remove`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `workspace` | Workspace name or ID. Required unless --request is given. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--include-ignored` | Also delete files that Git ignores, such as installed packages. |
+| `--request` | Continue an interrupted removal by its request ID. |
+| `--yes, -y` | Skip the confirmation prompt. Ignored files also need --include-ignored. |
+
+Examples:
+
+- `lando workspace:remove fix-cart`
+
+## `lando apps:workspace:start`
+
+Start a workspace, or finish a create or start that was interrupted.
+
+Aliases: `lando workspace:start`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `workspace` | Workspace name or ID. Required unless --request is given. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--request` | Continue an interrupted start by its request ID. |
+| `--ttl` | How long the app may run, such as 30m, 2h, or 1d. After that, Lando stops it the next time you create or start a workspace. |
+| `--wait` | How long to wait for enough free CPUs and memory, such as 30s or 5m, up to 10m (default: don't wait). |
+
+Examples:
+
+- `lando workspace:start fix-cart`
+- `lando workspace:start fix-cart --ttl 2h`
+
+## `lando apps:workspace:status`
+
+Show a workspace's state, folder, URLs, and limits, and how to finish what was interrupted.
+
+Aliases: `lando workspace:status`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `workspace` | Workspace name or ID. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--request` | Show this request instead of the latest unfinished one. |
+
+Examples:
+
+- `lando workspace:status fix-cart`
+
+## `lando apps:workspace:stop`
+
+Stop a workspace's app. Its folder, commits, and data stay.
+
+Aliases: `lando workspace:stop`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `workspace` | Workspace name or ID. Required unless --request is given. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--request` | Continue an interrupted stop by its request ID. |
+
+Examples:
+
+- `lando workspace:stop fix-cart`
+
 ## `lando db:creds:apply`
 
 Preview or repair credentials for a running database service.

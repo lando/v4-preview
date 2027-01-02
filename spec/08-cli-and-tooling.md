@@ -130,12 +130,12 @@ The registry is authoritative for ids, aliases, bootstrap levels, flags, and res
 | `apps:scratch:start` | `scratch:start`, `scratch` | `scratch` | `--fork` or `--from`; isolation, cwd mount, global-storage, detach controls |
 | `apps:scratch:stop` | `scratch:stop` | `scratch` | Stop selected or foreground scratch and destroy it |
 | `apps:workspace:attach` | `workspace:attach` | `minimal` | Attach interactively to a workspace sandbox, or `--host` when offered ([Workspaces](./workspaces.md) §4); never in MCP |
-| `apps:workspace:budget` | `workspace:budget` | `minimal` | Show, set, or reset local workspace CPU and memory budget plus live headroom ([Workspaces](./workspaces.md) §4); hidden local command in D1, never in MCP |
-| `apps:workspace:create` | `workspace:create` | `app` | Create and place a workspace locally or over SSH with Git transfer, resource admission, and `--dry-run` ([Workspaces](./workspaces.md) §4); hidden local command in D1, MCP explicit later |
+| `apps:workspace:budget` | `workspace:budget` | `minimal` | Show, set, or reset local workspace CPU and memory budget plus live headroom ([Workspaces](./workspaces.md) §4); local only in D1, never in MCP |
+| `apps:workspace:create` | `workspace:create` | `app` | Create and place a workspace locally or over SSH with Git transfer, resource admission, and `--dry-run` ([Workspaces](./workspaces.md) §4); local only in D1, MCP explicit later |
 | `apps:workspace:exec` | `workspace:exec` | `minimal` | Run an argv-precise container-only command in a running workspace service ([Workspaces](./workspaces.md) §4); MCP explicit (non-interactive) |
-| `apps:workspace:export` | `workspace:export` | `minimal` | Export a stopped workspace's exact-byte Git patch to `--output` ([Workspaces](./workspaces.md) §4); hidden local command in D1, never in MCP |
-| `apps:workspace:fetch` | `workspace:fetch` | `minimal` | Fetch every commit a workspace names into the project's `refs/lando/workspaces/<name>-<id8>*` ([Workspaces](./workspaces.md) §4); hidden local command in D1, MCP explicit later |
-| `apps:workspace:list` | `workspace:list` | `minimal` | List project, `--all`, `--hosted`, or `--machine` workspaces ([Workspaces](./workspaces.md) §4); hidden local command in D1, MCP explicit later (recorded only) |
+| `apps:workspace:export` | `workspace:export` | `minimal` | Export a stopped workspace's exact-byte Git patch to `--output` ([Workspaces](./workspaces.md) §4); local only in D1, never in MCP |
+| `apps:workspace:fetch` | `workspace:fetch` | `minimal` | Fetch every commit a workspace names into the project's `refs/lando/workspaces/<name>-<id8>*` ([Workspaces](./workspaces.md) §4); local only in D1, MCP explicit later |
+| `apps:workspace:list` | `workspace:list` | `minimal` | List project, `--all`, `--hosted`, or `--machine` workspaces ([Workspaces](./workspaces.md) §4); local only in D1, MCP explicit later (recorded only) |
 | `apps:workspace:machine:add` | `workspace:machine:add` | `minimal` | Bind a verified SSH machine and offer to the current project ([Workspaces](./workspaces.md) §4) |
 | `apps:workspace:machine:list` | `workspace:machine:list` | `minimal` | List bound machines with last known budget, claims, and headroom ([Workspaces](./workspaces.md) §4) |
 | `apps:workspace:machine:remove` | `workspace:machine:remove` | `minimal` | Remove a machine binding, optionally `--forget-workspaces` ([Workspaces](./workspaces.md) §4) |
@@ -144,11 +144,11 @@ The registry is authoritative for ids, aliases, bootstrap levels, flags, and res
 | `apps:workspace:offer:revoke` | `workspace:offer:revoke` | `minimal` | Revoke an offer, optionally `--drain` running workspaces ([Workspaces](./workspaces.md) §4) |
 | `apps:workspace:peer` | none (hidden) | `minimal` | Framed SSH peer handler (`- - --format json`, [Workspaces](./workspaces.md) §7.1); never in MCP |
 | `apps:workspace:preview` | `workspace:preview` | `minimal` | Hold a private foreground tunnel to a running workspace's primary route ([Workspaces](./workspaces.md) §4) |
-| `apps:workspace:remove` | `workspace:remove` | `app` | Bring a workspace's commits home, stop it, and delete it locally or over SSH, without Landofile events; `--include-ignored` is host-only ([Workspaces](./workspaces.md) §4, §9.4); hidden local command in D1 |
+| `apps:workspace:remove` | `workspace:remove` | `app` | Bring a workspace's commits home, stop it, and delete it locally or over SSH, without Landofile events; `--include-ignored` is host-only ([Workspaces](./workspaces.md) §4, §9.4); local only in D1 |
 | `apps:workspace:run` | `workspace:run` | `minimal` | Run one declared container tooling task with typed inputs in a running workspace ([Workspaces](./workspaces.md) §4); MCP explicit |
-| `apps:workspace:start` | `workspace:start` | `app` | Start a stopped workspace, or finish a partial one that has a checkout, claiming capacity unless it still holds its claim ([Workspaces](./workspaces.md) §4); hidden local command in D1, MCP explicit later |
-| `apps:workspace:status` | `workspace:status` | `provider` | Refresh workspace state and the status of the latest pending request or the one `--request` names, and report the trust of the last activation ([Workspaces](./workspaces.md) §4); runs at the provider tier to report the app's URLs; hidden local command in D1, MCP explicit later |
-| `apps:workspace:stop` | `workspace:stop` | `app` | Stop a workspace app and drain file sync while keeping checkout and data ([Workspaces](./workspaces.md) §4); hidden local command in D1, MCP explicit later |
+| `apps:workspace:start` | `workspace:start` | `app` | Start a stopped workspace, or finish a partial one that has a checkout, claiming capacity unless it still holds its claim ([Workspaces](./workspaces.md) §4); local only in D1, MCP explicit later |
+| `apps:workspace:status` | `workspace:status` | `provider` | Refresh workspace state and the status of the latest pending request or the one `--request` names, and report the trust of the last activation ([Workspaces](./workspaces.md) §4); runs at the provider tier to report the app's URLs; local only in D1, MCP explicit later |
+| `apps:workspace:stop` | `workspace:stop` | `app` | Stop a workspace app and drain file sync while keeping checkout and data ([Workspaces](./workspaces.md) §4); local only in D1, MCP explicit later |
 | `meta:bun` | `bun` | `minimal` | Transparent embedded Bun argv proxy (§8.2.4) |
 | `meta:config` | `config` | `none` | Read, validate, or repair `<userConfRoot>/config.yml` |
 | `meta:doctor` | `doctor` | `none` | Self-resilient diagnostics (§10.9.1), including the filesystem-only `state-compatibility` section for applied state (§5.3) |

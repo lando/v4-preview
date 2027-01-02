@@ -29,6 +29,10 @@ const expectedTopics = {
   apps: { description: "Discover and operate across Lando apps on the host." },
   "apps:scratch": { description: "Short-lived scratch apps." },
   scratch: { description: "Short-lived scratch apps." },
+  "apps:workspace": {
+    description: "Work on another branch in a separate repository with its own running app.",
+  },
+  workspace: { description: "Work on another branch in a separate repository with its own running app." },
   meta: { description: "Operate on Lando itself: config, plugins, host setup." },
   "meta:events": { description: "Lifecycle event diagnostics." },
   "meta:snapshots": { description: "Inspect and clean up provider snapshot data." },
@@ -137,6 +141,20 @@ describe("cold-path topic and all help", () => {
       ["checkpoint:create", "checkpoint:list", "checkpoint:prune", "checkpoint:remove", "checkpoint:restore"],
     ],
     ["worktree", ["worktree:create", "worktree:destroy", "worktree:list"]],
+    [
+      "workspace",
+      [
+        "workspace:budget",
+        "workspace:create",
+        "workspace:export",
+        "workspace:fetch",
+        "workspace:list",
+        "workspace:remove",
+        "workspace:start",
+        "workspace:status",
+        "workspace:stop",
+      ],
+    ],
   ] as const)("the top-level alias namespace %s is a topic listing its commands", (topic, commands) => {
     // Given a namespace formed only by top-level aliases of built-in commands
     // When its topic help renders
@@ -160,12 +178,6 @@ describe("cold-path topic and all help", () => {
     expect(help).toContain("events:follow");
     expect(help).toContain("meta:events:follow");
     expect(help).not.toContain("TOPICS");
-  });
-
-  test("hidden workspace commands add no help topic and no all-help row", () => {
-    const all = render(allHelpPage());
-    expect(isHelpTopic("workspace")).toBe(false);
-    expect(all).not.toMatch(/\bworkspace:/u);
   });
 
   test("forced style wraps headers in SGR and style false stays plain", () => {
