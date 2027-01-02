@@ -142,7 +142,7 @@ describe("PHP ownership through AppPlanner", () => {
     // When
     const plan = requireWeb((await planApp({ [web]: service })).services);
     // Then
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.3-apache-bookworm" });
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.3-apache-trixie" });
     expect(buildSteps(plan).map(({ id }) => id)).toEqual(
       expect.arrayContaining(["service-lando.php:prerequisites", "authored-artifact:1", "authored-app:1"]),
     );

@@ -9,7 +9,7 @@ tags: [docs, php, service, runtime]
 
 In `.lando.yml`, set the service `type: php:<version>` to `8.1`, `8.2`, `8.3`, `8.4`, `8.5`, or `8.6`. Every other version, including `8.0`, fails Landofile validation before any build or container work happens.
 
-Each supported version resolves to an official bookworm image `php:<version>-apache-bookworm`. Override with `image:` if you need a different tag:
+Each supported version resolves to an official image built on Debian 13 (Trixie): `php:<version>-apache-trixie`, unless `via:` selects another variant:
 
 ```yaml
 name: php-version-matrix-demo
@@ -147,15 +147,14 @@ services:
     type: php:8.2
 ```
 
-Set `image:` to override the stock `-apache-bookworm` image with a
-`php-fpm` or CLI base instead:
+To run PHP-FPM or a CLI worker instead of Apache, set
+[`via:`](./php.mdx#pick-a-serving-mode).
 
-```yaml
-services:
-  app:
-    type: "php:8.3"
-    image: php:8.3-fpm
-```
+Set `image:` only when you need a different tag, such as one built on another
+Debian release. `ini:`, `configFiles.php`, and Mailpit mail still work on it.
+Lando doesn't install its PHP extensions, Composer, database client, or Xdebug
+there, and it leaves the web server's setup to your image, including the
+document root. See [Replace the image](./php-customization.mdx#replace-the-image).
 
 </Guide>
 

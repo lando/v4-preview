@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ServiceTypeError } from "@lando/sdk/errors";
 import { LandofileShape, ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import type {
@@ -238,7 +241,7 @@ describe("PHP dbClient option", () => {
 
   test("Given invalid dbClient on a custom image, when resolving, then it still fails closed", async () => {
     await expectRejectsToThrow(
-      resolvePhp({ image: "php:8.2-apache-bookworm", dbClient: "oracle:19" }),
+      resolvePhp({ image: "php:8.2-apache-trixie", dbClient: "oracle:19" }),
       /Unsupported database client/,
     );
   });
@@ -307,7 +310,7 @@ describe("PHP dbClient option", () => {
     expect(detectPhpDbClients([viewOf({ serviceName: "db", serviceType: "mssql" })])).toEqual([]);
   });
 
-  test.each([{}, { image: "php:8.2-apache-bookworm" }])(
+  test.each([{}, { image: "php:8.2-apache-trixie" }])(
     "Given stock PHP with auto and database siblings, when the AppFeature applies, then PHP receives sorted db-client build steps (%j)",
     (stockImage) => {
       const steps = applyFeature([
@@ -427,6 +430,76 @@ describe("PHP dbClient option", () => {
     expect(String(right?.command)).toContain("postgresql-client-19");
   });
 
+  test.each([
+    ["mysql", "8.0", "https://repo.mysql.com/apt/debian bookworm mysql-8.0"],
+    ["mysql", "8.4", "https://repo.mysql.com/apt/debian trixie mysql-8.4-lts"],
+    ["mysql", "9.7", "https://repo.mysql.com/apt/debian trixie mysql-9.7-lts"],
+    ["mariadb", "10.11", "https://deb.mariadb.org/10.11/debian bookworm main"],
+    ["mariadb", "11.4", "https://deb.mariadb.org/11.4/debian bookworm main"],
+    ["mariadb", "11.8", "https://deb.mariadb.org/11.8/debian trixie main"],
+    ["postgres", "18", "https://apt.postgresql.org/pub/repos/apt trixie-pgdg main"],
+  ] as const)("take the %s:%s client from a vendor suite that has it", (family, version, repository) => {
+    // Given / When
+    const [step] = phpDbClientBuildSteps([{ family, version }]);
+    // Then
+    expect(String(step?.command)).toContain(repository);
+    expect(step?.buildKeyInputs).toMatchObject({ dbClient: { source: { repository } } });
+  });
+
+  describe.skipIf(process.platform === "win32")("installing from a vendor's apt repository", () => {
+    /** Runs the step with the image's tools replaced, and returns apt's preferences during and after the install. */
+    const install = async (family: "mariadb" | "mysql" | "postgres", version: string) => {
+      const root = await mkdtemp(join(tmpdir(), "lando-php-db-client-"));
+      try {
+        const apt = join(root, "apt");
+        const preferences = join(apt, "preferences.d");
+        await mkdir(preferences, { recursive: true });
+        await mkdir(join(apt, "sources.list.d"));
+        const scripts = {
+          dpkg: "echo amd64",
+          "apt-get": `case "$*" in *"install "*client*) cat "${preferences}"/* > "${root}/during" 2>/dev/null; echo installed ;; esac; exit 0`,
+        };
+        for (const [name, script] of Object.entries(scripts)) {
+          await writeFile(join(root, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+        }
+        const [step] = phpDbClientBuildSteps([{ family, version }]);
+        const command = String(step?.command)
+          .replaceAll("/etc/apt", apt)
+          .replaceAll("/var/lib/apt", join(root, "lib"));
+        const result = Bun.spawnSync(["/bin/sh", "-c", command], {
+          env: { ...process.env, PATH: `${root}:${process.env.PATH}` },
+          stderr: "pipe",
+        });
+        expect(result.exitCode, result.stderr.toString()).toBe(0);
+        expect(result.stdout.toString()).toBe("installed\n");
+        const left = await Array.fromAsync(new Bun.Glob("**/*").scan({ cwd: apt, dot: true }));
+        return { during: await Bun.file(join(root, "during")).text(), left };
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    };
+
+    test.each(["10.11", "11.4", "11.8"])(
+      "Given mariadb:%s, when its client installs, then apt prefers MariaDB's packages over Debian's",
+      async (version) => {
+        const { during, left } = await install("mariadb", version);
+        // A priority of 1001 lets apt take MariaDB's packages even over a newer installed Debian build.
+        expect(during).toBe("Package: *\nPin: origin deb.mariadb.org\nPin-Priority: 1001\n");
+        expect(left).toEqual([]);
+      },
+    );
+
+    test.each([
+      ["mysql", "8.4"],
+      ["postgres", "18"],
+    ] as const)(
+      "Given %s:%s, when its client installs, then apt keeps its own preferences",
+      async (family, version) => {
+        expect(await install(family, version)).toEqual({ during: "", left: [] });
+      },
+    );
+  });
+
   const planPhpDbClientStep = async (
     db: NonNullable<LandofileShape["services"]>[ServiceName],
     family: "mariadb" | "postgres",
@@ -477,7 +550,7 @@ describe("PHP dbClient option", () => {
 
   test("Given mariadb:11.8 and stock PHP auto selection, when planning an app, then it installs the 11.8 client", async () => {
     const step = await planPhpDbClientStep({ type: "mariadb:11.8" }, "mariadb");
-    expect(String(step?.command)).toContain("https://deb.mariadb.org/11.8/debian bookworm main");
+    expect(String(step?.command)).toContain("https://deb.mariadb.org/11.8/debian trixie main");
     expect(String(step?.command)).toContain("APT::Update::Error-Mode=any");
     expect(String(step?.command)).toContain("'mariadb-client=1:11.8.*'");
     expect(step?.buildKeyInputs).toMatchObject({

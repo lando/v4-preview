@@ -24,7 +24,7 @@ if (import.meta.main) {
         `  - Supported PHP: ${after.phpMin} to ${after.phpMax}`,
         `  - Tarball: ${after.url}`,
         `  - SHA-256: \`${after.sha256}\``,
-        `  - Build check passed on \`php:${php}-cli-bookworm\`.`,
+        `  - Build check passed on \`php:${php}-cli-trixie\`.`,
       );
     }
     if (changes.length === 0) lines.push("No PHP pins changed.");

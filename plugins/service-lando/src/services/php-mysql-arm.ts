@@ -56,7 +56,7 @@ export const phpMysqlArmSource = (series: string) => {
       "set -eux",
       "export DEBIAN_FRONTEND=noninteractive",
       "apt-get update",
-      "apt-get install -y --no-install-recommends ca-certificates curl libarchive-tools libaio1 libnuma1 libncurses6 libtinfo6 libssl3 libstdc++6 zlib1g libgssapi-krb5-2",
+      "apt-get install -y --no-install-recommends ca-certificates curl libarchive-tools libaio1t64 libnuma1 libncurses6 libtinfo6 libssl3t64 libstdc++6 zlib1g libgssapi-krb5-2",
       "work=$(mktemp -d) && export work",
       `trap 'rm -rf "$work"' EXIT`,
       ...artifacts.map((artifact) => buildDownload(`"${artifact.url}"`, `"$work/${artifact.filename}"`)),

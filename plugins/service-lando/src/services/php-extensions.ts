@@ -13,6 +13,11 @@ import {
   phpVersionsWithExtension,
 } from "./php-extension-catalog.ts";
 import { phpPinnedFileAcquisition } from "./php-file-acquisition.ts";
+import {
+  PHP_IMAP_LIBC_CLIENT_DIRECTORY,
+  PHP_IMAP_LIBC_CLIENT_DOWNLOAD,
+  PHP_IMAP_LIBC_CLIENT_PINS,
+} from "./php-imap-libc-client.ts";
 import { parallelBuildsCommand } from "./php-parallel-builds.ts";
 import { peclBuildCommands, peclTarballPath } from "./php-pecl-build.ts";
 import { PHP_PREREQUISITES_STEP_ID } from "./php-prerequisites.ts";
@@ -182,6 +187,7 @@ export const phpExtensionsBuildStep = (
 ): ServiceBuildStepIntent | undefined => {
   const extensions = buildOrder(version, names);
   if (extensions.length === 0) return undefined;
+  const imap = extensions.some(({ name }) => name === "imap");
   const packages = [
     ...new Set(extensions.flatMap(({ name }) => PHP_EXTENSION_RECIPES[name].apt ?? [])),
   ].sort();
@@ -213,8 +219,9 @@ export const phpExtensionsBuildStep = (
             .map(({ name }) => name)
             .join(", ")}'`,
           "apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update",
+          ...(imap ? [PHP_IMAP_LIBC_CLIENT_DOWNLOAD] : []),
           `apt-get -o Acquire::Retries=3 install -y --no-install-recommends ${packages.join(" ")}`,
-          "rm -rf /var/lib/apt/lists/*",
+          `rm -rf /var/lib/apt/lists/*${imap ? ` ${PHP_IMAP_LIBC_CLIENT_DIRECTORY}` : ""}`,
         ]),
     `doing='build the PHP extensions for PHP ${version}'`,
     // Unpacked once here; docker-php-ext-install would unpack and delete it for every extension.
@@ -249,6 +256,7 @@ export const phpExtensionsBuildStep = (
             ? { name, source: source.kind }
             : { name, source: source.kind, version: source.release.version, sha256: source.release.sha256 },
         ),
+        ...(imap ? { imapLibcClient: PHP_IMAP_LIBC_CLIENT_PINS } : {}),
       },
     },
     acquisitions: extensions.flatMap(({ name, source }) =>

@@ -26,12 +26,19 @@ test.each(["8.0", "8.4", "9.7"])(
   },
 );
 
+test("Given the arm64 payload, when installing its libraries, then the names are the ones trixie has", () => {
+  const packages = phpMysqlArmSource("8.4").command.split(" ");
+  expect(packages).toEqual(expect.arrayContaining(["libaio1t64", "libssl3t64"]));
+  expect(packages).not.toContain("libaio1");
+  expect(packages).not.toContain("libssl3");
+});
+
 test.each(["8.0", "8.4", "9.7"])(
-  "Given MySQL %s, when generating amd64, then Oracle Bookworm APT is preserved",
+  "Given MySQL %s, when generating amd64, then Oracle APT is used",
   (version) => {
     const [step] = phpDbClientBuildStepsForSources([{ family: "mysql", version }]);
     const amd64 = String(step?.command).split(";; arm64)")[0];
-    expect(amd64).toContain(`bookworm mysql-${version}${version === "8.0" ? "" : "-lts"}`);
+    expect(amd64).toContain(` mysql-${version}${version === "8.0" ? "" : "-lts"}`);
     expect(amd64).toContain("signed-by=/etc/apt/keyrings/mysql.gpg");
     expect(amd64).toContain(
       "apt-get -o Acquire::Retries=3 install -y --no-install-recommends mysql-community-client",

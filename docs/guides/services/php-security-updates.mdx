@@ -9,7 +9,7 @@ tags: [docs, php, service, runtime, security]
 
 Stock PHP tags are checked against the registry about once a week. `lando start` and `lando restart` reuse the image already on your machine until that check is due, then pull the tag. `lando rebuild` checks immediately. `lando doctor` reports a check that is overdue. The next start performs it.
 
-Official images publish a security release under the same tag the service already uses. Stock `type: php:8.4` plans `php:8.4-apache-bookworm`. Other minors use the tags in [Pin a PHP version](./php-version-matrix.mdx). A custom `image:` or replacement build is not on this weekly check. Rebuild it yourself when you want a new base.
+Official images publish a security release under the same tag the service already uses. Stock `type: php:8.4` plans `php:8.4-apache-trixie`. Other minors use the tags in [Pin a PHP version](./php-version-matrix.mdx). A custom `image:` or replacement build is not on this weekly check. Rebuild it yourself when you want a new base.
 
 The examples use a PHP service named `appserver`, the name the PHP framework recipes use. Swap in your service name. Run the commands from the app directory on your host. `lando exec` needs the app running. Reading the planned tag does not require a running app. The Landofile below is written by hand. On an app created by `lando init`, keep the `recipe:` block and change only the `type:` or `via:` under `services`, so the recipe's other services stay.
 
@@ -23,7 +23,7 @@ services:
 
 ## See the planned tag
 
-`app:config` shows the Landofile, and `app:config:lint` validates it. Neither plans an image. `lando app:cache:refresh --format=json` plans the app without starting it. Each service is under `result.services`, and a registry image is `artifact.ref`. Stock `type: php:8.4` plans `php:8.4-apache-bookworm`. `artifact.kind` is `build` when Lando builds the service instead of pulling a tag.
+`app:config` shows the Landofile, and `app:config:lint` validates it. Neither plans an image. `lando app:cache:refresh --format=json` plans the app without starting it. Each service is under `result.services`, and a registry image is `artifact.ref`. Stock `type: php:8.4` plans `php:8.4-apache-trixie`. `artifact.kind` is `build` when Lando builds the service instead of pulling a tag.
 
 ```sh
 lando app:config:lint --format=json
@@ -42,7 +42,7 @@ lando app:cache:refresh --format=json
       <Run command="lando app:cache:refresh --format=json" />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
-      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ref\":\\s*\"php:8\\.4-apache-bookworm\"" } }} />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ref\":\\s*\"php:8\\.4-apache-trixie\"" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -131,7 +131,7 @@ rm public/version.php
 
 - Rebuild warned that it could not refresh an image and used the local copy. That covers an unreachable registry, a rejected credential, and a tag the registry does not have. The warning text names the reason. Fix that, then run `lando rebuild -y` again. `lando rebuild -y --format=json` puts the warning on the envelope's top-level `warnings` array, next to `result`, with code `LANDO_ARTIFACT_REFRESH_FAILED`. See [Work offline](../config/offline-dev.mdx).
 - There was no warning, so the pull succeeded and you are running whatever that tag points at. If the fix still is not there, the registry does not have the new build under that tag yet. Lando can only pull what is published. Check the tag on Docker Hub, then rebuild.
-- `image:` is pinned to a patch tag, such as `php:8.4.12-apache-bookworm`. That tag does not move to a newer patch. A floating tag such as `php:8.4-apache-bookworm` does. Remove `image:` to return to the stock tag for the service `type:`.
+- `image:` is pinned to a patch tag, such as `php:8.4.12-apache-trixie`. That tag does not move to a newer patch. A floating tag such as `php:8.4-apache-trixie` does. Remove `image:` to return to the stock tag for the service `type:`.
 - You need a new minor, such as 8.4 to 8.5. Change `type:`. Rebuild does not do that. See [Pin a PHP version](./php-version-matrix.mdx).
 - Rebuilding to a patched PHP does not drop the `session.upload_progress.enabled = 0` line that Lando adds to stock images. Patched releases default that setting to `0` anyway, and Lando keeps the line while it ships PHP 8.1, which gets no fix. That drop-in belongs to Lando and changes only with a Lando release. [See the PHP baseline](./php-customization.mdx#security-setting) for what it does and how to override it.
 

@@ -35,7 +35,7 @@ export type PhpComposerMajor = keyof typeof PHP_COMPOSER_MAJORS;
 export const PHP_COMPOSER: PhpComposerRelease = PHP_COMPOSER_RELEASES["2.10.2"];
 
 const PHP_APT_PACKAGES = [
-  "libfreetype6-dev",
+  "libfreetype-dev",
   "libicu-dev",
   "libjpeg62-turbo-dev",
   "libpng-dev",

@@ -34,7 +34,7 @@ describe("PHP replacement build ownership", () => {
     { dockerfile_inline: "FROM alpine:3.22" },
   ])("classifies decoded build %j before checking image", (build) => {
     // Given: both direct composition and the planner's synthetic catalog image.
-    const services = [config({ build }), config({ build, image: "php:8.3-apache-bookworm" })];
+    const services = [config({ build }), config({ build, image: "php:8.3-apache-trixie" })];
     // When / Then: replacement builds own their runtime, whatever image: says.
     for (const service of services) {
       const policy = resolvePhpRuntimePolicy(service, "8.3", "apache");
@@ -45,7 +45,7 @@ describe("PHP replacement build ownership", () => {
 
   test.each(["apache", "fpm", "cli"])("retains stock classification for catalog-stamped %s", (via) => {
     // Given / When: the catalog stamps its Apache tag even for another serving mode.
-    const service = config({ via, image: "php:8.3-apache-bookworm" });
+    const service = config({ via, image: "php:8.3-apache-trixie" });
     // Then: the serving-mode image selection still belongs to Lando.
     const policy = resolvePhpRuntimePolicy(service, "8.3", resolvePhpVia(via));
     expect(policy.artifactSource).toBe("stock");
@@ -55,7 +55,7 @@ describe("PHP replacement build ownership", () => {
     "retains stock setup for additive scripts %j",
     async (build) => {
       // Given / When: additive scripts extend, rather than replace, the stock image.
-      const service = config({ build, image: "php:8.3-apache-bookworm" });
+      const service = config({ build, image: "php:8.3-apache-trixie" });
       const plan = await compose(service);
       // Then: stock prerequisites and the launcher remain available.
       const policy = resolvePhpRuntimePolicy(service, "8.3", "apache");
@@ -74,7 +74,7 @@ describe("PHP replacement build ownership", () => {
       const service = config({
         via,
         build: { context: "." },
-        image: "php:8.3-apache-bookworm",
+        image: "php:8.3-apache-trixie",
         framework: "wordpress",
         xdebug: true,
         composer: { packages: { "drush/drush": "^13.0" } },

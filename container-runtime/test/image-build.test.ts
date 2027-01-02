@@ -348,7 +348,7 @@ test("buildContainerArtifact pins a resolved base digest in derived Dockerfiles"
       }),
   };
   const derived = service({
-    artifact: { kind: "ref", ref: "php:8.4-apache-bookworm", digest: "sha256:resolved-base" },
+    artifact: { kind: "ref", ref: "php:8.4-apache-trixie", digest: "sha256:resolved-base" },
     extensions: {
       "@lando/core/service-features": {
         buildSteps: [{ id: "extension", phase: "build", command: ["echo", "build"] }],
@@ -372,7 +372,7 @@ test("buildContainerArtifact pins a resolved base digest in derived Dockerfiles"
   );
 
   // Then
-  expect(bodies[0]).toContain("FROM php:8.4-apache-bookworm@sha256:resolved-base");
+  expect(bodies[0]).toContain("FROM php:8.4-apache-trixie@sha256:resolved-base");
 });
 
 test("buildContainerArtifact redacts raw and encoded build args from provider errors", async () => {

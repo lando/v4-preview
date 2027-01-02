@@ -1255,7 +1255,7 @@ describe("BuildOrchestratorLayer.layer", () => {
   test("rebuild invalidates the derived image key when the base digest moves", async () => {
     const derived: ServicePlan = makeServicePlanFixture({
       ...web,
-      artifact: { kind: "ref", ref: "php:8.2-apache-bookworm" },
+      artifact: { kind: "ref", ref: "php:8.2-apache-trixie" },
       extensions: {
         "@lando/core/service-features": {
           buildSteps: [
@@ -1279,7 +1279,7 @@ describe("BuildOrchestratorLayer.layer", () => {
     const provider = {
       ...TestRuntimeProvider,
       capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true, artifactBuild: true },
-      pullArtifact: () => Effect.succeed({ providerId, ref: "php:8.2-apache-bookworm", digest: baseDigest }),
+      pullArtifact: () => Effect.succeed({ providerId, ref: "php:8.2-apache-trixie", digest: baseDigest }),
       buildArtifact: (spec: ArtifactBuildRequest) =>
         Effect.sync(() => {
           keys.push(spec.buildKey);
@@ -1300,13 +1300,13 @@ describe("BuildOrchestratorLayer.layer", () => {
     const firstKey = await Effect.runPromise(
       buildKeyForService(provider, {
         ...derived,
-        artifact: { kind: "ref", ref: "php:8.2-apache-bookworm", digest: "sha256:first" },
+        artifact: { kind: "ref", ref: "php:8.2-apache-trixie", digest: "sha256:first" },
       }),
     );
     const movedKey = await Effect.runPromise(
       buildKeyForService(provider, {
         ...derived,
-        artifact: { kind: "ref", ref: "php:8.2-apache-bookworm", digest: "sha256:moved-base" },
+        artifact: { kind: "ref", ref: "php:8.2-apache-trixie", digest: "sha256:moved-base" },
       }),
     );
     expect(keys).toHaveLength(2);
@@ -1319,7 +1319,7 @@ describe("BuildOrchestratorLayer.layer", () => {
     await withTempUserRoots(async () => {
       const derived: ServicePlan = makeServicePlanFixture({
         ...web,
-        artifact: { kind: "ref", ref: "php:8.2-apache-bookworm" },
+        artifact: { kind: "ref", ref: "php:8.2-apache-trixie" },
         extensions: {
           "@lando/core/service-features": {
             buildSteps: [
@@ -1346,8 +1346,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       const provider = {
         ...TestRuntimeProvider,
         capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true, artifactBuild: true },
-        pullArtifact: () =>
-          Effect.succeed({ providerId, ref: "php:8.2-apache-bookworm", digest: baseDigest }),
+        pullArtifact: () => Effect.succeed({ providerId, ref: "php:8.2-apache-trixie", digest: baseDigest }),
         buildArtifact: (spec: ArtifactBuildRequest) =>
           Effect.sync(() => {
             builds.push(spec.buildKey);
@@ -1394,7 +1393,7 @@ describe("BuildOrchestratorLayer.layer", () => {
     await withTempUserRoots(async () => {
       const derived: ServicePlan = makeServicePlanFixture({
         ...web,
-        artifact: { kind: "ref", ref: "php:8.2-apache-bookworm" },
+        artifact: { kind: "ref", ref: "php:8.2-apache-trixie" },
         extensions: {
           "@lando/core/service-features": {
             buildSteps: [{ id: "test:step", phase: "build", command: "true", buildKeyInputs: {} }],
@@ -1407,7 +1406,7 @@ describe("BuildOrchestratorLayer.layer", () => {
         ...TestRuntimeProvider,
         capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true, artifactBuild: true },
         pullArtifact: () =>
-          Effect.succeed({ providerId, ref: "php:8.2-apache-bookworm", digest: "sha256:base" }),
+          Effect.succeed({ providerId, ref: "php:8.2-apache-trixie", digest: "sha256:base" }),
         buildArtifact: (spec: ArtifactBuildRequest) =>
           Effect.sync(() => {
             builds.push(String(spec.service));
@@ -1448,7 +1447,7 @@ describe("BuildOrchestratorLayer.layer", () => {
     await withTempUserRoots(async () => {
       const built: ServicePlan = makeServicePlanFixture({
         ...web,
-        artifact: { kind: "ref", ref: "php:8.2-apache-bookworm" },
+        artifact: { kind: "ref", ref: "php:8.2-apache-trixie" },
       });
       const derived: ServicePlan = makeServicePlanFixture({
         ...built,
@@ -1468,7 +1467,7 @@ describe("BuildOrchestratorLayer.layer", () => {
         ...TestRuntimeProvider,
         capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true, artifactBuild: true },
         pullArtifact: () =>
-          Effect.succeed({ providerId, ref: "php:8.2-apache-bookworm", digest: "sha256:base" }),
+          Effect.succeed({ providerId, ref: "php:8.2-apache-trixie", digest: "sha256:base" }),
         buildArtifact: (spec: ArtifactBuildRequest) =>
           Effect.sync(() => {
             builds.push(spec.buildKey);
@@ -1573,7 +1572,7 @@ describe("BuildOrchestratorLayer.layer", () => {
     await withTempUserRoots(async () => {
       const derived: ServicePlan = makeServicePlanFixture({
         ...web,
-        artifact: { kind: "ref", ref: "php:8.2-apache-bookworm" },
+        artifact: { kind: "ref", ref: "php:8.2-apache-trixie" },
         extensions: {
           "@lando/core/service-features": {
             buildSteps: [
@@ -2218,7 +2217,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       // Given
       const derivedService: ServicePlan = makeServicePlanFixture({
         ...web,
-        artifact: { kind: "ref", ref: "php:8.4-apache-bookworm" },
+        artifact: { kind: "ref", ref: "php:8.4-apache-trixie" },
         extensions: {
           "@lando/core/service-features": {
             buildSteps: [{ id: "php-extension", phase: "build", command: ["echo", "build"] }],
@@ -2280,7 +2279,7 @@ describe("BuildOrchestratorLayer.layer", () => {
     // Given a derived service the provider builds and a source-only service it merely acquires.
     const derived: ServicePlan = makeServicePlanFixture({
       ...web,
-      artifact: { kind: "ref", ref: "php:8.4-apache-bookworm" },
+      artifact: { kind: "ref", ref: "php:8.4-apache-trixie" },
       extensions: {
         "@lando/core/service-features": {
           buildSteps: [{ id: "php-extension", phase: "build", command: ["echo", "build"] }],
@@ -2556,7 +2555,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       // Given a recorded scratch build of a derived image.
       const derived: ServicePlan = makeServicePlanFixture({
         ...web,
-        artifact: { kind: "ref", ref: "php:8.4-apache-bookworm" },
+        artifact: { kind: "ref", ref: "php:8.4-apache-trixie" },
         extensions: {
           "@lando/core/service-features": {
             buildSteps: [{ id: "php-extension", phase: "build", command: ["echo", "build"] }],
@@ -2890,7 +2889,7 @@ describe("BuildOrchestratorLayer.layer", () => {
   ): ServicePlan =>
     makeServicePlanFixture({
       ...web,
-      artifact: { kind: "ref", ref: "php:8.4-apache-bookworm" },
+      artifact: { kind: "ref", ref: "php:8.4-apache-trixie" },
       extensions: {
         "@lando/core/service-features": {
           buildSteps: [{ id: "php-extension", phase: "build", command: ["echo", "build"] }],

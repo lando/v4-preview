@@ -133,7 +133,7 @@ Adding or removing a canonical `type:` changes the service catalog; versions
 within an existing entry follow upstream releases. What the bundled catalog
 does and does not cover:
 
-- PHP ships 8.1-8.6 on the official Hub bookworm tags. PHP uses explicit
+- PHP ships 8.1-8.6 on the official Hub trixie tags. PHP uses explicit
   `webroot:` and `allowOverride:` parameters. Its WordPress preset installs
   WP-CLI on stock images without changing the webroot.
 - `go:<version>` has no framework presets (Echo, Fiber, Gin, Chi) and rejects

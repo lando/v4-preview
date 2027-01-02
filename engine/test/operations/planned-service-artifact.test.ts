@@ -9,13 +9,13 @@ describe("plannedServiceArtifact", () => {
     expect(
       plannedServiceArtifact({
         kind: "ref",
-        ref: "php:8.4-apache-bookworm",
+        ref: "php:8.4-apache-trixie",
         digest: "sha256:abc",
         origin: "build",
       }),
     ).toEqual({
       kind: "ref",
-      ref: "php:8.4-apache-bookworm",
+      ref: "php:8.4-apache-trixie",
       digest: "sha256:abc",
     });
   });

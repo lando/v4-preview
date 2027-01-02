@@ -179,7 +179,7 @@ test("a selected restart rechecks stock PHP support on the same cached plan at m
     makeServicePlanFixture({
       name,
       type: `php:${version}`,
-      artifact: { kind: "ref", ref: `php:${version}-cli-bookworm` },
+      artifact: { kind: "ref", ref: `php:${version}-cli-trixie` },
       extensions: { "@lando/php-security-support": support },
     });
   const plannedApp = makeExecutableAppPlanFixture({

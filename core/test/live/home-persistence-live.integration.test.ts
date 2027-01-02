@@ -256,7 +256,7 @@ test.skipIf(socket === undefined)(
           .flatMap((image) =>
             (image.RepoTags ?? []).filter((tag) =>
               [
-                "docker.io/library/php:8.3-fpm-bookworm",
+                "docker.io/library/php:8.3-fpm-trixie",
                 "docker.io/library/node:22",
                 "mcr.microsoft.com/mssql/server:2019-latest",
                 "mcr.microsoft.com/mssql/server:2022-latest",

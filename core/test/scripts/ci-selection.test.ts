@@ -48,6 +48,7 @@ describe("CI selection", () => {
     [".github/actions/setup-ci/action.yml", "providers"],
     ["scripts/test-ownership.ts", "providers"],
     ["scripts/check-php-extensions-build.ts", "providers"],
+    ["scripts/check-xdebug-build.ts", "providers"],
     ["scripts/php-build-check.ts", "providers"],
     ["scripts/test-selections.ts", "providers"],
     ["scripts/run-test-selection.ts", "providers"],

@@ -30,7 +30,7 @@ test.each([
   { composer: "2.7.7" },
   { composer: { packages: { "drush/drush": "^13.0" } } },
   // The planner stamps the catalog tag, and additive scripts keep Lando's image.
-  { image: "php:8.3-apache-bookworm" },
+  { image: "php:8.3-apache-trixie" },
   { build: { app: ["composer install"] } },
 ])("contributes composer where Lando installs it: %j", async (config) => {
   expect(await tooling(config)).toEqual({ composer });
@@ -40,7 +40,7 @@ test.each([
   { composer: false },
   { image: "registry.example/php:custom" },
   { build: { context: "." } },
-  { build: { context: "." }, image: "php:8.3-apache-bookworm" },
+  { build: { context: "." }, image: "php:8.3-apache-trixie" },
 ])("contributes no composer where Lando does not install it: %j", async (config) => {
   expect(await tooling(config)).toEqual({});
 });

@@ -293,7 +293,7 @@
     },
     {
       "fixture": "docs/guides/compose-service-block/fixtures/compose-configs-phpini",
-      "digest": "4ebcae72dcf5a49539cc758cb2a75a05fe18eff3244d8789a12e16ad23a7ebd0"
+      "digest": "a6f41c0e6e44cff1b8e0eefeada1b0fb219ea79a710c69d18aedd68566c455a0"
     },
     {
       "fixture": "docs/guides/compose-service-block/fixtures/compose-inline-files-refused",

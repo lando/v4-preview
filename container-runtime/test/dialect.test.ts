@@ -188,9 +188,7 @@ describe("container engine dialects", () => {
             `${reported}@sha256:pinned`,
           ],
         };
-        expect(dialect.inspect?.decodeDigest(inspect, `${requested}:8.2-apache-bookworm`)).toBe(
-          "sha256:first",
-        );
+        expect(dialect.inspect?.decodeDigest(inspect, `${requested}:8.2-apache-trixie`)).toBe("sha256:first");
         expect(dialect.inspect?.decodeDigest(inspect, `${requested}@sha256:pinned`)).toBe("sha256:pinned");
       }
     });
@@ -216,7 +214,7 @@ describe("container engine dialects", () => {
 
     test.each([
       {
-        reference: "php:8.2-apache-bookworm",
+        reference: "php:8.2-apache-trixie",
         entries: ["other/app@sha256:wrong", "docker.io/library/php@sha256:right"],
         expected: "sha256:right",
       },

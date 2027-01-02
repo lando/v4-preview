@@ -81,9 +81,9 @@ const makePhpServiceType = (version: SupportedPhpVersion): ServiceType => ({
   plannedPort: phpPlannedPort,
   versions: SUPPORTED_PHP_VERSIONS,
   artifacts: PHP_ARTIFACTS,
-  // Verified /etc/passwd in php:8.3-apache-bookworm and php:8.3-fpm-bookworm (linux/amd64):
-  // configs sha256:8a992dacb2cb44f327c2f353176b825f52dec230383f37131db1c6cb9dda68a5
-  // and sha256:7d56462eb335f178afb9536578454ea1bc7d30136ac2153df2632b86e420dd12.
+  // Verified /etc/passwd in php:8.3-apache-trixie and php:8.3-fpm-trixie (linux/amd64):
+  // configs sha256:4673ffc82a0d84914e915184d93fd446bf16b9f619804b21134826a4787bd9dc
+  // and sha256:c8c937e3aad683e9b6e2ecc07d899827d8b66c984a66e95a6ec8e2c5e32d13f0.
   // www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin; image User and HOME are unset.
   // /var/www is 0755 root:root, so Lando prepares the passwd home for www-data in its derived image.
   identity: {

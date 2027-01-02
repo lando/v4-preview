@@ -21,7 +21,7 @@ export const renderPhpExtensionsReport = (changes: ReadonlyArray<PhpExtensionPin
     );
   }
   if (changes.length > 0) {
-    lines.push("", "Every line above built and loaded on `php:<version>-cli-bookworm`, on amd64 and arm64.");
+    lines.push("", "Every line above built and loaded on `php:<version>-cli-trixie`, on amd64 and arm64.");
   }
   return `${lines.join("\n")}\n`;
 };

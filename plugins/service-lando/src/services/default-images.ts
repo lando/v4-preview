@@ -18,7 +18,7 @@ export const PHP_SECURITY_SUPPORT_THROUGH = {
   "8.6": "2030-12-31",
 } satisfies Record<SupportedPhpVersion, string>;
 
-export const phpImageFor = (version: string, via: PhpVia): string => `php:${version}-${via}-bookworm`;
+export const phpImageFor = (version: string, via: PhpVia): string => `php:${version}-${via}-trixie`;
 
 export const VARNISH_IMAGES = {
   "6": "varnish:6",

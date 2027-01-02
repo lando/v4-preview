@@ -57,7 +57,7 @@ test.skipIf(podmanEnv === undefined).each([
     }, 120_000);
     await Bun.write(
       join(root, "Containerfile"),
-      `FROM php:8.3-apache-bookworm\nRUN ${String(step?.command)}\n`,
+      `FROM php:8.3-apache-trixie\nRUN ${String(step?.command)}\n`,
     );
     await run(podman, ["build", "-t", image, root]);
     await run(podman, ["network", "create", id]);

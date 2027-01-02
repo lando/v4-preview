@@ -29,7 +29,7 @@ import { liveBuildLabels, makeLiveBuildApi } from "./live-build-cache.ts";
 import { PhpAcceptanceError, type PhpEvidence } from "./php-ownership-evidence.ts";
 
 export const web = ServiceName.make("web");
-export const canonicalBase = "docker.io/library/php:8.3-apache-bookworm";
+export const canonicalBase = "docker.io/library/php:8.3-apache-trixie";
 export const phpPage = `<?php
 preg_match('/^Uid:\\s+\\d+\\s+(\\d+)/m', file_get_contents('/proc/self/status'), $uid);
 header('X-Effective-Uid: ' . $uid[1]);

@@ -27,6 +27,8 @@ type AptInstall = {
   readonly key: AptSigningKey;
   readonly packageName: string;
   readonly packageSpec?: string;
+  /** Host whose packages apt prefers over Debian's, even when Debian has a newer version. */
+  readonly preferredHost?: string;
 };
 
 const aptCommand = (install: AptInstall): string =>
@@ -38,9 +40,14 @@ const aptCommand = (install: AptInstall): string =>
     "mkdir -p /etc/apt/keyrings",
     `printf '%s' '${install.key.keyring}' | base64 -d > /etc/apt/keyrings/${install.listName}.gpg`,
     `printf '%s\\n' "${install.sourceLine}" > /etc/apt/sources.list.d/${install.listName}.list`,
+    ...(install.preferredHost === undefined
+      ? []
+      : [
+          `printf '%s\\n' 'Package: *' 'Pin: origin ${install.preferredHost}' 'Pin-Priority: 1001' > /etc/apt/preferences.d/${install.listName}`,
+        ]),
     "apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update",
     `apt-get -o Acquire::Retries=3 install -y --no-install-recommends ${install.packageSpec ?? install.packageName}`,
-    `rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/${install.listName}.list /etc/apt/keyrings/${install.listName}.gpg`,
+    `rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/${install.listName}.list /etc/apt/keyrings/${install.listName}.gpg${install.preferredHost === undefined ? "" : ` /etc/apt/preferences.d/${install.listName}`}`,
   ].join(" && ");
 
 const mysqlComponent = (version: string): string => {
@@ -56,15 +63,22 @@ const mysqlComponent = (version: string): string => {
   }
 };
 
+/** Releases whose vendor publishes no trixie packages; their bookworm packages install on trixie. */
+const BOOKWORM_ONLY: ReadonlySet<string> = new Set(["mysql:8.0", "mariadb:10.11", "mariadb:11.4"]);
+
+const vendorAptSuite = (family: PhpDbClientFamily, version: string): string =>
+  BOOKWORM_ONLY.has(`${family}:${version}`) ? "bookworm" : "trixie";
+
 const mysqlSource = (version: string) => {
   const component = mysqlComponent(version);
-  const sourceLine = `deb [signed-by=/etc/apt/keyrings/mysql.gpg] https://repo.mysql.com/apt/debian bookworm ${component}`;
+  const suite = vendorAptSuite("mysql", version);
+  const sourceLine = `deb [signed-by=/etc/apt/keyrings/mysql.gpg] https://repo.mysql.com/apt/debian ${suite} ${component}`;
   const { command: armCommand, ...armArtifact } = phpMysqlArmSource(version);
   return {
     kind: "apt" as const,
     package: "mysql-community-client",
     packageVersion: version,
-    repository: `https://repo.mysql.com/apt/debian bookworm ${component}`,
+    repository: `https://repo.mysql.com/apt/debian ${suite} ${component}`,
     signingKeyFingerprint: MYSQL_APT_KEY.fingerprint,
     architectures: ["amd64", "arm64"] as const,
     artifacts: { arm64: armArtifact },
@@ -81,31 +95,36 @@ const mysqlSource = (version: string) => {
   };
 };
 
-const mariadbSource = (version: string) => ({
-  kind: "apt" as const,
-  package: "mariadb-client",
-  packageVersion: version,
-  repository: `https://deb.mariadb.org/${version}/debian bookworm main`,
-  signingKeyFingerprint: MARIADB_APT_KEY.fingerprint,
-  command: aptCommand({
-    listName: "mariadb",
-    sourceLine: `deb [signed-by=/etc/apt/keyrings/mariadb.gpg] https://deb.mariadb.org/${version}/debian bookworm main`,
-    key: MARIADB_APT_KEY,
-    packageName: "mariadb-client",
-    packageSpec: `'mariadb-client=1:${version}.*'`,
-  }),
-});
+const mariadbSource = (version: string) => {
+  const suite = vendorAptSuite("mariadb", version);
+  return {
+    kind: "apt" as const,
+    package: "mariadb-client",
+    packageVersion: version,
+    repository: `https://deb.mariadb.org/${version}/debian ${suite} main`,
+    signingKeyFingerprint: MARIADB_APT_KEY.fingerprint,
+    command: aptCommand({
+      listName: "mariadb",
+      sourceLine: `deb [signed-by=/etc/apt/keyrings/mariadb.gpg] https://deb.mariadb.org/${version}/debian ${suite} main`,
+      key: MARIADB_APT_KEY,
+      packageName: "mariadb-client",
+      packageSpec: `'mariadb-client=1:${version}.*'`,
+      // Debian ships MariaDB too, and apt would fill this client's dependencies from a newer Debian build.
+      preferredHost: "deb.mariadb.org",
+    }),
+  };
+};
 
 const postgresSource = (version: string) => ({
   kind: "apt" as const,
   package: `postgresql-client-${version}`,
   packageVersion: version,
-  repository: "https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main",
+  repository: "https://apt.postgresql.org/pub/repos/apt trixie-pgdg main",
   signingKeyFingerprint: PGDG_APT_KEY.fingerprint,
   command: aptCommand({
     listName: "pgdg",
     sourceLine:
-      "deb [signed-by=/etc/apt/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main",
+      "deb [signed-by=/etc/apt/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt trixie-pgdg main",
     key: PGDG_APT_KEY,
     packageName: `postgresql-client-${version}`,
   }),

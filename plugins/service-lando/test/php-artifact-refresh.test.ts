@@ -43,6 +43,6 @@ test("stock PHP checks its floating tag weekly", async () => {
 });
 
 test("a custom PHP image is not put on the weekly check", async () => {
-  const plan = await planFor({ type: "php:8.4", image: "php:8.4.12-apache-bookworm" });
+  const plan = await planFor({ type: "php:8.4", image: "php:8.4.12-apache-trixie" });
   expect(plan.extensions[ARTIFACT_REFRESH_EXTENSION]).toBeUndefined();
 });

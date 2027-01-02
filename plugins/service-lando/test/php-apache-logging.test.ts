@@ -104,7 +104,7 @@ describe("owned PHP Apache log streams", () => {
     { command: ["apache2-foreground"] },
     { entrypoint: ["/custom-start"] },
     { image: "example/php:custom" },
-    { build: { context: "." }, image: "php:8.3-apache-bookworm" },
+    { build: { context: "." }, image: "php:8.3-apache-trixie" },
   ])("leaves authored Apache process and logging untouched for %j", async (input) => {
     // Given / When: Lando does not own the Apache process.
     const plan = await compose(input);

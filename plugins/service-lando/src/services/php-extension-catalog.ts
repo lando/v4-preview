@@ -1,5 +1,6 @@
 import { SUPPORTED_PHP_VERSIONS, type SupportedPhpVersion } from "./default-images.ts";
 import pins from "./php-extension-pins.json" with { type: "json" };
+import { PHP_IMAP_LIBC_CLIENT_DEBS } from "./php-imap-libc-client.ts";
 
 /**
  * How one extension is compiled. `core` lists the PHP versions whose own source tree carries it;
@@ -7,7 +8,10 @@ import pins from "./php-extension-pins.json" with { type: "json" };
  */
 export interface PhpExtensionRecipe {
   readonly core?: ReadonlyArray<SupportedPhpVersion>;
-  /** Debian packages with the headers and libraries it links against. Names only: Debian deletes old versions. */
+  /**
+   * Debian packages with the headers and libraries it links against. Names only: Debian deletes old
+   * versions. A path names a package file the build downloads first.
+   */
   readonly apt?: ReadonlyArray<string>;
   /** `./configure` arguments, as shell text. The official image's helper refuses one PHP doesn't know. */
   readonly configure?: (version: SupportedPhpVersion) => ReadonlyArray<string>;
@@ -57,7 +61,7 @@ const RECIPES = {
   // PHP 8.4 moved imap out of its source tree.
   imap: {
     core: BEFORE_8_4,
-    apt: ["libc-client2007e-dev", "libkrb5-dev"],
+    apt: [...PHP_IMAP_LIBC_CLIENT_DEBS, "libkrb5-dev"],
     configure: () => ["--with-kerberos", "--with-imap-ssl"],
   },
   ldap: {
