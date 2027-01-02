@@ -37,36 +37,9 @@ describe("PHP ini settings", () => {
     ]);
   });
 
-  test.each([
-    ["apache", "php:8.2-apache-bookworm"],
-    ["fpm", "docker.io/library/php:8.4-fpm-bullseye"],
-  ])("mount the drop-in on an official %s image", async (via, image) => {
-    // Given / When
-    const plan = await planWeb({ via, image, ini });
-    // Then
-    expect(settingsMounts(plan).map((mount) => mount.type === "inline" && mount.content)).toEqual([RENDERED]);
-  });
-
   test.each([{}, { ini: {} }])("mount nothing for %j", async (input) => {
     // Given / When
     const plan = await planWeb(input);
-    // Then
-    expect(settingsMounts(plan)).toEqual([]);
-  });
-
-  test.each([{ image: "example/php:custom" }, { image: "php:8.3-apache" }, { build: { context: "." } }])(
-    "refuse ini on a runtime with an unproven layout %j",
-    async (ownership) => {
-      // Given / When
-      const issues = await refusal({ ...ownership, ini });
-      // Then
-      expect(issues).toEqual([{ path: ["ini"], reason: "settings.unproven-runtime" }]);
-    },
-  );
-
-  test("still plans an unproven layout without ini", async () => {
-    // Given / When
-    const plan = await planWeb({ image: "example/php:custom", ini: {} });
     // Then
     expect(settingsMounts(plan)).toEqual([]);
   });

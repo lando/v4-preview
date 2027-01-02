@@ -79,7 +79,7 @@ export const assertMountTargetFree = (input: {
   readonly target: string;
   /** What Lando does with the file, such as `writes this service's ini: settings`. */
   readonly holds: string;
-  readonly authoredMounts: ReadonlyArray<MountPlan>;
+  readonly authoredMounts: ReadonlyArray<{ readonly target: string }>;
   readonly suggestion: string;
 }): void =>
   throwAll(

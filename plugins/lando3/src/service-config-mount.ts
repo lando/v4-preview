@@ -24,28 +24,20 @@ const isOutsideApp = (source: unknown): boolean =>
     win32.isAbsolute(source) ||
     /^\.\.(?:\/|$)/u.test(posix.normalize(source.replaceAll("\\", "/"))));
 
-const PHP_SETTINGS = "/usr/local/etc/php/conf.d/zzz-lando-my-custom.ini";
-
-/** An app's own PHP settings file where Lando 3 mounted it. */
-export const phpSettingsMount = (source: string) => ({
-  type: "bind",
-  source,
-  target: PHP_SETTINGS,
-  readOnly: true,
-});
+/** Where Lando 3 mounted an app's own PHP settings file. */
+export const PHP_SETTINGS = "/usr/local/etc/php/conf.d/zzz-lando-my-custom.ini";
 
 /** Where a file from `config` goes, when no `configFiles` slot takes it. */
 export const serviceConfigTarget = (
   catalog: { readonly id: string; readonly entry: CatalogEntry | undefined },
   key: string,
   source: unknown,
-  hasOwnImage: boolean,
 ): string | undefined => {
   // Lando 3 mounted a key that is itself a container path there.
   if (key.startsWith("/")) return key;
   if (catalog.id === "php") {
-    // `configFiles.php` needs Lando's own PHP image and a file inside the app; a plain mount needs neither.
-    if (key === "php" && (hasOwnImage || isOutsideApp(source))) return PHP_SETTINGS;
+    // `configFiles.php` takes no file outside the app.
+    if (key === "php" && isOutsideApp(source)) return PHP_SETTINGS;
     return key === "pool" ? "/usr/local/etc/php-fpm.d/zz-lando.conf" : undefined;
   }
   return catalog.entry?.configMounts?.[key];

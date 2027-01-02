@@ -19,6 +19,7 @@ import {
   servicePortEndpoints,
 } from "./_port-helpers.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
+import { LANDO_PHP_INI_DIRECTORY } from "./php-ini-delivery.ts";
 
 export const XHGUI_IMAGE = "ghcr.io/perftools/xhgui:0.26";
 export const XHGUI_FEATURE_ID = "service-lando.xhgui" as const;
@@ -34,7 +35,6 @@ export const XHGUI_LISTENER = {
 } as const satisfies ListenerContract;
 
 const XHGUI_DATA_TARGET = "/var/lib/xhgui";
-const PHP_INI_DIR = "/usr/local/share/lando/php";
 
 /**
  * The image's own site, which listens on port 80 only and reaches PHP-FPM through the host name
@@ -82,7 +82,7 @@ const applyXhguiFeature = (ctx: ServiceFeatureContext): void => {
     XHGUI_SAVE_HANDLER: "pdo",
     XHGUI_PDO_DSN: `sqlite:${XHGUI_DATA_TARGET}/xhgui.sqlite`,
     // The leading colon keeps the image's own directory, whose name changes with its PHP version.
-    PHP_INI_SCAN_DIR: `:${PHP_INI_DIR}`,
+    PHP_INI_SCAN_DIR: `:${LANDO_PHP_INI_DIRECTORY}`,
   });
   // XHGui's PHP workers run as www-data while the container starts as root.
   ctx.addStorage(
@@ -96,7 +96,7 @@ const applyXhguiFeature = (ctx: ServiceFeatureContext): void => {
   const mounted = addInlineFileMounts(ctx, [
     { target: NGINX_SITE_PATH, content: nginxSite(port) },
     // Importing one large profile needs more than PHP's default limit.
-    { target: `${PHP_INI_DIR}/zz-lando-xhgui.ini`, content: "memory_limit = -1\n" },
+    { target: `${LANDO_PHP_INI_DIRECTORY}/zz-lando-xhgui.ini`, content: "memory_limit = -1\n" },
   ]);
   // A custom image still gets the site file, but nothing says its server reads it.
   const ownsImage =

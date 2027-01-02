@@ -145,16 +145,9 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
   const projectUsers = new Map<string, ResolvedProjectUser>();
   const environments = createDependencyEnvironments(input);
   for (const entry of input.plannedServiceDrafts) {
-    const {
-      name,
-      hostnames,
-      authored,
-      authoredStorage,
-      draft,
-      logSources,
-      routes: authoredRoutes,
-      extensions,
-    } = entry;
+    const { name, hostnames, authored, authoredStorage, draft, logSources, routes: authoredRoutes } = entry;
+    // The draft holds only what app features added.
+    const extensions = { ...entry.extensions, ...draft.extensions };
     const requiredFollowSource = runtimeFollowLogSources(logSources).find(
       (source) => source.required === true,
     );

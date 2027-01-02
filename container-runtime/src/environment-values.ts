@@ -6,7 +6,7 @@ import {
   isAssignableEnvironmentName,
 } from "@lando/sdk/schema";
 
-export type CreateEnvironmentKind = "literal" | "secret" | "secret-text" | "route";
+export type CreateEnvironmentKind = "literal" | "secret" | "secret-text" | "route" | "extends-image";
 
 export const environmentKind = (value: EnvironmentValue): CreateEnvironmentKind => {
   if (typeof value === "string") return "literal";

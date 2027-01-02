@@ -17,6 +17,7 @@ import { type ContainerMountIntent, containerMountIntent } from "./container-mou
 import { serviceContainerName } from "./container-name.ts";
 import { type ContainerHealthcheck, containerHealthcheck, nativeStartIntervalNs } from "./create-values.ts";
 import type { ContainerLogConfig, LifecycleDialect } from "./dialect.ts";
+import { imagePathVariables } from "./environment-path-entries.ts";
 import { type CreateEnvironmentKind, environmentKind } from "./environment-values.ts";
 import { PARKED_HEALTHCHECK, PARKED_PROCESS_KNOBS, PARKED_STOP } from "./parking.ts";
 import { physicalListenerPorts, physicalPublications } from "./physical-publications.ts";
@@ -53,7 +54,7 @@ export interface CreateNetworks {
 
 /**
  * Every create decision the plan determines. Apply materializes only what the plan cannot hold:
- * environment values, the image's user and entrypoint, prepared binds, assigned host ports, and
+ * environment values, the image's user, entrypoint and path variables, prepared binds, assigned host ports, and
  * the create-config fingerprint label.
  */
 export interface ServiceCreateLowering {
@@ -190,10 +191,13 @@ export const lowerServiceCreate = (
       process,
       user: createUser(service),
       workingDir: service.workingDirectory,
-      environment: Object.entries(service.environment).map(([name, value]) => ({
-        name,
-        kind: environmentKind(value),
-      })),
+      environment: [
+        ...Object.entries(service.environment).map(([name, value]) => ({
+          name,
+          kind: environmentKind(value),
+        })),
+        ...imagePathVariables(service).map((name) => ({ name, kind: "extends-image" as const })),
+      ],
       labels: serviceCreateLabels(plan, service),
       exposedPorts: physicalListenerPorts(service.endpoints),
       publications: physicalPublications(inputs.endpoints ?? service.endpoints),

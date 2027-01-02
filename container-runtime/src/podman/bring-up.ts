@@ -105,6 +105,7 @@ import type {
   ProviderErrorContext,
 } from "../engine-api.ts";
 import { missingApi, parseEngineJson } from "../engine-errors.ts";
+import { imagePathVariables, withPathEntries } from "../environment-path-entries.ts";
 import {
   literalServiceEnvironment,
   requireAssignableEnvironmentNames,
@@ -972,7 +973,7 @@ const createImageConfig = (
   deps: BringUpDeps,
   service: ServicePlan,
 ): Effect.Effect<ImageConfig | undefined, ProviderError> =>
-  readsImageUser(service) || inheritsImageEntrypoint(service)
+  readsImageUser(service) || inheritsImageEntrypoint(service) || imagePathVariables(service).length > 0
     ? readImageConfig(deps, service)
     : Effect.succeed(undefined);
 
@@ -1085,7 +1086,11 @@ const buildCreateRequest = Effect.fn("RuntimeProvider.buildCreateRequest")(funct
     try: () =>
       buildServiceCreateRequest(plan, service, lowered, {
         name,
-        environment: deps.creationEnvironments.get(service.name) ?? literalServiceEnvironment(service),
+        environment: withPathEntries(
+          service,
+          deps.creationEnvironments.get(service.name) ?? literalServiceEnvironment(service),
+          image?.environment,
+        ),
         ...(createUser === undefined ? {} : { createUser }),
         ...(image?.entrypoint === undefined ? {} : { imageEntrypoint: image.entrypoint }),
         onMissingArtifact: (artifact) => {
@@ -3075,7 +3080,10 @@ export const prepareEphemeralServiceRun = Effect.fn("RuntimeProvider.prepareEphe
   if (Result.isFailure(lowering)) return yield* loweringStartFailure(deps, service, lowering.failure);
   const lowered = lowering.success;
   const createUser = target.user ?? (yield* resolvedCreateUser(deps, lowered.user, image.config?.user));
-  const environment = { ...serviceEnvironment, ...command.env };
+  const environment = {
+    ...withPathEntries(service, serviceEnvironment, image.config?.environment),
+    ...command.env,
+  };
   const built = yield* Effect.try({
     try: () =>
       buildServiceCreateRequest(plan, service, lowered, {

@@ -6,7 +6,6 @@ import { Effect } from "effect";
 
 import { phpImageFor } from "../src/services/default-images.ts";
 import { SUPPORTED_PHP_VERSIONS, php83ServiceType } from "../src/services/php.ts";
-import { PHP_SETTINGS_INI_PATH } from "../src/services/php-settings.ts";
 import { composeCatalogConfigPlan } from "./support/catalog-config-app.ts";
 import { acquireLiveApp, acquireTempAppRoot, execUntil } from "./support/live-app-scope.ts";
 
@@ -115,7 +114,7 @@ describe("PHP ini settings — live conformance through real PHP", () => {
         Object.fromEntries(LITERALS.map(([key, , expected]) => [key, expected])),
       );
       expect(observed.errorReporting).toBe(observed.expectedErrorReporting);
-      expect(observed.scanned.at(-1)).toBe(PHP_SETTINGS_INI_PATH);
+      expect(observed.scanned.at(-1)).toBe("/usr/local/etc/php/conf.d/zzz-landofile.ini");
       // PHP substitutes an unquoted constant name, so the dialect must quote every one.
       const unquoted = observed.constants.filter((name: string) => {
         const written = phpIniDialect.value("lando.t.constant", name);

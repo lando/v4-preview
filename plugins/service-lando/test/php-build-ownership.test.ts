@@ -27,19 +27,6 @@ const compose = (service: ServiceConfig) =>
   });
 
 describe("PHP replacement build ownership", () => {
-  test.each([undefined, "php:8.3-apache-bookworm", "php:8.3-cli-bullseye"])(
-    "refuses to infer a Dockerfile OS from image %s",
-    (image) => {
-      // Given / When: the build may replace every layer of a canonical tagged image.
-      const service = config({ build: { context: "." }, ...(image === undefined ? {} : { image }) });
-      // Then: mail wiring cannot select a Debian package family from that tag.
-      expect(resolvePhpRuntimePolicy(service, "8.3", "apache").baseFamily).toEqual({
-        kind: "unknown",
-        reason: "replacement-build",
-      });
-    },
-  );
-
   test.each([
     { context: "." },
     "./php",
@@ -48,12 +35,11 @@ describe("PHP replacement build ownership", () => {
   ])("classifies decoded build %j before checking image", (build) => {
     // Given: both direct composition and the planner's synthetic catalog image.
     const services = [config({ build }), config({ build, image: "php:8.3-apache-bookworm" })];
-    // When / Then: replacement builds own their runtime and prove no Debian family.
+    // When / Then: replacement builds own their runtime, whatever image: says.
     for (const service of services) {
       const policy = resolvePhpRuntimePolicy(service, "8.3", "apache");
       expect(policy.artifactSource).toBe("context-build");
       expect(policy.reference).toBeUndefined();
-      expect(policy.baseFamily).toEqual({ kind: "unknown", reason: "replacement-build" });
     }
   });
 
@@ -63,7 +49,6 @@ describe("PHP replacement build ownership", () => {
     // Then: the serving-mode image selection still belongs to Lando.
     const policy = resolvePhpRuntimePolicy(service, "8.3", resolvePhpVia(via));
     expect(policy.artifactSource).toBe("stock");
-    expect(policy.baseFamily).toMatchObject({ kind: "known", family: "debian-bookworm" });
   });
 
   test.each([{ artifact: ["echo artifact"] }, { app: ["echo app"] }])(
@@ -75,7 +60,6 @@ describe("PHP replacement build ownership", () => {
       // Then: stock prerequisites and the launcher remain available.
       const policy = resolvePhpRuntimePolicy(service, "8.3", "apache");
       expect(policy.artifactSource).toBe("stock");
-      expect(policy.baseFamily).toMatchObject({ kind: "known", family: "debian-bookworm" });
       expect(
         Schema.decodeUnknownSync(Steps)(plan.extensions["@lando/core/service-features"]).buildSteps,
       ).toContainEqual(expect.objectContaining({ id: "service-lando.php:prerequisites" }));

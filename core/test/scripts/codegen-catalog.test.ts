@@ -85,7 +85,6 @@ const expectedCatalogRows = [
       "author-dependency-worker",
       "mutagen-versions",
       "docker-cli-versions",
-      "php-msmtp-pins",
       "tomcat-catalog",
       "node-releases",
       "provider-images",
@@ -93,7 +92,6 @@ const expectedCatalogRows = [
   ],
   ["mutagen-versions", "committed-pin", "build-mutagen-versions.ts", "repo"],
   ["docker-cli-versions", "committed-pin", "build-docker-cli-versions.ts", "repo"],
-  ["php-msmtp-pins", "committed-pin", "build-php-msmtp-pins.ts", "repo"],
   ["github-actions-pins", "committed-pin", "build-github-actions-pins.ts", "repo"],
   ["tomcat-catalog", "derived", "build-tomcat-catalog.ts", "repo"],
   ["node-releases", "derived", "build-node-releases.ts", "repo"],
@@ -110,7 +108,6 @@ const expectedCatalogRows = [
       "author-dependency-worker",
       "mutagen-versions",
       "docker-cli-versions",
-      "php-msmtp-pins",
       "tomcat-catalog",
       "node-releases",
       "provider-images",
@@ -163,14 +160,14 @@ const expectedCatalogRows = [
     "derived",
     "build-service-type-reference.ts",
     "repo",
-    ["php-msmtp-pins", "tomcat-catalog", "node-releases"],
+    ["tomcat-catalog", "node-releases"],
   ],
   [
     "service-listener-reference",
     "derived",
     "build-service-listener-reference.ts",
     "repo",
-    ["php-msmtp-pins", "tomcat-catalog", "node-releases"],
+    ["tomcat-catalog", "node-releases"],
   ],
   ["config-lint-rule-reference", "derived", "build-config-lint-rule-reference.ts", "repo"],
   ["warning-code-reference", "derived", "build-warning-code-reference.ts", "repo"],
@@ -229,7 +226,7 @@ describe("codegen catalog", () => {
   });
 
   test("generates pins before every generator that imports bundled plugins", async () => {
-    // Given: bundled plugins statically import the mutagen and PHP msmtp pins
+    // Given: bundled plugins statically import the mutagen pins
     // (and the provider-image pins through `@lando/container-runtime`),
     // so any generator that imports the bundled plugin list transitively reads
     // those pins. Derive those generators from source instead of hard-coding ids,
@@ -250,7 +247,6 @@ describe("codegen catalog", () => {
     const pinWaves = [
       "mutagen-versions",
       "docker-cli-versions",
-      "php-msmtp-pins",
       "tomcat-catalog",
       "node-releases",
       "provider-images",
@@ -315,12 +311,7 @@ describe("codegen catalog", () => {
 
   test("classifies ownership and references unique existing scripts", async () => {
     // Given
-    const expectedCommittedPins = [
-      "mutagen-versions",
-      "docker-cli-versions",
-      "php-msmtp-pins",
-      "github-actions-pins",
-    ];
+    const expectedCommittedPins = ["mutagen-versions", "docker-cli-versions", "github-actions-pins"];
 
     // When
     const ids = catalog.map((entry) => entry.id);
@@ -349,7 +340,6 @@ describe("codegen catalog", () => {
     };
 
     // Then: later consumers wait for their inputs, and independent derived work shares a wave.
-    expect(waveOf("php-msmtp-pins")).toBeLessThan(waveOf("service-type-reference"));
     expect(waveOf("tomcat-catalog")).toBeLessThan(waveOf("service-type-reference"));
     expect(waveOf("bundled-command-descriptors")).toBeLessThan(waveOf("command-reference"));
     expect(waveOf("bundled-command-descriptors")).toBeLessThan(waveOf("schema-snapshot"));

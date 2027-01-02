@@ -61,15 +61,18 @@ test.each(["apache", "fpm", "cli"])("mounts configFiles.php read-only on stock %
   ]);
 });
 
-test("an edited php.ini replaces the container and keeps the image", async () => {
-  const service = { type: "php:8.3", configFiles: { php: "php.ini" } };
-  const before = await planned(service);
-  await writeFile(join(root, "php.ini"), "memory_limit = 2G\n");
-  const after = await planned(service);
-  expect(after.buildKey).toBe(before.buildKey);
-  expect(after.container).not.toBe(before.container);
-  expect((await planned({ type: "php:8.3" })).buildKey).toBe(before.buildKey);
-});
+test.each([{}, { image: "example/php:custom" }])(
+  "an edited php.ini replaces the container and keeps the image %j",
+  async (image) => {
+    const service = { type: "php:8.3", ...image, configFiles: { php: "php.ini" } };
+    const before = await planned(service);
+    await writeFile(join(root, "php.ini"), "memory_limit = 2G\n");
+    const after = await planned(service);
+    expect(after.buildKey).toBe(before.buildKey);
+    expect(after.container).not.toBe(before.container);
+    expect((await planned({ type: "php:8.3", ...image })).buildKey).toBe(before.buildKey);
+  },
+);
 
 test.each([{}, { image: "example/nginx:custom" }])(
   "an edited nginx snippet replaces the container and keeps the image %j",
@@ -111,8 +114,12 @@ test("loads between the image's ini files and the files Lando and ini: write", a
 });
 
 test.each([
-  { image: "example/php:custom", configFiles: { php: "php.ini" }, reason: "settings.unproven-runtime" },
-  { build: { context: "." }, configFiles: { php: "php.ini" }, reason: "settings.unproven-runtime" },
+  {
+    image: "example/php:custom",
+    mounts: ["./conf:/usr/local/share/lando/php"],
+    configFiles: { php: "php.ini" },
+    reason: "settings.reserved-mount",
+  },
   {
     mounts: ["./conf:/usr/local/etc/php/conf.d"],
     configFiles: { php: "php.ini" },

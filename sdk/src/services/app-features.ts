@@ -57,6 +57,7 @@ export interface AppFeatureServiceView {
 export interface AppFeatureServiceMutators {
   readonly service: AppFeatureServiceView;
   addEnv(name: string, value: EnvironmentValue): void;
+  addExtension(key: string, value: unknown): void;
   addMount(mount: ServiceMountIntent): void;
   setAppMount(mount: ServiceAppMountIntent): void;
   addBuildStep(step: ServiceBuildStepIntent): void;
