@@ -162,7 +162,7 @@ lando magento cache:clean
 lando magento module:status Magento_TwoFactorAuth
 ```
 
-Check that the module is disabled, then open `/admin` on the appserver URL from `lando info` and log in as `admin` with your chosen password. Check that the dashboard loads. Don't use `--force` to bypass module dependencies if disabling fails.
+Check that the module is disabled, then run `lando open --path admin` and log in as `admin` with your chosen password. Check that the dashboard loads. Don't use `--force` to bypass module dependencies if disabling fails.
 
 Keep 2FA enabled on shared or production stores. To restore it here, run `lando magento module:enable Magento_TwoFactorAuth`, `lando magento setup:upgrade`, and `lando magento cache:clean`, then [configure 2FA](https://experienceleague.adobe.com/en/docs/commerce-admin/systems/security/tfa/security-two-factor-authentication) before relying on Admin access.
 

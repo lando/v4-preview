@@ -1,9 +1,25 @@
 import { expect, test } from "bun:test";
+import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
+import { SchemaKnownSecretsOnlyAnnotationId } from "@lando/sdk/schema";
 import { REDACTED, createPayloadRedactor } from "@lando/sdk/secrets";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { createStandaloneRedactor, makeRedactionService } from "../src/service.ts";
 
 const escapedSecret = 'p@ss/"w:\\rd\n?☃';
+
+test("a known-secrets-only position masks live registrations in both raw and URL-encoded form", async () => {
+  const service = makeRedactionService();
+  const redactor = await Effect.runPromise(service.forProfile("secrets"));
+  const policy = structuralRedaction(Schema.String.annotate({ [SchemaKnownSecretsOnlyAnnotationId]: true }));
+  const text = "/search?token=abc&first=p@ss/w:rd&second=p%40ss%2Fw%3Ard";
+  expect(redactValueWithPolicy(redactor, policy, text)).toBe(text);
+
+  await Effect.runPromise(service.registerValues(["p@ss/w:rd"]));
+  expect(redactValueWithPolicy(redactor, policy, text)).toBe(
+    `/search?token=abc&first=${REDACTED}&second=${REDACTED}`,
+  );
+});
+
 const variants = [
   ["raw", "p@ss/w:rd", "p@ss/w:rd"],
   ["URL", "p@ss/w:rd", "p%40ss%2Fw%3Ard"],

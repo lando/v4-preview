@@ -37,6 +37,11 @@ test.each([
     host: "docs.demo.lndo.site",
     path: "/docs",
   },
+  {
+    argv: ["open", "docs.demo.lndo.site", "--path", "user/login", "--print", "--format=json"],
+    host: "docs.demo.lndo.site",
+    path: "/docs/user/login",
+  },
   { argv: ["app:open", "--service=appserver", "--print", "--format=yaml"], host: "demo.lndo.site", path: "" },
   { argv: ["open", "-s", "appserver", "--qr", "-j"], host: "demo.lndo.site", path: "" },
 ])("child resolves $argv without inspecting the unrelated service", async ({ argv, host, path }) => {

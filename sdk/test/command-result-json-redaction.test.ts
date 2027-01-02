@@ -7,12 +7,16 @@ import {
   encodeStreamStdoutFrame,
   identityRedactor,
   internalErrorRemediation,
+  redactValueWithPolicy,
+  structuralRedaction,
 } from "@lando/sdk/command-result";
 import { SecretNotFoundError } from "@lando/sdk/errors";
 import {
   BoundText,
   CommandResultEnvelope,
   EnvironmentValue,
+  SchemaKnownSecretsOnlyAnnotationId,
+  SchemaNotCredentialAnnotationId,
   SecretRef,
   StreamFrame,
 } from "@lando/sdk/schema";
@@ -27,6 +31,96 @@ const options = (value: unknown, redactor: Redactor) => ({
 });
 const envelope = (line: string) => Schema.decodeUnknownSync(CommandResultEnvelope)(JSON.parse(line));
 const frame = (line: string) => Schema.decodeUnknownSync(StreamFrame)(JSON.parse(line));
+
+test("a JSON command result skips patterns only at known-secrets-only positions", () => {
+  const knownOnly = Schema.String.annotate({ [SchemaKnownSecretsOnlyAnnotationId]: true });
+  const query = "/search?token=abc";
+  const open = "token='abc";
+  const line = Effect.runSync(
+    encodeCommandResult({
+      ...options(
+        {
+          query,
+          open,
+          unmarkedQuery: query,
+          unmarkedOpen: open,
+          mixed: query,
+          opaque: query,
+          password: query,
+          secrets: { note: query },
+          known: "/search?token=registered-value",
+          overlap: '/search?token=abc "registered-value"',
+        },
+        createRedactor("secrets", { values: ["registered-value", '"[redacted]"'] }),
+      ),
+      resultSchema: Schema.Struct({
+        query: knownOnly,
+        open: knownOnly,
+        unmarkedQuery: Schema.String,
+        unmarkedOpen: Schema.String,
+        mixed: Schema.Union([knownOnly, Schema.String]),
+        opaque: Schema.Union([
+          knownOnly,
+          Schema.Unknown.annotate({ [SchemaKnownSecretsOnlyAnnotationId]: true }),
+        ]),
+        password: knownOnly,
+        secrets: Schema.Struct({
+          note: knownOnly.annotate({ [SchemaNotCredentialAnnotationId]: true }),
+        }),
+        known: knownOnly,
+        overlap: knownOnly,
+      }),
+    }),
+  );
+  expect(envelope(line).result).toEqual({
+    query,
+    open,
+    unmarkedQuery: `/search?token=${REDACTED}`,
+    unmarkedOpen: `token=${REDACTED}`,
+    mixed: `/search?token=${REDACTED}`,
+    opaque: `/search?token=${REDACTED}`,
+    password: REDACTED,
+    secrets: { note: `/search?token=${REDACTED}` },
+    known: `/search?token=${REDACTED}`,
+    overlap: `/search?token=abc ${REDACTED}`,
+  });
+});
+
+test.each(["telemetry", "transcript"] as const)(
+  "a known-secrets-only position keeps full redaction with %s",
+  (profile) => {
+    const value = "/search?token=abc";
+    const line = Effect.runSync(
+      encodeCommandResult({
+        ...options(value, createRedactor(profile)),
+        resultSchema: Schema.String.annotate({ [SchemaKnownSecretsOnlyAnnotationId]: true }),
+      }),
+    );
+    expect(envelope(line).result).toBe(
+      profile === "telemetry" ? `[path]?token=${REDACTED}` : `/search?token=${REDACTED}`,
+    );
+  },
+);
+
+test("a known-secrets-only position keeps full redaction with only redactString available", () => {
+  const { redactString } = createRedactor("secrets");
+  const policy = structuralRedaction(Schema.String.annotate({ [SchemaKnownSecretsOnlyAnnotationId]: true }));
+  expect(redactValueWithPolicy({ redactString }, policy, "/search?token=abc")).toBe(
+    `/search?token=${REDACTED}`,
+  );
+});
+
+test("a stream event keeps full redaction even when it reuses a known-secrets-only result schema", () => {
+  const line = Effect.runSync(
+    encodeStreamEventFrame({
+      event: "task.detail",
+      payload: "/search?token=abc",
+      payloadSchema: Schema.String.annotate({ [SchemaKnownSecretsOnlyAnnotationId]: true }),
+      redactor: createRedactor("secrets"),
+    }),
+  );
+  expect(frame(line)).toEqual({ _tag: "event", event: "task.detail", payload: `/search?token=${REDACTED}` });
+});
 
 test("redacts secrets inside nested tagged cause messages in the envelope", () => {
   const redactor = createRedactor("secrets", { values: ["nested-secret"] });

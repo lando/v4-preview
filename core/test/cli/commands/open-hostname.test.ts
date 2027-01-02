@@ -344,6 +344,7 @@ test.each([
   [{ hostname: "https://user:s3cr3tpass@x.test" }, "hostname", "arg", "invalid"],
   [{ hostname: "bücher.x" }, "hostname", "arg", "invalid"],
   [{ hostname: "under_score.x" }, "hostname", "arg", "invalid"],
+  [{ hostname: "docs.x", path: "https://x.test/s3cr3tpass" }, "path", "flag", "invalid"],
 ] as const)(
   "rejects invalid open input %j before contacting the router or provider",
   async (input, field, kind, reason) => {

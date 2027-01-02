@@ -234,6 +234,16 @@ const makeRegisteredRedactor = (
     toJSON: () => REDACTED,
     toString: () => REDACTED,
     redactString: (value) => current().redactString(value),
+    ...(profile === "secrets"
+      ? {
+          redactKnown: (value: string) => {
+            const compiled = current();
+            return compiled.redactKnown?.(value) ?? compiled.redactString(value);
+          },
+          redactKnownBounded: (value: string, maxBytes: number) =>
+            current().redactKnownBounded?.(value, maxBytes),
+        }
+      : {}),
     redactPrefix: (value, onLineMerge) => current().redactPrefix(value, onLineMerge),
     redactStringBounded: (value, maxBytes) => current().redactStringBounded?.(value, maxBytes),
     redactValue: (value) => current().redactValue(value),

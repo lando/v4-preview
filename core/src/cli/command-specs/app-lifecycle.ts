@@ -31,6 +31,7 @@ import { renderInfoAppResult } from "../commands/info-render";
 import {
   type OpenAppResult,
   OpenAppResultSchema,
+  hideSecretPath,
   openApp,
   openOptionsFromInput,
   renderOpenAppResult,
@@ -259,8 +260,15 @@ export const openSpec: LandoCommandSpec<OpenAppResult> = {
   ...builtInMeta("app:open"),
   resultSchema: OpenAppResultSchema,
   validateInput: (input) => validateOpenSelection(openOptionsFromInput(input)),
-  run: (input) => openApp(openOptionsFromInput(input)),
-  render: (result, input, ctx) => renderOpenAppResult(result, ctx, openOptionsFromInput(input)),
+  run: (input) => {
+    const options = openOptionsFromInput(input);
+    return openApp(options).pipe(Effect.flatMap((result) => hideSecretPath(result, options)));
+  },
+  render: (_result, input, ctx) =>
+    maskedResultText(
+      (result: OpenAppResult, paint) => renderOpenAppResult(result, paint, openOptionsFromInput(input)),
+      ctx,
+    ),
 };
 
 export const appCacheRefreshSpec: LandoCommandSpec<AppCacheRefreshResult> = {

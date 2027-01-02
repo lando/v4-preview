@@ -391,6 +391,30 @@ The hostname has to be concrete. `lando open "*.route-order.lndo.site"` exits 2
 because a pattern names no single URL, and a hostname no route of this app
 matches exits 1 with the route hostnames the app declares.
 
+## Open a page under a route
+
+Add `--path` to open one page instead of the front page:
+
+```sh
+lando open --path user/login
+lando open --service api --path users
+lando open docs.route-order.lndo.site --path 'search?q=lando#results'
+```
+
+Lando puts the path after the route's own path prefix. The `api` service above is
+routed at `app.route-order.lndo.site/api`, so the second command opens
+`https://app.route-order.lndo.site/api/users`.
+
+Quote the path when it has `?`, `#`, or `&`, so your shell leaves it alone. You can start
+it with a `/`, but leave that off in Git Bash on Windows, which turns `/user/login` into a
+Windows path.
+
+`--print` shows the URL as you typed it, so a link with a one-time token works when you
+copy it. The exception is a secret Lando knows, such as the value of `API_TOKEN` in your
+shell. Lando hides those in everything it prints, so it stops with an error instead of
+printing a broken link. Run `lando open` without `--print`, and your browser gets the full
+URL.
+
 ## Add filters
 
 Five filter kinds ship. Each has a `kind`, an optional `name`, and its own fields.
@@ -561,7 +585,7 @@ Skip lint and `lando start` reports the same entries, at the same paths, in one 
     </Step>
   </Scenario>
 
-  <Scenario id="wildcard-routes-reported-as-patterns" timeout={120000} render={false} reason="Prove lando info and lando start report wildcard routes as hostname patterns with no URL, and concrete routes with one, and that lando open resolves a concrete hostname through the exact or wildcard route that serves it">
+  <Scenario id="wildcard-routes-reported-as-patterns" timeout={120000} render={false} reason="Prove lando info and lando start report wildcard routes as hostname patterns with no URL, and concrete routes with one, and that lando open resolves a concrete hostname through the exact or wildcard route that serves it and keeps its prefix under --path">
     <Step name="start">
       <UseFixture name="route-shorthand-demo" />
       <Run command="lando start" />
@@ -571,8 +595,12 @@ Skip lint and `lando start` reports the same entries, at the same paths, in one 
       <Verify command={`lando open foo-app.lndo.site --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^\\s*https://foo-app\\.lndo\\.site:38443\\s*$" } }} />
       <Verify command={`lando open lets.combine.x.lndo.site --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^\\s*http://lets\\.combine\\.x\\.lndo\\.site:38080/everything/for-real\\s*$" } }} />
       <Verify command={`lando open app.lndo.site --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^\\s*https://app\\.lndo\\.site:38443\\s*$" } }} />
+      <Verify command={`lando open app.lndo.site --path user/login --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^\\s*https://app\\.lndo\\.site:38443/user/login\\s*$" } }} />
+      <Verify command={`lando open lets.combine.x.lndo.site --path /user/login --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^\\s*http://lets\\.combine\\.x\\.lndo\\.site:38080/everything/for-real/user/login\\s*$" } }} />
       <Verify command="lando open a.b.app.lndo.site --print --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"OpenTargetUnresolvedError\"" } }} />
       <Verify command={`lando open "*.app.lndo.site" --print --format=json`} expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandInputValidationError\"" } }} />
+      <Verify command={`lando open app.lndo.site --path 'reset?token=canary' --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^\\s*https://app\\.lndo\\.site:38443/reset\\?token=canary\\s*$" } }} />
+      <Verify command="lando open app.lndo.site --path https://app.lndo.site/admin --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandInputValidationError\"" } }} />
     </Step>
     <Step name="inspect-info">
       <Verify command={`lando info --jq '[.result.services[] | select(.service == "app") | .routes[] | select(.host == "*.app.lndo.site" and .protocol == "https") | .hostMatch][0]'`} expect={{ stdout: { regex: "^\\s*pattern\\s*$" } }} />
@@ -588,6 +616,19 @@ Skip lint and `lando start` reports the same entries, at the same paths, in one 
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="open-page-path-live" layer="e2e" timeout={300000} render={false} reason="The URL lando open --path prints serves that page through the router, under the route's path prefix">
+    <Step name="open-page">
+      <UseFixture name="open-page-path" />
+      <Run command="lando start" />
+      <Run command="lando open --path 'user/login page.html' --print --format=json" capture={{ name: "page", json: "targets.0.url" }} />
+      <Verify command="lando exec web -- curl -fsS {{capture:page}}" expect={{ stdout: { regex: "<h1>Log in</h1>" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 

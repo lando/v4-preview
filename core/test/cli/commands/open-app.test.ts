@@ -529,6 +529,56 @@ describe("openForPlan", () => {
     expect(openOptionsFromInput({ flags: { print: true } }).qr).toBeUndefined();
   });
 
+  test("--path joins every selected URL", async () => {
+    const plan = makePlan(
+      [
+        route({ hostname: "web.myapp.lndo.site", scheme: "https", service: "web" }),
+        route({ hostname: "api.myapp.lndo.site", scheme: "https", service: "api" }),
+      ],
+      ["web", "api"],
+    );
+    const urls = async (options: OpenAppOptions) => {
+      const result = await Effect.runPromise(
+        openForPlan(plan, { ...options, path: "status" }, observed(plan)).pipe(
+          Effect.provide(layers(record())),
+        ),
+      );
+      expect(result.launch).toBe("printed");
+      return result.targets.map((target) => target.url);
+    };
+    expect(await urls({ print: true })).toEqual(["https://web.myapp.lndo.site/status"]);
+    expect(await urls({ qr: true, service: "api" })).toEqual(["https://api.myapp.lndo.site/status"]);
+    expect(await urls({ json: true, all: true, platform: "darwin" })).toEqual([
+      "https://web.myapp.lndo.site/status",
+      "https://api.myapp.lndo.site/status",
+    ]);
+  });
+
+  test("--path joins a direct-port fallback", async () => {
+    const rows = observed(wildcardOnly).map((row) => ({
+      ...row,
+      connections: [...row.connections, ...connections(["http://localhost"])],
+    }));
+    const result = await Effect.runPromise(
+      openForPlan(wildcardOnly, { print: true, path: "user/login" }, rows).pipe(
+        Effect.provide(layers(record())),
+      ),
+    );
+    expect(result.targets.map((target) => target.url)).toEqual(["http://localhost/user/login"]);
+  });
+
+  test("--path opens the page but keeps it out of the open events", async () => {
+    const rec = record();
+    const path = "/user/reset/1/1730000000/one-time-canary/login";
+    const exit = await run(httpsPlan(), { path, platform: "linux", env: { DISPLAY: ":0" } }, rec);
+    expect(Exit.isSuccess(exit)).toBe(true);
+    expect(rec.commands).toEqual([["xdg-open", `https://web.myapp.lndo.site${path}`]]);
+    expect(rec.events).toEqual([
+      { tag: "pre-open-url", url: "RED(https://web.myapp.lndo.site)" },
+      { tag: "post-open-url", url: "RED(https://web.myapp.lndo.site)" },
+    ]);
+  });
+
   test.each(["json", "yaml"])(
     "--format=%s without explicit selection + tty does not launch",
     async (format) => {

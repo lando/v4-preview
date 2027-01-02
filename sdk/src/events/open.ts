@@ -6,7 +6,7 @@ import { Timestamp } from "./_shared.ts";
 /**
  * Lifecycle events published by `app:open` for every URL it opens. The `url`
  * field carries an already-redacted summary string, never a raw secret-bearing
- * query string.
+ * query string. It leaves out `--path`, which can be a one-time login link.
  */
 
 export const PreOpenUrlEvent = Schema.TaggedStruct("pre-open-url", {

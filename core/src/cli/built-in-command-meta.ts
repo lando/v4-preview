@@ -730,6 +730,9 @@ const RAW_BUILT_IN_COMMAND_META = [
         description:
           "Open all eligible exact routes, or all eligible HTTP(S) publications if no route qualifies.",
       }),
+      path: Flags.string({
+        description: "Open a page of the app, such as user/login.",
+      }),
       print: Flags.boolean({ description: "Print the resolved URL(s) instead of opening a browser." }),
       qr: Flags.boolean({ description: "Print the resolved URL(s) and a QR instead of opening a browser." }),
     },

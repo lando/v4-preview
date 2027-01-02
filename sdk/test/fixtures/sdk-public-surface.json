@@ -2245,6 +2245,7 @@
       "SchemaDeprecationAnnotationId",
       "SchemaExecutionSiteAnnotationId",
       "SchemaIssueLeaf",
+      "SchemaKnownSecretsOnlyAnnotationId",
       "SchemaLayerMergeAnnotationId",
       "SchemaNotCredentialAnnotationId",
       "ScratchForkExcludes",

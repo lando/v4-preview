@@ -43,7 +43,7 @@ lando wp-install --title="Bedrock Demo" --admin_user=admin --admin_email=admin@e
 
 `lando wp-install` passes the site URL to WP-CLI for you. WP-CLI generates the admin password and prints it once on an `Admin password:` line, so save it in your password manager.
 
-Open the HTTPS URL `lando info` prints to see the site. Add `/wp/wp-admin/` to sign in.
+Run `lando open` to see the site, and `lando open --path wp/wp-admin/` to sign in.
 
 ## Turn on pretty permalinks
 
@@ -51,7 +51,7 @@ Open the HTTPS URL `lando info` prints to see the site. Add `/wp/wp-admin/` to s
 lando wp rewrite structure '/%postname%/' --hard
 ```
 
-Open `/sample-page/` on your site to check it. `--hard` writes `web/.htaccess`, which Bedrock keeps out of Git, so each checkout writes its own. If an imported database already has a permalink structure, run `lando wp rewrite flush --hard` to write the file without changing the structure.
+Run `lando open --path sample-page/` to check it. `--hard` writes `web/.htaccess`, which Bedrock keeps out of Git, so each checkout writes its own. If an imported database already has a permalink structure, run `lando wp rewrite flush --hard` to write the file without changing the structure.
 
 ## See what the recipe sets
 

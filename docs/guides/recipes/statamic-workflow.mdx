@@ -32,7 +32,7 @@ Open the HTTPS URL `lando info` prints. HTTP requests redirect to HTTPS; set `sc
 lando artisan statamic:make:user admin@example.com --super --password=lando-statamic
 ```
 
-Use your own email and password. Statamic saves the account, with a hashed password, to `users/<email>.yaml`, here `users/admin@example.com.yaml`. `--super` gives it every permission. Add `/cp` to the site URL and sign in with that email and password.
+Use your own email and password. Statamic saves the account, with a hashed password, to `users/<email>.yaml`, here `users/admin@example.com.yaml`. `--super` gives it every permission. Run `lando open --path cp` and sign in with that email and password.
 
 Statamic's own docs write commands as `php please <command>`. Each one is also an Artisan command named `statamic:<command>`, so the recipe's `lando artisan` runs all of them: `php please make:user` is `lando artisan statamic:make:user`.
 
@@ -78,7 +78,7 @@ lando npm install
 lando npm run build
 ```
 
-Open the URL `lando info` prints, then add `/cp` and sign in with an account from `users/`. The stock starter needs nothing else. Content and users are files in the checkout, and sessions and cache are files under `storage/`. Statamic's `database/.gitignore` leaves out `database.sqlite`, so a clone starts without it. If your site stores anything in the database, set it up the way your project does, such as running its migrations or [importing a backup](../tooling/sqlite-database.mdx).
+Run `lando open --path cp` and sign in with an account from `users/`. The stock starter needs nothing else. Content and users are files in the checkout, and sessions and cache are files under `storage/`. Statamic's `database/.gitignore` leaves out `database.sqlite`, so a clone starts without it. If your site stores anything in the database, set it up the way your project does, such as running its migrations or [importing a backup](../tooling/sqlite-database.mdx).
 
 <Guide>
   <Scenario id="reader-path" render={false} reason="Check the planned config the init command writes">

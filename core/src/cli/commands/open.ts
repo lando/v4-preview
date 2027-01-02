@@ -21,6 +21,7 @@ import type {
 import { HostProxyOpenUrlSchemeError } from "@lando/sdk/errors";
 import { PostOpenUrlEvent, PreOpenUrlEvent } from "@lando/sdk/events";
 import type { AppPlanBase, AppRef, StartedService } from "@lando/sdk/schema";
+import { REDACTED } from "@lando/sdk/secrets";
 import type { ProcessRunner } from "@lando/sdk/services";
 import {
   AppPlanner,
@@ -39,7 +40,7 @@ import { appendTerminalQr } from "../terminal-qr";
 import { collectOpenConnections } from "./open-connections";
 import { diagnoseBrowserRoute, diagnoseUnresolvedOpenTarget } from "./open-diagnosis";
 import { resolveHostnameTarget } from "./open-hostname";
-import { validateOpenSelection } from "./open-input";
+import { joinOpenPath, maskedOpenPath, validateOpenSelection } from "./open-input";
 import { type OpenTarget, OpenTargetSchema, resolveOpenTargets } from "./open-targets";
 import { countFooter } from "./panel-counts";
 
@@ -70,6 +71,7 @@ export const isOpenableScheme = (url: string): boolean => {
 export interface OpenAppOptions {
   readonly service?: string;
   readonly hostname?: string;
+  readonly path?: string;
   readonly all?: boolean;
   readonly print?: boolean;
   readonly qr?: boolean;
@@ -83,9 +85,11 @@ export const openOptionsFromInput = (input: unknown): OpenAppOptions => {
   const flags = specFlagsOf(input);
   const service = stringFlag(flags, "service");
   const hostname = stringFlag(specArgsOf(input), "hostname");
+  const path = stringFlag(flags, "path");
   return {
     ...(service === undefined ? {} : { service }),
     ...(hostname === undefined ? {} : { hostname }),
+    ...(path === undefined ? {} : { path }),
     ...(typeof flags.all === "boolean" ? { all: flags.all } : {}),
     ...(typeof flags.print === "boolean" ? { print: flags.print } : {}),
     ...(flags.qr === true ? { qr: true } : {}),
@@ -148,14 +152,18 @@ const launchOpenTargets = Effect.fnUntraced(function* (
     }
   }
 
+  const { path } = options;
+  const pageUrl = (url: string) => (path === undefined ? url : joinOpenPath(url, path));
+  const pages = targets.map((target) => ({ ...target, url: pageUrl(target.url) }));
+
   if (options.print === true || options.qr === true)
-    return { app: plan.name, targets, launch: "printed" as const };
+    return { app: plan.name, targets: pages, launch: "printed" as const };
 
   const platform = options.platform ?? process.platform;
   const invocation = yield* CliInvocation;
   const env = options.env ?? invocation.env;
   if (!canOpenHost({ platform, env })) {
-    return { app: plan.name, targets, launch: "headless-degraded" as const, note: HEADLESS_NOTE };
+    return { app: plan.name, targets: pages, launch: "headless-degraded" as const, note: HEADLESS_NOTE };
   }
 
   const explicitSelection = options.service !== undefined || options.hostname !== undefined;
@@ -163,7 +171,7 @@ const launchOpenTargets = Effect.fnUntraced(function* (
     options.json === true &&
     !(explicitSelection && (options.ttyPresent ?? invocation.io.stdoutIsTTY) === true)
   ) {
-    return { app: plan.name, targets, launch: "printed" as const };
+    return { app: plan.name, targets: pages, launch: "printed" as const };
   }
 
   yield* requireUnmanagedHostOpen;
@@ -171,14 +179,15 @@ const launchOpenTargets = Effect.fnUntraced(function* (
   const redaction = yield* RedactionService;
   const redactor = yield* redaction.forProfile("secrets", { hostEnv: env });
   const ref = openAppRef(plan);
-  for (const target of targets) {
-    const summary = redactor.redactString(target.url);
+  for (const { url } of targets) {
+    // Events carry the URL without --path, which may be a one-time login link.
+    const summary = redactor.redactString(url);
     yield* events.publish(PreOpenUrlEvent.make({ app: ref, url: summary, timestamp: openNow() }));
-    const openExit = yield* Effect.exit(openUrl(target.url, { platform }));
+    const openExit = yield* Effect.exit(openUrl(pageUrl(url), { platform }));
     yield* events.publish(PostOpenUrlEvent.make({ app: ref, url: summary, timestamp: openNow() }));
     if (Exit.isFailure(openExit)) return yield* Effect.failCause(openExit.cause);
   }
-  return { app: plan.name, targets, launch: "opened" as const };
+  return { app: plan.name, targets: pages, launch: "opened" as const };
 });
 
 type OpenAppServices =
@@ -216,6 +225,38 @@ export const openApp = Effect.fn("OpenApp.open")(function* (
   }
   const connections = yield* collectOpenConnections(plan, options, provider);
   return yield* openForPlan(plan, options, connections);
+});
+
+const decodeUrl = (text: string): string =>
+  text.replace(/(?:%[0-9a-f]{2})+/giu, (bytes) => {
+    try {
+      return decodeURIComponent(bytes);
+    } catch {
+      return bytes;
+    }
+  });
+
+/**
+ * Keep a known secret in `--path` out of the result. A masked link opens nothing, so refuse to
+ * print one; a launched browser already has the full URL.
+ */
+export const hideSecretPath = Effect.fnUntraced(function* (result: OpenAppResult, { path }: OpenAppOptions) {
+  if (path === undefined) return result;
+  const redaction = yield* RedactionService;
+  const redactor = yield* redaction.forProfile("secrets", { hostEnv: (yield* CliInvocation).env });
+  const redact = redactor.redactKnown ?? redactor.redactString;
+  // The URL parser re-encodes only some characters, and a form writes a space as `+`: spellings the
+  // redactor does not look for.
+  const pages = result.targets.map(({ url }) => url.slice(new URL(url).origin.length));
+  const spellings = [
+    path,
+    ...pages,
+    ...pages.flatMap((page) => [page, page.replaceAll("+", " ")].map(decodeUrl)),
+  ];
+  if (spellings.every((text) => redact(text) === text)) return result;
+  if (result.launch !== "opened") return yield* Effect.fail(maskedOpenPath());
+  const hidden = ({ url }: OpenTarget) => `${new URL(url).origin}/${REDACTED}`;
+  return { ...result, targets: result.targets.map((target) => ({ ...target, url: hidden(target) })) };
 });
 
 export const renderOpenAppResult = (

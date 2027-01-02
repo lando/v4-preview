@@ -91,6 +91,9 @@ export interface Redactor {
    * the value of an unterminated quoted construct to the end of the input.
    */
   readonly redactString: (text: string) => string;
+  /** Mask known values without guessing by pattern, for positions the schema marks. `secrets` profile only. */
+  readonly redactKnown?: (text: string) => string;
+  readonly redactKnownBounded?: (text: string, maxBytes: number) => string | undefined;
   /**
    * The same layers without closing an unterminated construct, for a caller
    * holding a stream until its closer arrives: the masked text and the construct
@@ -263,6 +266,11 @@ export const createRedactor = (
   return {
     ...redactedInspection,
     redactString,
+    // The value layer already converges when a match can cross the sentinel.
+    ...(profile === "secrets" ? { redactKnown: valueLayer.redact } : {}),
+    ...(profile === "secrets" && boundedValueLayer !== undefined
+      ? { redactKnownBounded: boundedValueLayer }
+      : {}),
     redactPrefix,
     ...(redactStringBounded === undefined ? {} : { redactStringBounded }),
     redactValue: (value) => redactValueWith(redactString, isSecretFieldName, value),

@@ -2015,6 +2015,10 @@
       "digest": "4d81be1085512c72a378155258eb37af2e9f7f879d5cc5ef84d22312b46e0c0b"
     },
     {
+      "fixture": "docs/guides/route-shorthand/fixtures/open-page-path",
+      "digest": "f148f4a17c120b87058d96f2e7a788d4b80897e873d1e0bf654e4c498ce8e13c"
+    },
+    {
       "fixture": "docs/guides/route-shorthand/fixtures/route-identity",
       "digest": "8424f84debb532205bd39c048222da1dd0ef23cdfb9e12bd0b659e29d5ff9416"
     },

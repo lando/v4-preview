@@ -60,7 +60,7 @@ const redactTokens = (json: string, redactor: Pick<Redactor, "redactString">): s
 // stays token-only.
 export const encodeRedactedJson = (
   value: unknown,
-  redactor: Pick<Redactor, "redactString">,
+  redactor: Pick<Redactor, "redactString" | "redactKnown">,
   policy?: ValueRedactionScope,
 ): string => {
   const json = JSON.stringify(value);
@@ -68,12 +68,14 @@ export const encodeRedactedJson = (
   if (policy === undefined) return redactTokens(json, redactor);
   if (!json.includes('"')) return json;
   const redact = (text: string): string => redactOrMask(text, redactor);
-  return JSON.stringify(redactValueWith(redact, isSecretFieldName, JSON.parse(json), policy));
+  const { redactKnown } = redactor;
+  const known = redactKnown && ((text: string): string => redactOrMask(text, { redactString: redactKnown }));
+  return JSON.stringify(redactValueWith(redact, isSecretFieldName, JSON.parse(json), policy, known));
 };
 
 /** The wire model whose decoded strings the serializer has already redacted. */
 export const canonicalRedactedValue = (
   value: unknown,
-  redactor: Pick<Redactor, "redactString">,
+  redactor: Pick<Redactor, "redactString" | "redactKnown">,
   policy: ValueRedactionScope,
 ): unknown => JSON.parse(encodeRedactedJson(value, redactor, policy));

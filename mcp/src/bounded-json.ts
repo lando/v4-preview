@@ -33,6 +33,8 @@ const limitFailure = (context: string): McpTransportError =>
 const isOmittedObjectValue = (value: unknown): boolean =>
   value === undefined || typeof value === "function" || typeof value === "symbol";
 
+type TraversalMode = "ordinary" | "secret" | "under-secret";
+
 const chunkEnd = (value: string, start: number): number => {
   const candidate = Math.min(start + STRING_CHUNK_CODE_UNITS, value.length);
   if (candidate >= value.length) return candidate;
@@ -83,12 +85,10 @@ class BoundedJsonWriter {
     }
   }
 
-  #projectString(value: string): string {
+  #projectString(value: string, bounded = this.#redactor.redactStringBounded): string {
     if (this.#redactor === identityRedactor) return value;
-    const bounded = this.#redactor.redactStringBounded;
     if (bounded === undefined) throw serializationFailure(this.#context);
-    const remaining = MAX_OUTBOUND_QUEUED_BYTES - this.#bytes;
-    const safe = bounded(value, remaining - 2);
+    const safe = bounded(value, MAX_OUTBOUND_QUEUED_BYTES - this.#bytes - 2);
     if (safe === undefined) throw limitFailure(this.#context);
     return safe;
   }
@@ -126,17 +126,17 @@ class BoundedJsonWriter {
       return;
     }
     if (decision.kind === "ordinary") {
-      this.#writeValue(value, false, scope);
+      this.#writeValue(value, scope, "under-secret");
       return;
     }
     // The rule keeps structure only for an array or an object whose every key
     // the schema describes, so no other shape can reach this branch.
     if (Array.isArray(value)) {
-      this.#writeArray(value, scope, true);
+      this.#writeArray(value, scope, "secret");
       return;
     }
     if (typeof value === "object" && value !== null) {
-      this.#writeObject(value, scope, true);
+      this.#writeObject(value, scope, "secret");
       return;
     }
     throw serializationFailure(this.#context);
@@ -155,7 +155,7 @@ class BoundedJsonWriter {
   #writeArray(
     value: ReadonlyArray<unknown>,
     scope: StructuralRedactionNode | undefined,
-    secret = false,
+    mode: TraversalMode,
   ): void {
     if (
       Object.getPrototypeOf(value) !== Array.prototype ||
@@ -179,15 +179,15 @@ class BoundedJsonWriter {
           this.#append("null");
         } else {
           const elementScope = scope?.element(index, value.length);
-          if (secret) this.#writeSecretValue(descriptor.value, elementScope);
-          else this.#writeValue(descriptor.value, false, elementScope);
+          if (mode === "secret") this.#writeSecretValue(descriptor.value, elementScope);
+          else this.#writeValue(descriptor.value, elementScope, mode);
         }
       }
       this.#append("]");
     });
   }
 
-  #writeObject(value: object, scope: StructuralRedactionNode | undefined, secret = false): void {
+  #writeObject(value: object, scope: StructuralRedactionNode | undefined, mode: TraversalMode): void {
     // A runtime proxy is not inspectable output, and its traps must never run
     // during classification.
     if (isRuntimeProxy(value)) throw serializationFailure(this.#context);
@@ -218,7 +218,7 @@ class BoundedJsonWriter {
         if (typeof fieldValue === "object" && fieldValue !== null && isRuntimeProxy(fieldValue))
           throw serializationFailure(this.#context);
         const secretField =
-          secret ||
+          mode === "secret" ||
           ((isSecretFieldName(key) || isSecretFieldName(projectedKey)) &&
             !isExemptSecretName((text) => this.#projectString(text), key, fieldValue, value, scope));
         const inlineMask = inlineMountContentMask(value, key);
@@ -268,21 +268,34 @@ class BoundedJsonWriter {
         this.#appendString(projectedKey);
         this.#append(":");
         if (decision !== undefined) this.#writeDecision(decision, fieldValue, child);
-        else this.#writeValue(fieldValue, false, child);
+        else this.#writeValue(fieldValue, child, mode);
         emitted += 1;
       }
       this.#append("}");
     });
   }
 
-  #writeValue(value: unknown, root: boolean, scope: StructuralRedactionNode | undefined): void {
+  #writeValue(
+    value: unknown,
+    scope: StructuralRedactionNode | undefined,
+    position: TraversalMode | "root",
+  ): void {
     if (value === null) {
       this.#append("null");
       return;
     }
     if (typeof value === "string") {
       this.#assertBoundedInputString(value);
-      this.#appendString(scope?.stringIsExempt(value) ? value : this.#projectString(value));
+      if (scope?.stringIsExempt(value)) {
+        this.#appendString(value);
+        return;
+      }
+      const redacted = this.#projectString(value);
+      this.#appendString(
+        redacted !== value && position !== "under-secret" && scope?.masksKnownSecretsOnly?.() === true
+          ? this.#projectString(value, this.#redactor.redactKnownBounded)
+          : redacted,
+      );
       return;
     }
     if (typeof value === "number") {
@@ -297,20 +310,20 @@ class BoundedJsonWriter {
     }
     if (typeof value === "bigint") throw serializationFailure(this.#context);
     if (isOmittedObjectValue(value)) {
-      if (root) throw serializationFailure(this.#context);
+      if (position === "root") throw serializationFailure(this.#context);
       return;
     }
     if (typeof value !== "object") throw serializationFailure(this.#context);
     if (isRuntimeProxy(value)) throw serializationFailure(this.#context);
     if (Array.isArray(value)) {
-      this.#writeArray(value, scope);
+      this.#writeArray(value, scope, position === "root" ? "ordinary" : position);
       return;
     }
-    this.#writeObject(value, scope);
+    this.#writeObject(value, scope, position === "root" ? "ordinary" : position);
   }
 
   write(value: unknown): string {
-    this.#writeValue(value, true, this.#policy);
+    this.#writeValue(value, this.#policy, "root");
     if (this.#segments.length === 0) return this.#pending;
     if (this.#pending.length > 0) this.#segments.push(this.#pending);
     return this.#segments.join("");

@@ -821,6 +821,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "open-page-path",
+    guide: "docs/guides/proxy/route-shorthand.mdx",
+    sources: ["core/src/cli/commands/open-input.ts"],
+  },
+  {
     feature: "orphaned-data-root-reclaim",
     guide: "docs/guides/cli/everyday-commands.mdx",
     sources: [

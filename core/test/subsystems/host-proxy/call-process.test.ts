@@ -92,13 +92,17 @@ test.each([
   });
 });
 
-test.each([false, true])(
-  "child rejects a pasted URL before bootstrap (broken config: %s)",
-  async (broken) => {
+test.each([
+  ["hostname", ["https://user:s3cr3tpass@demo.lndo.site"], false],
+  ["hostname", ["https://user:s3cr3tpass@demo.lndo.site"], true],
+  ["path", ["--path", "https://x.test/?t=s3cr3tpass"], false],
+] as const)(
+  "child rejects an invalid open %s %j before bootstrap (broken config: %s)",
+  async (field, args, broken) => {
     const { call, paths } = await fixture();
     if (broken) await writeFile(join(paths.userConfRoot, "config.yml"), "router:\n  httpPort: nonsense\n");
     const result = await invoke(
-      { ...call, argv: ["app:open", "https://user:s3cr3tpass@demo.lndo.site", "--print", "--format=json"] },
+      { ...call, argv: ["app:open", ...args, "--print", "--format=json"] },
       paths,
       observedEntry,
     );
@@ -108,7 +112,7 @@ test.each([false, true])(
     expect(JSON.parse(result.stdout).error).toMatchObject({
       _tag: "CommandInputValidationError",
       target: "app:open",
-      field: "hostname",
+      field,
       reason: "invalid",
     });
     const tags = events

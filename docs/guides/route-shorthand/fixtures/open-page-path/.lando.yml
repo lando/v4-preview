@@ -1,0 +1,7 @@
+name: open-page-path
+services:
+  web:
+    type: static
+    webroot: public
+    routes:
+      - open-page-path.lndo.site/docs
