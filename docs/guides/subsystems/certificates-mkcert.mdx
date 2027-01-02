@@ -199,6 +199,29 @@ A `type: lando` service rarely needs that flag. Once Lando creates its container
 
 The CA never becomes part of a service image. Lando checks the copy on every start and rewrites it only when the CA changed, which also recreates the app's services so they mount the new copy. An unchanged CA recreates nothing. `lando destroy` deletes the copy with the app's other certificates. Commands that only plan the app never read the CA. When there's no local CA yet, for example before you run `lando setup`, an app whose services don't use `tls.cert: true` still starts: its services get no CA file, variables, or trust-store step, and a later start adds them once the CA exists. An app with a `tls.cert: true` service needs the CA to start either way.
 
+### Trust HTTPS from a one-time setup job
+
+The CA file is mounted before the job's command starts, but Lando updates the system trust store only after the container starts. A job that exits with code 0 doesn't warn just because it finished before the update.
+
+To verify HTTPS from the job itself, pass the CA to the client. For example, if `api` already serves HTTPS on port 8443 with `tls.cert: true` and a health check, add `seed` to the Landofile for `myapp` and make the existing `web` service wait for it:
+
+```yaml
+services:
+  seed:
+    type: node:22
+    endpoints: []
+    depends_on:
+      api:
+        condition: service_healthy
+    command: [sh, -ec, 'curl --fail --cacert "$LANDO_LOCAL_CA_CERT" https://api.myapp.internal:8443/health']
+  web:
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+```
+
+Replace the example URL with your service's internal HTTPS URL. Lando publishes the app's public routes after launching its services, so the public URL may not be reachable during a fresh start. A job also can't call a service that is waiting for that job to finish.
+
 ## Skip host trust
 
 ```sh
