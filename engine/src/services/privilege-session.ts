@@ -1,8 +1,5 @@
 /**
- * One run's sudo credentials. A session asks for them at most once, refreshes sudo's ticket
- * before every command and on a timer while it is open, and forgets a ticket it created when its
- * scope closes. Each command runs as `sudo -n -- argv` with piped input, so it never needs the
- * terminal; only a fresh password prompt does.
+ * Scoped sudo access and ticket ownership.
  *
  * Every sudo child runs through `ProcessRunner` without private capture: a private capture is
  * spawned detached in a new session, where sudo's tty-scoped credential ticket is invisible.
@@ -89,8 +86,11 @@ const credentialsRequired = (purpose: string, lost: boolean) =>
 // No sudo run except the keep-alive sets a timeout, so the runner cannot report one.
 const impossibleTimeout = (error: ProcessTimeoutError) => Effect.die(error);
 
-const runSudo = (context: SudoSessionContext, purpose: string, spawn: ProcessSpawnOptions) =>
-  context.runner.run(spawn).pipe(
+const withSudoErrors = <A>(
+  purpose: string,
+  effect: Effect.Effect<A, ProcessExecError | ProcessTimeoutError>,
+) =>
+  effect.pipe(
     Effect.catchTags({
       ProcessExecError: (error: ProcessExecError) =>
         Effect.fail(privilegeUnavailable(purpose, "no-sudo", error)),
@@ -98,11 +98,32 @@ const runSudo = (context: SudoSessionContext, purpose: string, spawn: ProcessSpa
     }),
   );
 
-/** `sudo -n -v` refreshes a valid ticket and fails without prompting when there is none. */
-export const refreshTicket = (context: SudoSessionContext, sudo: string, purpose: string) =>
-  runSudo(context, purpose, { cmd: sudo, args: ["-n", "-v"] }).pipe(
-    Effect.map(({ exitCode }) => exitCode === 0),
-  );
+const runSudo = (context: SudoSessionContext, purpose: string, spawn: ProcessSpawnOptions) =>
+  withSudoErrors(purpose, context.runner.run(spawn));
+
+type SudoAccess = "ticket" | "passwordless" | "none";
+
+// Mixed PASSWD/NOPASSWD rules can require a password for -v but not for commands. The command is an
+// absolute path because sudo may look a bare name up in the caller's PATH.
+const probeSudoAccess = Effect.fnUntraced(function* (
+  runner: Context.Service.Shape<typeof ProcessRunner>,
+  sudo: string,
+  timeoutMs?: number,
+): Effect.fn.Return<SudoAccess, ProcessExecError | ProcessTimeoutError> {
+  const allows = (...args: ReadonlyArray<string>) =>
+    runner
+      .run({ cmd: sudo, args: ["-n", ...args], ...(timeoutMs === undefined ? {} : { timeoutMs }) })
+      .pipe(
+        Effect.flatMap(({ exitCode }) =>
+          exitCode === SIGINT_EXIT_CODE ? Effect.interrupt : Effect.succeed(exitCode === 0),
+        ),
+      );
+  if (yield* allows("-v")) return "ticket";
+  return (yield* allows("/usr/bin/true")) ? "passwordless" : "none";
+});
+
+export const checkSudoAccess = (context: SudoSessionContext, sudo: string, purpose: string) =>
+  withSudoErrors(purpose, probeSudoAccess(context.runner, sudo));
 
 export const canPrompt = Effect.fnUntraced(function* (context: SudoSessionContext) {
   const interaction = yield* Effect.serviceOption(InteractionService);
@@ -163,13 +184,10 @@ const promptForTicket = Effect.fnUntraced(function* (
 const keepTicketFresh = Effect.fnUntraced(function* (context: SudoSessionContext, sudo: string) {
   while (true) {
     yield* Effect.sleep(context.keepAliveInterval);
-    const fresh = yield* context.runner
-      .run({ cmd: sudo, args: ["-n", "-v"], timeoutMs: KEEP_ALIVE_TIMEOUT_MS })
-      .pipe(
-        Effect.map(({ exitCode }) => exitCode === 0),
-        Effect.catch(() => Effect.succeed(false)),
-      );
-    if (!fresh) return;
+    const access = yield* probeSudoAccess(context.runner, sudo, KEEP_ALIVE_TIMEOUT_MS).pipe(
+      Effect.catch(() => Effect.succeed("none" as const)),
+    );
+    if (access !== "ticket") return;
   }
 });
 
@@ -204,9 +222,13 @@ const uncachedSession = (context: SudoSessionContext, sudo: string): PrivilegeSe
 const ticketSession = Effect.fnUntraced(function* (
   context: SudoSessionContext,
   sudo: string,
-  transport: "cached" | "prompted",
-  purpose: string,
+  initial: {
+    readonly transport: "cached" | "prompted";
+    readonly access: Exclude<SudoAccess, "none">;
+    readonly purpose: string;
+  },
 ): Effect.fn.Return<PrivilegeSession, never, Scope.Scope> {
+  const { transport, purpose } = initial;
   const scope = yield* Effect.scope;
   let keepingAlive = false;
   let forgetsTicket = transport === "prompted";
@@ -222,12 +244,13 @@ const ticketSession = Effect.fnUntraced(function* (
     );
     return Effect.asVoid(Effect.forkIn(loop, scope));
   });
-  yield* startKeepAlive;
+  if (initial.access === "ticket") yield* startKeepAlive;
   const elevate = Effect.fnUntraced(function* (
     command: ReadonlyArray<string>,
     options?: PrivilegeElevateOptions,
   ): Effect.fn.Return<ProcessResult, PrivilegeError> {
-    if (!(yield* refreshTicket(context, sudo, purpose))) {
+    const access = yield* checkSudoAccess(context, sudo, purpose);
+    if (access === "none") {
       if (!(yield* canPrompt(context))) return yield* Effect.fail(credentialsRequired(purpose, true));
       // The ticket the prompt makes is Lando's, even if the session started from the user's own.
       // Forgetting it is registered before the prompt, so no interrupt after it can leak the ticket.
@@ -236,8 +259,8 @@ const ticketSession = Effect.fnUntraced(function* (
         yield* Scope.addFinalizer(scope, forgetTicket(context, sudo));
       }
       yield* promptForTicket(context, sudo, purpose);
-      yield* startKeepAlive;
     }
+    if (access !== "passwordless") yield* startKeepAlive;
     return yield* runSudo(context, purpose, {
       cmd: sudo,
       args: ["-n", "--", ...command],
@@ -247,21 +270,22 @@ const ticketSession = Effect.fnUntraced(function* (
   return { transport, elevate };
 });
 
-/** The `sudo` transport: reuse a ticket, ask once on the terminal, or fail before any command. */
+/** Reuse non-interactive access, ask on the terminal, or fail before any command. */
 export const openSudoSession = Effect.fnUntraced(function* (
   context: SudoSessionContext,
   sudo: string,
   purpose: string,
 ): Effect.fn.Return<PrivilegeSession, PrivilegeError, Scope.Scope> {
-  if (yield* refreshTicket(context, sudo, purpose))
-    return yield* ticketSession(context, sudo, "cached", purpose);
+  const access = yield* checkSudoAccess(context, sudo, purpose);
+  if (access !== "none") return yield* ticketSession(context, sudo, { transport: "cached", access, purpose });
   if (!(yield* canPrompt(context))) return yield* Effect.fail(credentialsRequired(purpose, false));
   // `sudo -n -v` just found no ticket, so forgetting one is harmless if the prompt makes none; it is
   // registered first so an interrupt right after the prompt cannot leak the ticket it made.
   yield* Effect.addFinalizer(() => forgetTicket(context, sudo));
   yield* promptForTicket(context, sudo, purpose);
-  if (yield* refreshTicket(context, sudo, purpose))
-    return yield* ticketSession(context, sudo, "prompted", purpose);
+  const promptedAccess = yield* checkSudoAccess(context, sudo, purpose);
+  if (promptedAccess !== "none")
+    return yield* ticketSession(context, sudo, { transport: "prompted", access: promptedAccess, purpose });
   return uncachedSession(context, sudo);
 });
 
@@ -284,7 +308,7 @@ export const openAskpassSession = Effect.fnUntraced(function* (
     forgetsTicket = true;
     return Scope.addFinalizer(scope, forgetTicket(context, transport.sudo));
   });
-  if (!(yield* refreshTicket(context, transport.sudo, purpose))) {
+  if ((yield* checkSudoAccess(context, transport.sudo, purpose)) === "none") {
     // Registered before askpass runs, so an interrupt after it cannot leak the ticket it made.
     yield* ownTicket;
     const result = yield* runSudo(context, purpose, { cmd: transport.sudo, args: ["-A", "-v"], env });
@@ -294,8 +318,9 @@ export const openAskpassSession = Effect.fnUntraced(function* (
     transport: "askpass",
     elevate: Effect.fnUntraced(function* (command, options) {
       const commandFor = commandPurpose(command);
-      // Without a ticket, this command's askpass authorization leaves one that is Lando's.
-      if (!forgetsTicket && !(yield* refreshTicket(context, transport.sudo, commandFor))) yield* ownTicket;
+      // Passwordless access may not cover this command; askpass then authorizes it and leaves a ticket.
+      if (!forgetsTicket && (yield* checkSudoAccess(context, transport.sudo, commandFor)) !== "ticket")
+        yield* ownTicket;
       return yield* runSudo(context, commandFor, {
         cmd: transport.sudo,
         args: ["-A", "--", ...command],
