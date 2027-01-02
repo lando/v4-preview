@@ -14,7 +14,7 @@ import {
   recordedBinding,
   workspaceClientRequestTransitions,
 } from "./client-state.ts";
-import { StoredWorkspaceIntent, WorkspaceIntent, intentDigest } from "./intent.ts";
+import { WorkspaceIntent, intentDigest } from "./intent.ts";
 
 type Assigned = "scope" | "machine" | "requestId" | "workspaceId" | "generation";
 type RequestFor<I extends WorkspaceIntent> = I extends { readonly method: "create" }
@@ -68,7 +68,7 @@ const resume = Effect.fnUntraced(function* (project: ClientProject, input: Retry
   ) {
     return yield* changed();
   }
-  const proposed = Schema.decodeUnknownOption(StoredWorkspaceIntent)({
+  const proposed = Schema.decodeUnknownOption(WorkspaceIntent)({
     ...intent,
     ...input,
     machine: intent.machine,

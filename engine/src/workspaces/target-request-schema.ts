@@ -9,13 +9,7 @@ import {
 import { WorkspaceInfo, WorkspaceReceipt } from "@lando/sdk/schema";
 import { defineTransitions } from "@lando/sdk/transitions";
 import { Schema } from "effect";
-import {
-  StoredWorkspaceIntent,
-  WorkspaceGeneration,
-  WorkspaceIdentifier,
-  type WorkspaceIntent,
-  intentDigest,
-} from "./intent.ts";
+import { WorkspaceGeneration, WorkspaceIdentifier, WorkspaceIntent, intentDigest } from "./intent.ts";
 import { RecordedOwnerFailure } from "./owner-failure.ts";
 import { Digest, WorkspaceStep, workflowSteps } from "./target-workflow.ts";
 
@@ -164,7 +158,7 @@ const receiptMatches = (intent: WorkspaceIntent, result: TargetVerdict) => {
 };
 
 export const TargetRequest = Schema.Struct({
-  intent: StoredWorkspaceIntent,
+  intent: WorkspaceIntent,
   digest: Digest,
   result: Schema.Union([Journal, Settled]),
 }).check(

@@ -44,11 +44,8 @@ const claimResources = {
 };
 
 const claimLimits = Schema.Struct({
-  // Container engines refuse a smaller CPU limit and count in billionths of a CPU.
-  cpus: Schema.optionalKey(
-    Schema.Finite.check(Schema.isBetween({ minimum: 0.01, maximum: 9_007_199 }), Schema.isMultipleOf(0.001)),
-  ).annotate({
-    description: "CPU units each container may use, from 0.01 and to three decimal places.",
+  cpus: Schema.optionalKey(claimResources.cpus).annotate({
+    description: "CPU units each container may use.",
   }),
   memoryBytes: Schema.optionalKey(claimResources.memoryBytes).annotate({
     description: "Memory each container may use, in bytes.",

@@ -255,11 +255,6 @@ describe("workspace recovery contracts", () => {
   test.each([
     ["a limit that differs from what is reserved", { limits: { cpus: 64 }, enforcement: "per-container" }],
     ["empty limits", { limits: {}, enforcement: "per-container" }],
-    ["a CPU limit that no engine takes", { cpus: 0.009, limits: { cpus: 0.009 }, enforcement: "pending" }],
-    [
-      "a CPU limit that no engine can count",
-      { cpus: 9_007_200, limits: { cpus: 9_007_200 }, enforcement: "pending" },
-    ],
     [
       "limits that nobody asked for",
       { limits: requested, enforcement: "advisory", enforcementReason: "not-applied" },

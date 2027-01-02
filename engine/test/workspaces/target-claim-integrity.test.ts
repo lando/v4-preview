@@ -3,7 +3,6 @@ import { writeFile } from "node:fs/promises";
 import { StateStoreError, WorkspaceUncertainError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import type { WorkspaceObservation } from "../../src/workspaces/capabilities.ts";
-import { type WorkspaceIntent, intentDigest } from "../../src/workspaces/intent.ts";
 import { WORKSPACE_TARGET_VERSION, openWorkspaceTarget } from "../../src/workspaces/state.ts";
 import { fixture } from "./target-fixture.ts";
 
@@ -326,40 +325,4 @@ test("a partial workspace that finished its start follows a later start on anoth
       claim: { enforcement: "advisory", provider: "docker" },
       activation: { enforcement: "advisory" },
     });
-  }).pipe(Effect.scoped, Effect.runPromise));
-
-test("a request for fewer CPUs than an engine can limit is refused, but one that is stored stays readable", () =>
-  Effect.gen(function* () {
-    const h = yield* fixture();
-    const cpus = 0.005;
-    const create = { ...h.create("one"), cpus: 1 };
-    expect(yield* Effect.result(h.run({ ...create, cpus }))).toMatchObject({
-      _tag: "Failure",
-      failure: { _tag: "WorkspaceMachineError", reason: "protocol" },
-    });
-    yield* h.run(create);
-    const bucket = yield* openWorkspaceTarget.pipe(Effect.provide(h.storeContext));
-    const data = yield* bucket.get;
-    yield* Effect.promise(() =>
-      writeFile(
-        bucket.path,
-        JSON.stringify({ version: WORKSPACE_TARGET_VERSION, data }, (key, value) => {
-          if (key === "claim")
-            return {
-              ...value,
-              cpus,
-              limits: undefined,
-              enforcement: "advisory",
-              enforcementReason: "not-applied",
-            };
-          if (key === "activation") return { ...value, enforcement: "advisory" };
-          if (key !== "requests") return value;
-          return value.map((request: { readonly intent: WorkspaceIntent }) => {
-            const intent = { ...request.intent, cpus };
-            return { ...request, intent, digest: intentDigest(intent) };
-          });
-        }),
-      ),
-    );
-    expect((yield* bucket.get)?.requests[0]?.intent).toMatchObject({ cpus });
   }).pipe(Effect.scoped, Effect.runPromise));
