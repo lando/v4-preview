@@ -26,6 +26,7 @@ import {
   RouteRef,
   ScanPlan,
 } from "./networking.ts";
+import { PagePlan } from "./pages.ts";
 import { landoNativeAppSlug, landoSharedCrossAppNetworkName, normalizeAppSlug } from "./physical-names.ts";
 import {
   AbsoluteContainerPath,
@@ -571,6 +572,10 @@ const appPlanBaseFields = {
     description: "Elected app-wide default service, which may be outside a selected plan slice.",
   }),
   routes: Schema.Array(RoutePlan).annotate({ description: "Resolved application routes." }),
+  pages: Schema.optionalKey(Schema.Array(PagePlan)).annotate({
+    description:
+      "Named pages `lando open` and `lando info` read. They describe no service, so a change to them alone replaces, restarts, and builds nothing. Omitted when the app names none.",
+  }),
   /**
    * Typed per-app networking intent: the per-app bridge plus optional
    * shared cross-app network membership. Populated by the planner; omitted for

@@ -1,16 +1,13 @@
-import {
-  type ResolvedAppTarget,
-  loadUserLandofile,
-  loadUserLandofileAt,
-} from "@lando/engine/landofile/app-resolution";
+import { type ResolvedAppTarget, loadUserLandofile } from "@lando/engine/landofile/app-resolution";
 import { resolveAppliedStateTarget } from "@lando/engine/operations/applied-state-target";
 import {
   type OpenTarget,
   OpenTargetSchema,
+  hiddenPathUrl,
   joinOpenPath,
+  pathHoldsSecret,
   resolveOpenTargets,
 } from "@lando/engine/operations/open-targets";
-import { type AppPage, appPages } from "@lando/engine/operations/pages";
 import { observedAppPlan, requireOwningEngine } from "@lando/engine/providers/app-placement";
 import {
   type HostProxyOpenerError,
@@ -31,8 +28,13 @@ import type {
 } from "@lando/sdk/errors";
 import { HostProxyOpenUrlSchemeError } from "@lando/sdk/errors";
 import { PostOpenUrlEvent, PreOpenUrlEvent } from "@lando/sdk/events";
-import { type AppPlanBase, type AppRef, type StartedService, isPageName } from "@lando/sdk/schema";
-import { REDACTED } from "@lando/sdk/secrets";
+import {
+  type AppPlanBase,
+  type AppRef,
+  type PagePlan,
+  type StartedService,
+  isPageName,
+} from "@lando/sdk/schema";
 import type { ProcessRunner } from "@lando/sdk/services";
 import {
   AppPlanner,
@@ -77,7 +79,7 @@ export const isOpenableScheme = (url: string): boolean => {
 
 export interface OpenAppOptions {
   readonly service?: string;
-  /** A page the Landofile names, or a hostname one of the app's routes serves. */
+  /** A named page of the app, or a hostname one of the app's routes serves. */
   readonly target?: string;
   readonly path?: string;
   readonly all?: boolean;
@@ -126,7 +128,7 @@ export const openForPlan = Effect.fnUntraced(function* (
   plan: AppPlanBase,
   options: OpenAppOptions,
   connections: readonly StartedService[],
-  page?: AppPage,
+  page?: PagePlan,
 ): Effect.fn.Return<OpenAppResult, OpenAppError, ProcessRunner | EventService | RedactionService> {
   const selected = resolveOpenTargets(plan, options, connections);
   if (selected.length === 0)
@@ -199,15 +201,6 @@ const launchOpenTargets = Effect.fnUntraced(function* (
   return { app: plan.name, targets: pages, launch: "opened" as const };
 });
 
-const decodeUrl = (text: string): string =>
-  text.replace(/(?:%[0-9a-f]{2})+/giu, (bytes) => {
-    try {
-      return decodeURIComponent(bytes);
-    } catch {
-      return bytes;
-    }
-  });
-
 /**
  * Keep a known secret in the opened path, from `--path` or a named page, out of the result. A
  * masked link opens nothing, so refuse to print one; a launched browser already has the full URL.
@@ -220,19 +213,13 @@ export const hideSecretPath = Effect.fnUntraced(function* (
   if (path === undefined) return result;
   const redaction = yield* RedactionService;
   const redactor = yield* redaction.forProfile("secrets", { hostEnv: (yield* CliInvocation).env });
-  const redact = redactor.redactKnown ?? redactor.redactString;
-  // The URL parser re-encodes only some characters, and a form writes a space as `+`: spellings the
-  // redactor does not look for.
-  const pages = result.targets.map(({ url }) => url.slice(new URL(url).origin.length));
-  const spellings = [
-    path,
-    ...pages,
-    ...pages.flatMap((page) => [page, page.replaceAll("+", " ")].map(decodeUrl)),
-  ];
-  if (spellings.every((text) => redact(text) === text)) return result;
+  const urls = result.targets.map(({ url }) => url);
+  if (!pathHoldsSecret(redactor, path, urls)) return result;
   if (result.launch !== "opened") return yield* Effect.fail(maskedOpenPath(source));
-  const hidden = ({ url }: OpenTarget) => `${new URL(url).origin}/${REDACTED}`;
-  return { ...result, targets: result.targets.map((target) => ({ ...target, url: hidden(target) })) };
+  return {
+    ...result,
+    targets: result.targets.map((target) => ({ ...target, url: hiddenPathUrl(target.url) })),
+  };
 });
 
 type OpenAppServices =
@@ -255,25 +242,20 @@ export const openApp = Effect.fn("OpenApp.open")(function* (
   const registry = yield* RuntimeProviderRegistry;
 
   const resolved = target ?? (yield* resolveAppliedStateTarget);
-  const named = options.target !== undefined && isPageName(options.target);
-  const { plan: desired, landofile } =
-    resolved === undefined
-      ? yield* Effect.flatMap(loadUserLandofile(landofileService), (landofile) =>
-          AppPlanner.use((planner) => planner.plan(landofile, { purpose: "existing" })).pipe(
-            Effect.map((plan) => ({ plan, landofile })),
-          ),
-        )
-      : {
-          plan: resolved.plan,
-          // An applied plan records no pages, so an edited page opens without a start.
-          landofile: named
-            ? (resolved.landofile ?? (yield* loadUserLandofileAt(landofileService, resolved.root)))
-            : undefined,
-        };
-  const pages = named && landofile !== undefined ? yield* appPages(landofile, desired) : [];
-  const page = pages.find(({ name }) => name === options.target);
-  if (page !== undefined && options.path !== undefined) return yield* Effect.fail(pagePathConflict());
+  const desired =
+    resolved?.plan ??
+    (yield* Effect.flatMap(loadUserLandofile(landofileService), (landofile) =>
+      AppPlanner.use((planner) => planner.plan(landofile, { purpose: "existing" })),
+    ));
   const plan = yield* observedAppPlan(desired);
+  // A container can run this command on the host and edit the Landofile, so a started app's pages
+  // come from its record, never from the file.
+  const pages =
+    options.target === undefined || !isPageName(options.target)
+      ? undefined
+      : { planned: plan.pages ?? [], recorded: resolved?.phase === "applied" || plan !== desired };
+  const page = pages?.planned.find(({ name }) => name === options.target);
+  if (page !== undefined && options.path !== undefined) return yield* Effect.fail(pagePathConflict());
 
   const provider = yield* registry.select(plan);
   yield* requireOwningEngine(provider, "user", [plan]);

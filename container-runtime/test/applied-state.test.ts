@@ -648,7 +648,7 @@ describe("applied plan records", () => {
       layout === "per-app"
         ? Schema.decodeUnknownSync(AppliedPlan)(raw)
         : Schema.decodeUnknownSync(AppliedPlans)(raw)[plan.id];
-    expect(APPLIED_STATE_VERSION).toBe(29);
+    expect(APPLIED_STATE_VERSION).toBe(30);
     expect(decoded).toEqual(Schema.decodeUnknownSync(AppliedAppPlan)(historicalWriterValue));
     expect(decoded).toEqual(record);
   });
@@ -1014,6 +1014,25 @@ test("reads a v24 plan that has no key-value endpoint", () => {
   const migrated = migrateAppliedPlan(Schema.encodeSync(AppliedAppPlan)(source), 24);
   expect(migrated).toEqual(source);
   expect(migrated?.services[ServiceName.make("cache")]).not.toHaveProperty("keyValueEndpoint");
+});
+
+test("reads a v29 plan, from before pages, without any, and round-trips pages in order", () => {
+  const planned = makeAppliedAppPlanFixture({
+    id: AppId.make("before-pages"),
+    provider: ProviderId.make("lando"),
+  });
+  const v29 = migrateAppliedPlan(Schema.encodeSync(AppliedAppPlan)(planned), 29);
+  expect(v29).toEqual(planned);
+  expect(v29).not.toHaveProperty("pages");
+  const v30 = {
+    ...planned,
+    pages: [
+      { name: "zoo", path: "" },
+      { name: "1", path: "a" },
+      { name: "admin", path: "b" },
+    ],
+  };
+  expect(Schema.decodeUnknownSync(AppliedPlan)(Schema.encodeSync(AppliedAppPlan)(v30))).toEqual(v30);
 });
 
 test("reads a v26 plan unchanged and round-trips the scratch-app reason", () => {

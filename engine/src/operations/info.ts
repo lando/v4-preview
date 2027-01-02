@@ -140,12 +140,7 @@ export const infoAppWithObservations = Effect.fn("AppOperation.info")(function* 
     ...(resolvedApplied === undefined ? {} : { resolvedApplied }),
     ...(options?.createConfig === true ? { createConfig: { desired } } : {}),
   });
-  const pages = yield* infoPages(
-    observedPlan,
-    landofile ?? observedTarget?.landofile,
-    observed.result.services,
-    requested,
-  );
+  const pages = yield* infoPages(observedPlan, observed.result.services, requested);
   if (pages.length === 0 && options?.deep !== true) return observed;
   return {
     ...observed,

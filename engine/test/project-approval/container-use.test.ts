@@ -105,6 +105,30 @@ test.each<[string, object | string]>([
   expect(await questionsOf(landofile)).toEqual([]);
 });
 
+test.each([
+  ["a page", { pages: { admin: read } }, "pages.admin"],
+  ["a page's path", { pages: { admin: { service: "web", path: read } } }, "pages.admin.path"],
+  [
+    "a route, which it is treated like",
+    { services: { web: { ...web, endpoints: ["http:80"], routes: [`${read}.lndo.site`] } } },
+    "services.web.routes.0",
+  ],
+])("planning a project whose variable is read in %s asks first", async (_name, landofile, path) => {
+  await Bun.write(
+    join(project, ".lando.yml"),
+    Bun.YAML.stringify({ name: "container-use", services: { web }, ...landofile }, null, 2),
+  );
+  const questions: string[][] = [];
+  const machine = makeMachine(project, {
+    decide: ({ items }) => {
+      questions.push(items.map((item) => `${item.kind} ${itemPath(item)}`));
+      return Effect.succeed(true);
+    },
+  });
+  await machine.start([], { events: false });
+  expect(questions).toEqual([[`environment ${path}`]]);
+});
+
 test.each<[string, object | string, readonly string[]]>([
   ["reads the variable", { ...reading, ...task({ cmd: `echo ${read}` }) }, [variable]],
   ["is given the variable", { ...reading, ...task({ env: { A: read } }) }, [variable]],

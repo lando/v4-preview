@@ -70,7 +70,7 @@ A page is a path, or an object with a `service` and an optional `path`:
 
 Write only the part after the hostname, not a full URL. Names use letters, digits, `-`, and `_`. A name with a dot is always read as a hostname.
 
-Lando reads `pages:` each time you run `lando open`, so a new page works right away. You don't need to run `lando start`.
+After you add or change a page, run `lando start`. When only `pages:` changed, your services keep running: nothing restarts or rebuilds.
 
 If two Landofile layers name the same page, the higher layer's entry replaces the whole entry below it. Put a page only you need in `.lando.local.yml`.
 
@@ -96,7 +96,7 @@ lando open admin --qr
 
 ## Fix a page that doesn't open
 
-If Lando doesn't know the name, the error lists your pages and suggests the closest one. To open a service by its name, use `--service`.
+If Lando doesn't know the name, the error lists your pages and suggests the closest one. If you just added the page, run `lando start` first. To open a service by its name, use `--service`.
 
 If the page's service isn't running, run `lando start`. To find a page that names a service your app doesn't have, lint the Landofile:
 
@@ -148,14 +148,19 @@ You can't combine a page with `--path`, `--service`, or `--all`, because the pag
         <Verify command="lando open admin --service web --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandInputValidationError\"" } }} />
       </Step>
     </Hidden>
-    <Hidden reason="A page added after the start opens without another start, and a page on a service the app lacks is a lint warning">
+    <Hidden reason="A page added after the start opens once the app starts again, and a page on a service the app lacks is a lint warning">
       <Step name="edit-pages">
         <Run command="lando app:config:set pages.docs docs/" />
+        <Verify command="lando open docs --print --format=json" expectExit={1} expect={{ stdout: { regex: "just added this page to your Landofile, run `lando start`" } }} />
+        <Verify command={`lando start --dry-run --jq '[.result.services[].action] | unique | join(",")'`} expect={{ stdout: { not: { regex: "replace|create" } } }} />
+        <Run command="lando start" />
         <Verify command={`lando open docs --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^https://open-demo\\.lndo\\.site(:[0-9]+)?/docs/\\s*$" } }} />
         <Run command={`lando app:config:set pages.named '{{ app.name }}/docs'`} />
+        <Run command="lando start" />
         <Verify command={`lando open named --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^https://open-demo\\.lndo\\.site(:[0-9]+)?/open-demo/docs\\s*$" } }} />
         <Run command="lando app:config:set pages.outbox.service mial" />
         <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "landofile.page") | .severity + " " + .suggestion] | join("|")'`} expect={{ stdout: { regex: "^warning Did you mean \"mail\"\\?" } }} />
+        <Run command="lando start" />
         <Verify command="lando open outbox --print --format=json" expectExit={1} expect={{ stdout: { regex: "service mial[\\s\\S]*pages\\.outbox\\.service" } }} />
         <Verify command="lando app:config:set pages.full https://open-demo.lndo.site/admin --format=json" expectExit={1} expect={{ stdout: { regex: "Use only the part after the hostname" } }} />
       </Step>

@@ -5,6 +5,7 @@ import { FileSyncInfo } from "./file-sync-policy.ts";
 import { AppLifecycleEventName } from "./landofile-events.ts";
 import { StorageScope } from "./mounts.ts";
 import { CheckResult } from "./networking.ts";
+import { PagePlan } from "./pages.ts";
 import { OwnedResourcesCleanupResult } from "./resource-ownership.ts";
 import { ServiceInfo, StartedService } from "./service-info.ts";
 import { ContainerBringDownReceipt, ServiceShutdownObservation } from "./service-shutdown.ts";
@@ -518,17 +519,14 @@ export const InfoAppliedStateIssue = Schema.Union([
 export type InfoAppliedStateIssue = typeof InfoAppliedStateIssue.Type;
 
 export const InfoAppPage = Schema.Struct({
-  name: Schema.String.annotate({ description: "Name `lando open <name>` takes." }),
-  service: Schema.optionalKey(Schema.String).annotate({
-    description: "Service the page names. Omitted when the page follows what `lando open` opens.",
-  }),
-  path: Schema.String.annotate({
-    description: "Path of the page under its URL, as written in the Landofile; empty for the front page.",
-  }),
+  ...PagePlan.fields,
   url: Schema.optionalKey(Schema.String).annotate({
-    description: "URL `lando open <name>` opens now. Omitted when nothing is serving the page.",
+    description:
+      "URL `lando open <name>` opens now. Omitted when nothing is serving the page; a path that holds a known secret is hidden.",
   }),
-}).annotate({ description: "A page named under `pages:` in the Landofile." });
+}).annotate({
+  description: "A named page of the app as it was last started, or as planned before its first start.",
+});
 export type InfoAppPage = typeof InfoAppPage.Type;
 
 export const InfoAppResult = Schema.Struct({
@@ -542,7 +540,7 @@ export const InfoAppResult = Schema.Struct({
   }),
   pages: Schema.optionalKey(Schema.Array(InfoAppPage)).annotate({
     description:
-      "Pages the Landofile names, in the order written. With a service selection, only the pages of those services. Omitted when there are none or the Landofile does not load.",
+      "Named pages recorded by the last start, or planned before the first one, in the order written. With a service selection, only the pages of those services. Omitted when there are none.",
   }),
   agentEnv: Schema.optionalKey(InfoAppAgentEnv).annotate({
     description: "Agent environment forwarding details, when configured.",

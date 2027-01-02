@@ -5,6 +5,7 @@ import {
   routeListenerPreference,
   selectHttpEndpoint,
 } from "@lando/sdk/schema";
+import { REDACTED, type Redactor } from "@lando/sdk/secrets";
 import { Schema } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
 import { effectiveRoutePath } from "./connection-url.ts";
@@ -86,6 +87,31 @@ export const joinOpenPath = (url: string, path: string): string => {
   const { origin, pathname } = new URL(url);
   return new URL(`${origin}${pathname.replace(/\/+$/u, "")}/${path.replace(/^[/\\]+/u, "")}`).href;
 };
+
+const decodeUrl = (text: string): string =>
+  text.replace(/(?:%[0-9a-f]{2})+/giu, (bytes) => {
+    try {
+      return decodeURIComponent(bytes);
+    } catch {
+      return bytes;
+    }
+  });
+
+/**
+ * Whether a page's path holds a known secret, as written or in a URL it was joined into. The URL
+ * parser re-encodes only some characters, and a form writes a space as `+`: spellings the redactor
+ * does not look for.
+ */
+export const pathHoldsSecret = (redactor: Redactor, path: string, urls: readonly string[]): boolean => {
+  const redact = redactor.redactKnown ?? redactor.redactString;
+  const pages = [path, ...urls.map((url) => url.slice(new URL(url).origin.length))];
+  return [...pages, ...pages.flatMap((page) => [page, page.replaceAll("+", " ")].map(decodeUrl))].some(
+    (text) => redact(text) !== text,
+  );
+};
+
+/** A URL to show in place of one whose path holds a known secret. */
+export const hiddenPathUrl = (url: string): string => `${new URL(url).origin}/${REDACTED}`;
 
 const preferHttps = (targets: readonly SelectedOpenTarget[]): readonly SelectedOpenTarget[] => {
   const target = targets.find((target) => target.scheme === "https") ?? targets[0];

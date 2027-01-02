@@ -2072,6 +2072,7 @@
       "PHYSICAL_VOLUME_LOCK_TIER",
       "PUBLIC_ROUTE_FACTS",
       "PageInput",
+      "PagePlan",
       "PanelView",
       "ParsedPendingSite",
       "PerAppBridgePlan",

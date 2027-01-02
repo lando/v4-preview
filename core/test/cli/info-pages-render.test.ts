@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { stripAnsi } from "@lando/renderer/console-layout";
+import { ServiceName } from "@lando/sdk/schema";
 import { renderInfoAppResult } from "../../src/cli/commands/info-render.ts";
 import { decorated, result, service } from "./info-storage-fixtures.ts";
 
@@ -8,7 +9,7 @@ const input = {
   ...result(service("web", undefined)),
   pages: [
     { name: "admin", path: "wp-admin/", url },
-    { name: "mail", service: "mailpit", path: "" },
+    { name: "mail", service: ServiceName.make("mailpit"), path: "" },
   ],
 };
 

@@ -5,8 +5,8 @@ import { invokeOperation } from "@lando/core/cli/operations";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import {
   AbsolutePath,
-  type LandofileShape,
   LoadScopedLandofile,
+  type PagePlan,
   ServiceName,
   appliedPlanRecord,
 } from "@lando/sdk/schema";
@@ -17,11 +17,13 @@ import {
   LandofileService,
   ProcessRunner,
   RouterService,
+  RuntimeCwd,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
 import {
   TestRuntimeProvider,
   makeAppliedAppPlanFixture,
+  makeExecutableAppPlanFixture,
   makeTestRouterService,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
@@ -43,24 +45,27 @@ const routes = [
   route({ hostname: "*.pattern.test", scheme: "https", service: "web" }),
 ];
 
-const pages = {
-  admin: "/wp-admin/",
-  home: "",
-  inbox: { service: ServiceName.make("mail"), path: "messages?view=new#top" },
-  mail: { service: ServiceName.make("mail") },
-  docs: { service: ServiceName.make("docs") },
-  typo: { service: ServiceName.make("mial") },
-} satisfies LandofileShape["pages"];
+const mail = ServiceName.make("mail");
+const pages: readonly PagePlan[] = [
+  { name: "admin", path: "/wp-admin/" },
+  { name: "home", path: "" },
+  { name: "inbox", service: mail, path: "messages?view=new#top" },
+  { name: "mail", service: mail, path: "" },
+  { name: "docs", service: ServiceName.make("docs"), path: "" },
+  { name: "typo", service: ServiceName.make("mial"), path: "" },
+];
 
+/** A started app. Nothing may load its Landofile, which a container can edit. */
 const world = async (
   state: {
-    /** `false` proves the Landofile is never loaded. */
-    readonly pages?: LandofileShape["pages"] | false;
+    readonly pages?: readonly PagePlan[];
+    /** Opened before the app's first start, when only its Landofile names the pages. */
+    readonly unstarted?: boolean;
     readonly stopped?: readonly string[];
   } = {},
 ) => {
   const root = AbsolutePath.make(await realpath(tmpdir()));
-  const plan = { ...makePlan(routes, ["web", "mail"]), root };
+  const plan = { ...makePlan(routes, ["web", "mail"]), root, pages: state.pages ?? pages };
   const inspected: string[] = [];
   const opened: string[] = [];
   const events: unknown[] = [];
@@ -83,11 +88,7 @@ const world = async (
   }));
   const landofile = LoadScopedLandofile.make({
     stage: "load-scoped",
-    document: {
-      name: "myapp",
-      services: {},
-      ...(state.pages === false ? {} : { pages: state.pages ?? pages }),
-    },
+    document: { name: "myapp", services: {} },
     pendingSites: [],
     context: { appRoot: root, env: {} },
   });
@@ -111,12 +112,20 @@ const world = async (
         streamWithExit: () => Stream.die("unused process stream"),
       }),
     ),
-    Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.die("must use the applied plan") })),
+    Layer.succeed(
+      AppPlanner,
+      AppPlanner.of({
+        plan: () =>
+          state.unstarted === true
+            ? Effect.succeed(makeExecutableAppPlanFixture(plan))
+            : Effect.die("must use the applied plan"),
+      }),
+    ),
     Layer.succeed(
       LandofileService,
       LandofileService.of({
         discover:
-          state.pages === false ? Effect.die("must not load the Landofile") : Effect.succeed(landofile),
+          state.unstarted === true ? Effect.succeed(landofile) : Effect.die("must not load the Landofile"),
       }),
     ),
     Layer.succeed(
@@ -148,7 +157,12 @@ const world = async (
     root,
   } as const;
   const open = (options: OpenAppOptions) =>
-    Effect.runPromise(invokeOperation(openApp(options, target)).pipe(Effect.provide(layer)));
+    Effect.runPromise(
+      invokeOperation(openApp(options, state.unstarted === true ? undefined : target)).pipe(
+        Effect.provideService(RuntimeCwd, root),
+        Effect.provide(layer),
+      ),
+    );
   const failure = async (options: OpenAppOptions) => {
     const outcome = await open({ print: true, ...options });
     if (outcome.ok) throw new Error(`expected a refusal, opened ${JSON.stringify(outcome.value.targets)}`);
@@ -182,7 +196,7 @@ describe("lando open <page>", () => {
   });
 
   test("a page wins over a route hostname, and other names still reach routes", async () => {
-    const named = await world({ pages: { intranet: { service: ServiceName.make("mail") } } });
+    const named = await world({ pages: [{ name: "intranet", service: mail, path: "" }] });
     expect(await named.open({ target: "intranet", print: true })).toMatchObject({
       value: { targets: [{ url: "https://mail.test:8443" }] },
     });
@@ -192,13 +206,16 @@ describe("lando open <page>", () => {
     });
   });
 
-  test.each([{}, { service: "web" }, { all: true }, { path: "x" }, { target: "a.pattern.test" }])(
-    "does not load the Landofile for %j",
-    async (options) => {
-      const { open } = await world({ pages: false });
-      expect(await open({ ...options, print: true })).toMatchObject({ ok: true });
-    },
-  );
+  test("before the first start, opens the pages the Landofile plans", async () => {
+    const { open, failure } = await world({ unstarted: true });
+    expect(await open({ target: "inbox", print: true })).toMatchObject({
+      ok: true,
+      value: { targets: [{ url: "https://mail.test:8443/messages?view=new#top" }] },
+    });
+    expect(await failure({ target: "admn" })).not.toMatchObject({
+      remediation: expect.stringContaining("just added"),
+    });
+  });
 
   test("refuses --path beside a page before it contacts the provider", async () => {
     const { failure, inspected } = await world();
@@ -217,17 +234,32 @@ describe("lando open <page>", () => {
     expect(await failure({ target: "admn" })).toMatchObject({
       _tag: "OpenTargetUnresolvedError",
       message: expect.stringMatching(/Pages: admin, home, inbox, mail, docs, typo\./u),
-      remediation: expect.stringContaining('Did you mean "admin"?'),
+      remediation: expect.stringMatching(/Did you mean "admin"\?.*just added this page.*`lando start`/u),
     });
   });
 
-  test.each([{}, { other: "x" }])("a service name points to --service with pages %j", async (pages) => {
-    const { failure } = await world({ pages });
-    expect(await failure({ target: "web" })).toMatchObject({
+  test.each([
+    ["admin", true],
+    ["nope.test", false],
+  ])("an app with no pages: %s mentions a page just added: %j", async (target, hinted) => {
+    const error = await (await world({ pages: [] })).failure({ target });
+    expect(error).toMatchObject({
       _tag: "OpenTargetUnresolvedError",
-      remediation: expect.stringContaining("lando open --service web"),
+      message: expect.stringMatching(/^No route of myapp matches/u),
     });
+    expect(JSON.stringify(error).includes("just added this page")).toBe(hinted);
   });
+
+  test.each([[[]], [[{ name: "other", path: "x" }]]])(
+    "a service name points to --service with pages %j",
+    async (pages) => {
+      const { failure } = await world({ pages });
+      expect(await failure({ target: "web" })).toMatchObject({
+        _tag: "OpenTargetUnresolvedError",
+        remediation: expect.stringContaining("lando open --service web"),
+      });
+    },
+  );
 
   test("a name every object has is not a page", async () => {
     const { failure } = await world();
@@ -258,7 +290,7 @@ describe("lando open <page>", () => {
   });
 
   const settle = async (options: OpenAppOptions, login: string, secret: string) => {
-    const { layer, target } = await world({ pages: { login } });
+    const { layer, target } = await world({ pages: [{ name: "login", path: login }] });
     const redaction = makeRedactionService();
     return Effect.runPromise(
       redaction

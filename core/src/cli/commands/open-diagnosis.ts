@@ -5,10 +5,10 @@ import {
   browserRewrite,
   resolveOpenTargets,
 } from "@lando/engine/operations/open-targets";
-import type { AppPage } from "@lando/engine/operations/pages";
 import { OpenTargetUnresolvedError } from "@lando/sdk/errors";
 import {
   type AppPlanBase,
+  type PagePlan,
   type RoutePlan,
   type StartedService,
   isWildcardHostname,
@@ -26,7 +26,7 @@ export const diagnoseUnresolvedOpenTarget = (
   plan: AppPlanBase,
   options: OpenTargetSelection,
   connections: readonly StartedService[],
-  page?: AppPage,
+  page?: PagePlan,
 ): OpenTargetUnresolvedError => {
   const services = knownServices(plan);
   const known = knownServicesText(services);
@@ -88,9 +88,16 @@ export const diagnoseUnresolvedOpenTarget = (
   });
 };
 
+/** The pages a target could have named. */
+export interface NamedPages {
+  readonly planned: readonly PagePlan[];
+  /** They come from the record of the last start, which an edited Landofile has not reached yet. */
+  readonly recorded: boolean;
+}
+
 type HostnameResolutionFailure =
   | { readonly kind: "disabled" }
-  | { readonly kind: "unmatched"; readonly pages: readonly AppPage[] }
+  | { readonly kind: "unmatched"; readonly pages?: NamedPages }
   | { readonly kind: "unpublished"; readonly routes: readonly RoutePlan[] }
   | { readonly kind: "inactive"; readonly route: RoutePlan }
   | { readonly kind: "ambiguous"; readonly url: string; readonly routes: ReadonlyMap<string, string> };
@@ -117,16 +124,20 @@ export const diagnoseUnresolvedHostname = (
       const serviceHint = services.includes(hostname)
         ? ` To open that service, run \`lando open --service ${hostname}\`.`
         : "";
-      const pages = failure.pages.map(({ name }) => name);
+      const startHint =
+        failure.pages?.recorded === true
+          ? " If you just added this page to your Landofile, run `lando start`."
+          : "";
+      const pages = (failure.pages?.planned ?? []).map(({ name }) => name);
       const guess = suggestionForUnknownKey(hostname, pages);
       if (pages.length > 0)
         return error(
           `No page or route of ${plan.name} matches ${hostname}. Pages: ${pages.join(", ")}. Declared route hostnames: ${routeHostnames(plan.routes)}. ${known}`,
-          `${guess === undefined ? "" : `${guess} `}Pass one of those page names, or a hostname one of those routes matches.${serviceHint}`,
+          `${guess === undefined ? "" : `${guess} `}Pass one of those page names, or a hostname one of those routes matches.${startHint}${serviceHint}`,
         );
       return error(
         `No route of ${plan.name} matches ${hostname}. Declared route hostnames: ${routeHostnames(plan.routes)}. ${known}`,
-        `Pass a hostname one of those routes matches, or add a route for it and run \`lando start\`.${serviceHint}`,
+        `Pass a hostname one of those routes matches, or add a route for it and run \`lando start\`.${startHint}${serviceHint}`,
       );
     }
     case "unpublished":
