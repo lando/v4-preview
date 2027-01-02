@@ -1,9 +1,9 @@
 {
-  "version": "29.3.1",
-  "url": "https://download.docker.com/win/static/stable/x86_64/docker-29.3.1.zip",
-  "sha256": "9de0daaed958062d2005e2766c856a6671dd95e6202e1ac801c569e22dff7edf",
-  "sizeBytes": 46344787,
+  "version": "29.10.2",
+  "url": "https://download.docker.com/win/static/stable/x86_64/docker-29.10.2.zip",
+  "sha256": "3438bfa948dbdc580c02d2f8679589a3ff18876192ee5ec999275b27a67b54bf",
+  "sizeBytes": 54092216,
   "member": "docker/docker.exe",
-  "executableSha256": "ae4b16d8f152c03db73a9c9e33f89874ec640bfe2128dbd776a172059c94280d",
-  "executableSizeBytes": 42072064
+  "executableSha256": "d58d66ec686881d41e15250569eb7054b108477d0be4fe9dbe7db6b3d17d1eaa",
+  "executableSizeBytes": 35408384
 }
