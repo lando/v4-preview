@@ -1,10 +1,11 @@
 import { expect, spyOn, test } from "bun:test";
+import type { BigIntStats } from "node:fs";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { walkPrivateAncestry } from "@lando/paths/private-write";
 import { Effect } from "effect";
-import { publishPrivateCopy } from "../src/publish-index.ts";
+import { publishPrivateCopy } from "../src/atomic.ts";
 
 const linux = test.skipIf(process.platform !== "linux");
 const data = "private bytes\n";
@@ -32,30 +33,63 @@ const fixture = async (
   }
 };
 
-linux("returns the installed identity only under qualified private ancestors", async () => {
-  await fixture(async (input, parent) => {
-    const { origin, bytes, sha256 } = await Effect.runPromise(publishPrivateCopy(input));
+const observeAnonymous = (observe: (handle: fs.FileHandle) => Promise<void>) => {
+  const open = fs.open;
+  return spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+    const handle = await open(...args);
+    if (String(args[0]).startsWith("/proc/self/fd/") && args[2] === 0o600) await observe(handle);
+    return handle;
+  });
+};
+
+linux("publishes a fresh copy without replacing an existing file", async () => {
+  await fixture(async (input) => {
+    const { bytes, sha256 } = await Effect.runPromise(publishPrivateCopy(input));
     expect({ bytes, sha256 }).toEqual({ bytes: input.bytes, sha256: input.sha256 });
     expect(await fs.readFile(input.output, "utf8")).toBe(data);
     const installed = await fs.lstat(input.output, { bigint: true });
-    const directory = await fs.lstat(parent, { bigint: true });
     expect(installed.nlink).toBe(1n);
     expect(installed.ino).not.toBe((await fs.lstat(input.source, { bigint: true })).ino);
+    const refused = await Effect.runPromise(Effect.flip(publishPrivateCopy(input)));
+    expect(refused).toMatchObject({ reason: "exists" });
+    expect((await fs.lstat(input.output, { bigint: true })).ino).toBe(installed.ino);
+  });
+});
+
+linux("links the anonymous inode and requires trusted origin on hosted Linux", async () => {
+  await fixture(async (input, parent) => {
     const ancestry = await walkPrivateAncestry(parent, { user: process.getuid?.() ?? -1, lstat: fs.lstat });
-    if (ancestry.status === "complete") {
+    // Local containers can have a foreign-owned root. Hosted Linux must exercise the positive case.
+    if (process.env.RUNNER_ENVIRONMENT === "github-hosted")
+      expect(ancestry).toMatchObject({ status: "complete", path: parent });
+    const directory = await fs.lstat(parent, { bigint: true });
+    let anonymous: BigIntStats | undefined;
+    const spy = observeAnonymous(async (handle) => {
+      anonymous = await handle.stat({ bigint: true });
+    });
+    try {
+      const { origin } = await Effect.runPromise(publishPrivateCopy(input));
+      const installed = await fs.lstat(input.output, { bigint: true });
+      expect(anonymous?.nlink).toBe(0n);
+      expect(anonymous?.dev).toBe(installed.dev);
+      expect(anonymous?.ino).toBe(installed.ino);
+      expect(installed.nlink).toBe(1n);
+      if (ancestry.status !== "complete") {
+        expect(origin).toBeUndefined();
+        return;
+      }
       expect(origin).toEqual({
         output: input.output,
         parent: { dev: directory.dev, ino: directory.ino },
         dev: installed.dev,
         ino: installed.ino,
         ctimeNs: installed.ctimeNs,
-        bytes,
-        sha256,
+        bytes: input.bytes,
+        sha256: input.sha256,
       });
-    } else expect(origin).toBeUndefined();
-    const refused = await Effect.runPromise(Effect.flip(publishPrivateCopy(input)));
-    expect(refused).toMatchObject({ reason: "exists" });
-    expect((await fs.lstat(input.output, { bigint: true })).ino).toBe(installed.ino);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 
@@ -137,17 +171,12 @@ test.skipIf(process.platform === "linux")(
 
 linux("a failed staging sync leaves no linked destination", async () => {
   await fixture(async (input, parent) => {
-    const open = fs.open;
     let failed = false;
-    const spy = spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
-      const handle = await open(...args);
-      if (String(args[0]).startsWith("/proc/self/fd/") && args[2] === 0o600) {
-        handle.sync = async () => {
-          failed = true;
-          throw new Error("injected sync failure");
-        };
-      }
-      return handle;
+    const spy = observeAnonymous(async (handle) => {
+      handle.sync = async () => {
+        failed = true;
+        throw new Error("injected sync failure");
+      };
     });
     try {
       const failure = await Effect.runPromise(Effect.flip(publishPrivateCopy(input)));
