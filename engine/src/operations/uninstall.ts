@@ -44,7 +44,7 @@ import { refuseRelocatedManagedStorage } from "../install/relocated-storage-refu
 import { type HostMaintainersTeardown, HostMaintenanceRegistry } from "../runtime/host-maintenance";
 import type { ManagedProviderMachineClassification } from "../runtime/managed-provider-machine";
 import { CORE_VERSION } from "../version.ts";
-import { type ElevateCapability, conflictResultStep } from "./uninstall-contributions";
+import { type ElevateCapability, conflictResultStep, independentUndoStepId } from "./uninstall-contributions";
 import { executeUninstall, undoRedactor } from "./uninstall-execution";
 import { defaultTeardownHostProxySessions } from "./uninstall-execution-defaults";
 import {
@@ -148,7 +148,7 @@ export interface UninstallOptions {
     userCacheRoot: string,
   ) => Promise<string> | Promise<void>;
   readonly reportFallbackDir?: string;
-  /** Recorded host changes whose `separate` undo should run; `all` names every one. */
+  /** Host changes whose `separate` undo should run; `all` names every one. */
   readonly undo?: ReadonlyArray<string>;
   /** Test override; production reads the receipts under the user data root. */
   readonly hostChangeReceipts?: HostChangeReceiptStore;
@@ -304,15 +304,8 @@ const runUninstall = Effect.fn("AppOperation.uninstall")(function* (
     options.purge === true ? "purge" : options.keepData === true ? "keep-data" : undefined;
   const mode = requestedMode ?? "keep-data";
   const platform = normalizeHostPlatform();
-  const receiptStore =
-    options.hostChangeReceipts ??
-    makeHostChangeReceiptStore(
-      makeStateStore({
-        privateFileAccess,
-        roots: paths.roots,
-        writer: CORE_VERSION,
-      }),
-    );
+  const stateStore = makeStateStore({ privateFileAccess, roots: paths.roots, writer: CORE_VERSION });
+  const receiptStore = options.hostChangeReceipts ?? makeHostChangeReceiptStore(stateStore);
   // Every check that can refuse runs before anything changes. Unreadable receipts degrade the
   // plan to no recorded undo; they never stop the uninstall that would remove them.
   const listed = yield* Effect.result(receiptStore.list);
@@ -323,7 +316,14 @@ const runUninstall = Effect.fn("AppOperation.uninstall")(function* (
         reason: undoRedactor.redactString(listed.failure.message),
       }
     : undefined;
-  yield* validateUndoSelection(receipts, options.undo ?? [], mode, unreadableReceipts);
+  const registry = Option.getOrUndefined(hostMaintenanceRegistry);
+  yield* validateUndoSelection(receipts, options.undo ?? [], mode, {
+    independentIds:
+      registry?.maintainers.flatMap(({ pluginId, uninstall }) =>
+        (uninstall?.undoSteps ?? []).map((id) => independentUndoStepId(pluginId, id)),
+      ) ?? [],
+    ...(unreadableReceipts === undefined ? {} : { unreadable: unreadableReceipts }),
+  });
   const forgetEngines = options.forgetEngines ?? [];
   if (forgetEngines.length > 0 && mode !== "purge")
     // The engine list is unknown until the plan is built, but `--forget-engine` without `--purge`
@@ -332,6 +332,7 @@ const runUninstall = Effect.fn("AppOperation.uninstall")(function* (
   if (!dryRun && yes && mode === "purge" && process.platform === "linux")
     yield* refuseRelocatedManagedStorage(paths);
 
+  const maintenance = { platform, receipts, state: { paths, privateFileAccess, stateStore } };
   if (!dryRun && yes) {
     return yield* Effect.scoped(
       Effect.gen(function* () {
@@ -339,9 +340,8 @@ const runUninstall = Effect.fn("AppOperation.uninstall")(function* (
           buildUninstallPlanWithContributions(
             resolvedOptions,
             mode,
-            platform,
+            maintenance,
             hostMaintenanceRegistry,
-            receipts,
             unreadableReceipts,
           ).catch((cause: unknown) => {
             if (cause instanceof UninstallContributionConflictError) return undefined;
@@ -365,7 +365,7 @@ const runUninstall = Effect.fn("AppOperation.uninstall")(function* (
         return yield* Effect.promise(
           (signal) =>
             (pending = executeUninstall(resolvedOptions, mode, hostMaintenanceRegistry, sessionElevate, {
-              receipts,
+              maintenance,
               receiptStore,
               signal,
               ...(lock === undefined ? {} : { lock }),
@@ -392,9 +392,8 @@ const runUninstall = Effect.fn("AppOperation.uninstall")(function* (
       buildUninstallPlanWithContributions(
         resolvedOptions,
         mode,
-        platform,
+        maintenance,
         hostMaintenanceRegistry,
-        receipts,
         unreadableReceipts,
       ),
     );

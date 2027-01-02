@@ -11,7 +11,8 @@
  * the change is a shared package Lando never removes) is a manual step with what the receipt says.
  * Receipts that cannot be read (a corrupt file, a newer format, no permission) never stop an
  * uninstall: it runs without any recorded undo, says so in a manual step naming the file and the
- * error, refuses `--undo` with that reason, and `--purge` still removes the file with the data root.
+ * error, and `--purge` still removes the file with the data root. Explicit independently declared
+ * undo ids still work. `all` needs readable receipts because it promises to select every undo.
  */
 import {
   UninstallUndoNeedsPurgeError,
@@ -23,7 +24,7 @@ import { Effect } from "effect";
 
 import type { UninstallMode, UninstallPlanStep } from "./uninstall.ts";
 
-/** `--undo all` selects every recorded change that has undo steps. */
+/** `--undo all` selects every supported undo, recorded or independently planned. */
 const UNDO_ALL = "all";
 
 /** The receipts file and why it could not be read, already redacted. */
@@ -47,14 +48,16 @@ export const unreadableReceiptsStep = ({ file, reason }: UnreadableReceipts): Un
 const undoable = (receipt: HostChangeReceipt) => receipt.undo._tag === "steps";
 
 /**
- * Fail before any work when `--undo` comes without `--purge`, or names a change Lando has no undo
- * steps for.
+ * Refuse `--undo` without `--purge`, or an id without an undoable receipt or static declaration.
  */
 export const validateUndoSelection = (
   receipts: ReadonlyArray<HostChangeReceipt>,
   undo: ReadonlyArray<string>,
   mode: UninstallMode,
-  unreadable?: UnreadableReceipts,
+  contributed: {
+    readonly independentIds?: ReadonlyArray<string>;
+    readonly unreadable?: UnreadableReceipts;
+  } = {},
 ): Effect.Effect<
   void,
   UninstallUndoNeedsPurgeError | UninstallUndoUnavailableError | UninstallUndoUnknownError
@@ -63,31 +66,33 @@ export const validateUndoSelection = (
     return Effect.fail(
       new UninstallUndoNeedsPurgeError({
         message:
-          "`--undo` undoes recorded host changes only together with `--purge`; `--keep-data` leaves every one in place.",
+          "`--undo` undoes host changes only together with `--purge`; `--keep-data` leaves them in place.",
         remediation: `Rerun with \`--purge ${undo.map((id) => `--undo ${id}`).join(" ")}\` to undo them, or without \`--undo\` to keep them.`,
         undo,
       }),
     );
   }
-  if (undo.length > 0 && unreadable !== undefined) {
+  const { independentIds = [], unreadable } = contributed;
+  if (unreadable !== undefined && undo.some((id) => id === UNDO_ALL || !independentIds.includes(id))) {
+    const flags = independentIds.map((id) => `\`--undo ${id}\``).join(" or ");
+    const alternative = flags === "" ? "" : `, or with only ${flags}, which doesn't need that record`;
     return Effect.fail(
       new UninstallUndoUnavailableError({
         message: `Lando could not read ${unreadable.file}, its record of the host changes setup made (${unreadable.reason}), so it can undo none of them.`,
-        remediation:
-          "Rerun without `--undo`; the plan still runs, and `--purge` removes the unreadable record with the data root. Undo the host changes you no longer want with your system's own tools.",
+        remediation: `Rerun without \`--undo\`${alternative}. \`--purge\` removes the unreadable record with the data root. Undo the other host changes you no longer want with your system's own tools.`,
         file: unreadable.file,
       }),
     );
   }
-  const known = receipts.filter(undoable).map(({ id }) => String(id));
+  const known = [...new Set([...receipts.filter(undoable).map(({ id }) => String(id)), ...independentIds])];
   const unknown = undo.filter((id) => id !== UNDO_ALL && !known.includes(id));
   if (unknown.length === 0) return Effect.void;
   return Effect.fail(
     new UninstallUndoUnknownError({
-      message: `Lando has no recorded host change it can undo named ${unknown.map((id) => `\`${id}\``).join(", ")}.`,
+      message: `Lando found no undo for ${unknown.map((id) => `\`${id}\``).join(", ")}.`,
       remediation:
         known.length === 0
-          ? "Run `lando uninstall` without `--undo`; Lando recorded no host change it can undo."
+          ? "Run `lando uninstall` without `--undo`; no undo is available."
           : `Name one of ${known.map((id) => `\`${id}\``).join(", ")}, or \`--undo all\`.`,
       unknown,
       known,
@@ -105,31 +110,42 @@ const commandsText = (steps: ReadonlyArray<HostChangeStep>): string =>
   steps.map((step) => `\`${commandText(step)}\``).join(", then ");
 
 /**
- * A maintainer's owned step that declares a change runs under `--purge` only when its consent
- * allows; a `separate` undo `--undo` did not name becomes manual and prints its commands.
+ * A maintainer's owned step that needs separate consent becomes manual unless `--undo` names it,
+ * even if the maintainer could not declare any commands.
  */
 export const gateContributedUndo = (
   step: HostUninstallStep,
   undo: ReadonlyArray<string>,
+  independentId?: string,
 ): HostUninstallStep => {
   const { change } = step;
-  if (change === undefined || step.status !== "owned" || change.consent === "standard") return step;
-  const id = String(step.receiptId ?? change.id);
-  if (change.consent === "separate" && (undo.includes(UNDO_ALL) || undo.includes(id))) {
-    return { ...step, detail: `${step.detail} \`--undo\` named \`${id}\`.` };
+  const id = step.receiptId ?? independentId ?? change?.id;
+  if (independentId === undefined && (change === undefined || change.consent === "standard")) return step;
+  if (id === undefined || step.status !== "owned") return step;
+  if (change?.consent !== "interactive-only" && (undo.includes(UNDO_ALL) || undo.includes(id))) {
+    return independentId === undefined
+      ? { ...step, detail: `${step.detail} \`--undo\` named \`${id}\`.` }
+      : step;
   }
+  const manual = independentId === undefined ? undefined : change?.manual;
+  const instructions =
+    change === undefined
+      ? "to attempt this undo."
+      : manual === undefined
+        ? `to let Lando undo it, or run ${commandsText(change.steps)}.`
+        : `to attempt this undo. To undo it yourself: ${manual}`;
   return {
     ...step,
     status: "manual",
-    detail: `${step.detail} Rerun with \`--purge --undo ${id}\` to let Lando undo it, or run ${commandsText(change.steps)}. Another Lando install or your own tools may still rely on it.`,
+    detail: `${step.detail} Rerun with \`--purge --undo ${id}\` ${instructions} Another Lando install or your own tools may still rely on it.`,
   };
 };
 
 /** What `--keep-data` says about a step it leaves in place. */
-export const keepDataDetail = (step: Pick<HostUninstallStep, "receiptId">): string =>
-  step.receiptId === undefined
+export const keepDataDetail = (id: string | undefined): string =>
+  id === undefined
     ? "Preserved by --keep-data; rerun with --purge to remove this host-maintained resource."
-    : `Preserved by --keep-data; rerun with \`--purge --undo ${step.receiptId}\` to undo it.`;
+    : `Preserved by --keep-data; rerun with \`--purge --undo ${id}\` to undo it.`;
 
 /** Whether running `step` needs the uninstall's administrator session. */
 export const stepNeedsPrivilege = (step: Pick<HostUninstallStep, "change">): boolean =>

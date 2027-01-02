@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { chmod, cp, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { HostUninstallInput } from "@lando/sdk/plugins";
 import type { ProcessResult } from "@lando/sdk/services";
 import { TEST_CERTIFICATES } from "@lando/sdk/test";
 import { Effect } from "effect";
@@ -39,6 +40,7 @@ const checked = async (result: Promise<ProcessResult>): Promise<string> => {
 const ROOT = TEST_CERTIFICATES.rootA;
 const LABEL = "independent oracle";
 const QUOTED_LABEL = "Owner's dev CA";
+const SETUP_LABEL = "mkcert development CA 4096";
 const CASES = [
   { name: "trusted", legacy: "C,,", listed: "C,,", state: "trusted", reason: undefined },
   { name: "distrusted", legacy: "p,,", listed: "p,,", state: "untrusted", reason: "not-trusted-for-tls" },
@@ -76,8 +78,12 @@ const CASES = [
 const removePrintedEntry = async (exec: Exec, home: string, caroot: string) => {
   const maintainer = makeLocalCaHostMaintainer({ env: { HOME: home, CAROOT: caroot, PATH: "" } });
   const plan = await Effect.runPromise(
-    maintainer.uninstall?.plan({ platform: "linux", userDataRoot: caroot, receipts: [] }) ??
-      Effect.die("no uninstall"),
+    maintainer.uninstall?.plan({
+      platform: "linux",
+      userDataRoot: caroot,
+      receipts: [],
+      stateStore: browserTrustState(home),
+    }) ?? Effect.die("no uninstall"),
   );
   const command = plan
     .flatMap(({ detail }) => detail?.split("`") ?? [])
@@ -88,7 +94,7 @@ const removePrintedEntry = async (exec: Exec, home: string, caroot: string) => {
 };
 
 test.skipIf(socket === undefined || process.platform !== "linux")(
-  "reads and repairs real NSS stores across Debian 12, Ubuntu 24.04 and Ubuntu 26.04",
+  "reads, repairs and uninstalls owned trust in real NSS stores across Debian 12, Ubuntu 24.04 and Ubuntu 26.04",
   async () => {
     if (socket === undefined || !existsSync(socket))
       throw new Error("An answering Docker socket is required");
@@ -106,6 +112,7 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
       const uid = process.getuid?.() ?? 0;
       const gid = process.getgid?.() ?? 0;
       const shared = join(root, "shared");
+      const sharedState = browserTrustState(shared);
       for (const image of ["ubuntu:26.04", "debian:12", "ubuntu:24.04"]) {
         const name = `lando-nss-${crypto.randomUUID()}`;
         await checked(
@@ -123,11 +130,14 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
               "apt-get -qq update && apt-get -qq install -y --no-install-recommends libnss3-tools",
             ]),
           );
-          const exec: Exec = (args) =>
-            docker(["exec", "--user", `${uid}:${gid}`, "-e", "NSS_TRUST_TYPE=NSS", name, ...args]);
+          const native: Exec = (args) => docker(["exec", "--user", `${uid}:${gid}`, name, ...args]);
+          const exec: Exec = (args) => native(["env", "NSS_TRUST_TYPE=NSS", ...args]);
           const tty: Exec = (args) =>
             docker(["exec", "-t", "--user", `${uid}:${gid}`, "-e", "NSS_TRUST_TYPE=NSS", name, ...args]);
           const list = (dir: string) => checked(exec(["certutil", "-L", "-d", `sql:${dir}`]));
+          // Listing alone can miss a trust record that still verifies the certificate chain.
+          const chain = async (dir: string) =>
+            (await exec(["vfychain", "-d", `sql:${dir}`, "-u", "1", "-a", leaf, "-a", pem])).stderr;
           const trustFor = (home: string, path = "", stateStore = browserTrustState(home)) =>
             makeNssTrust({
               processRunner: containerWriter(tty, root),
@@ -138,6 +148,41 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
           const install = async (home: string, trust = trustFor(home, bin)) => {
             const before = await Effect.runPromise(trust.inspect(ROOT));
             return Effect.runPromise(trust.install(root, ROOT, before));
+          };
+          const removeOwnedEntry = async (home: string, stateStore: HostUninstallInput["stateStore"]) => {
+            const dir = join(home, ".pki", "nssdb");
+            expect(await list(dir)).toMatch(/mkcert development CA 4096\s+C,,/u);
+            expect(await chain(dir)).toContain("Chain is good!");
+            const input: HostUninstallInput = {
+              platform: "linux",
+              userDataRoot: root,
+              receipts: [],
+              stateStore,
+            };
+            const { uninstall } = makeLocalCaHostMaintainer({ env: { HOME: home, CAROOT: root, PATH: bin } });
+            if (uninstall === undefined) throw new Error("No local CA uninstall contribution");
+            const steps = await Effect.runPromise(uninstall.plan(input));
+            const step = steps.find(({ id }) => id === "trust-browsers");
+            if (step?.status !== "owned" || step.change === undefined)
+              throw new Error(`No owned browser trust removal for ${image}: ${JSON.stringify(step)}`);
+            const { steps: declared } = step.change;
+            const outcome = await Effect.runPromise(
+              uninstall.execute({
+                ...input,
+                step,
+                run: {
+                  run: (id) => {
+                    const command = declared.find((candidate) => candidate.id === id);
+                    return command === undefined
+                      ? Effect.die(`Undeclared browser trust step: ${id}`)
+                      : Effect.promise(() => native(command.argv));
+                  },
+                },
+              }),
+            );
+            expect(outcome, image).toMatchObject({ outcome: "completed" });
+            expect(await list(dir)).not.toContain(SETUP_LABEL);
+            expect(await chain(dir)).toContain("Chain is bad!");
           };
           for (const entry of CASES) {
             if ("modern" in entry && image !== "ubuntu:26.04") continue;
@@ -156,21 +201,7 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
             );
             if ("modern" in entry) {
               await checked(
-                exec([
-                  "env",
-                  "-u",
-                  "NSS_TRUST_TYPE",
-                  "certutil",
-                  "-A",
-                  "-d",
-                  `sql:${dir}`,
-                  "-n",
-                  label,
-                  "-t",
-                  entry.modern,
-                  "-i",
-                  pem,
-                ]),
+                native(["certutil", "-A", "-d", `sql:${dir}`, "-n", label, "-t", entry.modern, "-i", pem]),
               );
             }
             if ("legacy" in entry) {
@@ -246,22 +277,29 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
               expect(await list(dir)).not.toContain(QUOTED_LABEL);
             }
             if (entry.name === "both" || entry.name === "modern-only") {
-              // `certutil -L` stops listing the CA even while a leftover trust record still works.
-              const chain = async () =>
-                (await exec(["vfychain", "-d", `sql:${dir}`, "-u", "1", "-a", leaf, "-a", pem])).stderr;
-              expect(await chain(), entry.name).toContain("Chain is good!");
+              expect(await chain(dir), entry.name).toContain("Chain is good!");
               await removePrintedEntry(exec, home, root);
-              expect(await chain(), entry.name).toContain("Chain is bad!");
+              expect(await chain(dir), entry.name).toContain("Chain is bad!");
+            }
+            if (entry.name === "absent" && image === "ubuntu:26.04") {
+              const stateStore = browserTrustState(home);
+              const [after] = await install(home, trustFor(home, bin, stateStore));
+              expect(after).toMatchObject({ changed: true, status: { state: "trusted" } });
+              await checked(
+                native(["certutil", "-A", "-d", `sql:${dir}`, "-n", SETUP_LABEL, "-t", "C,,", "-i", pem]),
+              );
+              await removeOwnedEntry(home, stateStore);
             }
           }
           const sharedDb = join(shared, ".pki", "nssdb");
           if (image === "ubuntu:26.04") {
             await mkdir(sharedDb, { recursive: true });
             await checked(exec(["certutil", "-N", "-d", `sql:${sharedDb}`, "--empty-password"]));
-            const [after] = await install(shared);
+            const [after] = await install(shared, trustFor(shared, bin, sharedState));
             expect(after).toMatchObject({ changed: true, status: { state: "trusted" } });
           }
           expect(await list(sharedDb)).toMatch(/mkcert development CA 4096\s+C,,/u);
+          if (image === "ubuntu:24.04") await removeOwnedEntry(shared, sharedState);
         } finally {
           await checked(docker(["stop", name]));
         }

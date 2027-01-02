@@ -404,30 +404,32 @@ const verifyExistingPluginStateContainment = async (
 };
 
 /**
- * Resolve one plugin's durable-state root beneath `<userDataRoot>/plugin-state/`
- * and migrate a pre-upgrade state-only legacy directory on first access.
+ * Verify a plugin's durable-state root. Only write access migrates its legacy directory.
  */
 export const preparePluginStateRoot = (
   paths: Pick<LandoPaths, "roots" | "pluginsDir" | "pluginStateDir">,
   pluginId: string,
+  access: "read" | "write" = "write",
 ): Effect.Effect<AbsolutePath, StateStoreError> =>
   Effect.fromResult(resolvePluginStateRoot(paths, pluginId)).pipe(
     Effect.tap(() =>
       Effect.tryPromise({
         try: async () => {
           await verifyExistingPluginStateContainment(paths, pluginId);
-          return migrateLegacyPluginState(paths, pluginId);
+          if (access === "write") await migrateLegacyPluginState(paths, pluginId);
         },
         catch: (cause) =>
           new StateStoreError({
             reason: cause instanceof StatePathEscape ? "path" : "io",
-            operation: "migrate-legacy-plugin-state",
+            operation: access === "read" ? "read-plugin-state-root" : "migrate-legacy-plugin-state",
             path: cause instanceof StatePathEscape ? cause.path : resolve(paths.pluginsDir, pluginId),
             cause,
             message:
               cause instanceof StatePathEscape && cause.detail !== undefined
                 ? cause.detail
-                : `Failed to migrate legacy plugin state for ${pluginId}.`,
+                : access === "read"
+                  ? `Failed to read plugin state for ${pluginId}.`
+                  : `Failed to migrate legacy plugin state for ${pluginId}.`,
             remediation:
               cause instanceof StatePathEscape
                 ? `Replace any symlink under ${resolve(paths.roots.userDataRoot, PLUGIN_STATE_DIR_NAME)} or ${paths.pluginsDir} with a real directory, then retry.`

@@ -251,7 +251,7 @@ If a browser still warns after setup, check these:
 - **You distrusted the CA in the browser.** Setup never overrides a CA you've distrusted in the browser's certificate settings. Change that setting in the browser if you want the CA trusted again.
 - **The browser protects its certificate store with a primary password.** If setup can't update it, unlock the store in the browser and import the `rootCA.pem` file at the path setup reports. Trust it to identify websites.
 
-When removing the CA, `lando uninstall --dry-run` lists removal commands only for browser databases where it finds the CA. See [Remove the local CA](../setup/uninstall-and-purge.mdx#remove-the-local-ca).
+Uninstall leaves the CA in your browsers unless you ask. `lando uninstall --purge --undo ca-mkcert:trust-browsers --yes` removes the entries Lando recorded adding. For other databases where it finds the current CA, `lando uninstall --dry-run` shows how to remove it. See [Remove the CA from Linux browsers](../setup/uninstall-and-purge.mdx#remove-the-ca-from-linux-browsers).
 
 ## Verify
 

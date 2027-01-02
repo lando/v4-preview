@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-
-import type { HostUninstallInput } from "@lando/sdk/plugins";
+import { makePluginStateStore } from "@lando/engine/plugins/context-state";
+import { makeTestStateStore } from "@lando/engine/testing/state-store";
+import type { HostUninstallInput, PluginStateStore } from "@lando/sdk/plugins";
 import {
+  AbsolutePath,
   HostChangeId,
   type HostChangeReceipt,
   type HostPlatform,
@@ -10,7 +12,6 @@ import {
 } from "@lando/sdk/schema";
 import type { HostChangeStepRunner } from "@lando/sdk/services";
 import { Effect } from "effect";
-
 import { lingerFlagPath, makeProviderHostMaintainer } from "../src/host-maintainer.ts";
 import {
   DELEGATE_CONF_CONTENT,
@@ -18,8 +19,11 @@ import {
   delegationChange,
   lingerChange,
 } from "../src/user-manager-changes.ts";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const digest = createHash("sha256").update(DELEGATE_CONF_CONTENT).digest("hex");
+const stateStore = (): PluginStateStore =>
+  makePluginStateStore(makeTestStateStore().service, AbsolutePath.make("/lando"), ownerOnlyFileAccess);
 
 /** The receipt setup's applier records for a change: its details, the apply facts, and its undo. */
 const recorded = (
@@ -90,7 +94,12 @@ const plan = (
   receipts: ReadonlyArray<HostChangeReceipt>,
   platform: HostPlatform = "linux",
 ) => {
-  const input: HostUninstallInput = { platform, userDataRoot: "/lando", receipts };
+  const input: HostUninstallInput = {
+    platform,
+    userDataRoot: "/lando",
+    receipts,
+    stateStore: stateStore(),
+  };
   return Effect.runPromise(maintainer.uninstall?.plan(input) ?? Effect.succeed([]));
 };
 
@@ -117,6 +126,7 @@ const execute = (
       platform: "linux",
       userDataRoot: "/lando",
       receipts,
+      stateStore: stateStore(),
       step,
       ...(run === undefined ? {} : { run }),
     }) ?? Effect.die("no uninstall"),

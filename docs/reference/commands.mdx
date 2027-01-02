@@ -2039,7 +2039,7 @@ Flags:
 | `--forget-engine` | With --purge, record this engine as gone: drop Lando's records of its resources without removing anything there (repeatable; ids come from --dry-run). |
 | `--keep-data` | Remove the managed CLI while preserving app data, the managed VM, and runtime tools. |
 | `--purge` | Remove Lando-owned apps, the managed VM, runtime tools, and data roots after confirmation. |
-| `--undo` | With --purge, also undo this recorded host change, such as provider-lando:enable-linger (repeatable; `all` for every one). |
+| `--undo` | With --purge, also undo this host change, such as ca-mkcert:trust-browsers (repeatable; use --dry-run for ids or `all` to select every undo). |
 | `--yes, -y` | Confirm destructive uninstall execution after reviewing the plan. |
 
 ## `lando meta:update`

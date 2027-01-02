@@ -8,6 +8,7 @@ import { makeLoopbackForwarderHostMaintainer } from "../src/loopback-forwarder-h
 import { readAcquisitionState } from "../src/port-acquisition-record.ts";
 import { makeTraefikRouterService } from "../src/proxy.ts";
 import type { TraefikProxyDependencies } from "../src/proxy-types.ts";
+import { makeAckStore } from "./observe-routes-fixture.ts";
 import { makeHarness } from "./proxy-tls-harness.ts";
 
 export const forwarderFixture = (
@@ -73,7 +74,12 @@ export const forwarderFixture = (
     }),
   );
   const maintainer = makeLoopbackForwarderHostMaintainer(() => host);
-  const uninstallInput = { platform: "darwin" as const, userDataRoot: root, receipts: [] };
+  const uninstallInput = {
+    platform: "darwin" as const,
+    userDataRoot: root,
+    receipts: [],
+    stateStore: makeAckStore([]),
+  };
   const uninstall = Effect.gen(function* () {
     const [step] = yield* maintainer.uninstall.plan(uninstallInput);
     if (step?.change === undefined) return { outcome: step?.status };

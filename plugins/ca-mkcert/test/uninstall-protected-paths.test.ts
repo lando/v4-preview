@@ -5,6 +5,7 @@ import { Effect } from "effect";
 
 import { makeLocalCaHostMaintainer } from "../src/uninstall-trust.ts";
 import { makeTempDirs } from "./_fixtures.ts";
+import { browserTrustState } from "./support/browser-trust-state.ts";
 
 test("the CA maintainer protects the resolved CAROOT even before it contains a certificate", async () => {
   const dirs = await makeTempDirs("lando-local-ca-protected-");
@@ -21,7 +22,14 @@ test("the CA maintainer protects the resolved CAROOT even before it contains a c
       const paths = makeLocalCaHostMaintainer({ env }).uninstall?.protectedPaths;
       if (paths === undefined) throw new Error("the CA maintainer did not declare protected paths");
       expect(
-        await Effect.runPromise(paths({ platform: "linux", userDataRoot: dirs.root, receipts: [] })),
+        await Effect.runPromise(
+          paths({
+            platform: "linux",
+            userDataRoot: dirs.root,
+            receipts: [],
+            stateStore: browserTrustState(dirs.root),
+          }),
+        ),
       ).toEqual({
         _tag: "paths",
         paths: expected,

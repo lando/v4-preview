@@ -2,16 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { UninstallContributionConflictError } from "@lando/sdk/errors";
 import type { HostMaintenanceContribution } from "@lando/sdk/plugins";
 import { HostChangeId, type HostUninstallStep, UninstallStepResult } from "@lando/sdk/schema";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Layer, Result, Schema } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import { uninstall } from "../../src/operations/uninstall.ts";
 import {
   contributedStepId,
   contributionBlocksUserDataRoot,
-  planHostUninstallContributions,
 } from "../../src/operations/uninstall-contributions.ts";
 import { HostMaintenanceRegistry } from "../../src/runtime/host-maintenance.ts";
 import {
@@ -56,7 +54,7 @@ describe("host uninstall contributions", () => {
     expect(contributionBlocksUserDataRoot("manual", "manual")).toBe(false);
   });
 
-  test("plans composite maintainer:local ids after running-apps and before global-app-state", async () => {
+  test("plans composite step ids in registry order between running-apps and global-app-state", async () => {
     const roots = makeUninstallRoots("lando-uninstall-contrib-order-");
     try {
       mkdirSync(roots.userDataRoot, { recursive: true });
@@ -68,14 +66,20 @@ describe("host uninstall contributions", () => {
         },
       };
       const result = await Effect.runPromise(
-        runUninstall(sandboxUninstallOptions(roots, { dryRun: true, purge: true }), [maintainer]),
+        runUninstall(sandboxUninstallOptions(roots, { dryRun: true, purge: true }), [
+          maintainer,
+          { ...maintainer, id: "another-helper" },
+        ]),
       );
       const ids = result.steps.map((step) => step.id);
-      const contributionId = contributedStepId("fake-helper", "unit-files");
-      expect(ids).toContain(contributionId);
-      expect(ids.indexOf("running-apps")).toBeLessThan(ids.indexOf(contributionId));
-      expect(ids.indexOf(contributionId)).toBeLessThan(ids.indexOf("global-app-state"));
-      expect(ids.indexOf(contributionId)).toBeLessThan(ids.indexOf("user-data-root"));
+      const expected = [
+        "running-apps",
+        "fake-helper:unit-files",
+        "another-helper:unit-files",
+        "global-app-state",
+        "user-data-root",
+      ];
+      expect(ids.filter((id) => expected.includes(id))).toEqual(expected);
     } finally {
       rmSync(roots.root, { recursive: true, force: true });
     }
@@ -105,68 +109,6 @@ describe("host uninstall contributions", () => {
     } finally {
       rmSync(roots.root, { recursive: true, force: true });
     }
-  });
-
-  test("a recorded change is listed under the id --undo takes, and --keep-data keeps it even when named", async () => {
-    // Given a maintainer step that undoes a recorded, separately approved change.
-    const receiptId = HostChangeId.make("test-ca:trust-system-store");
-    const change = {
-      id: receiptId,
-      owner: "@lando/test",
-      stage: "ca",
-      summary: "Remove the anchor",
-      reason: "Undo what setup recorded.",
-      consent: "separate",
-      persistent: false,
-      requirement: "recommended",
-      steps: [
-        { id: "rm", summary: "rm", argv: ["/usr/bin/rm", "-f", "/etc/x"], privileged: true, when: "always" },
-      ],
-      undo: { _tag: "none", detail: "Nothing." },
-    } as const;
-    const maintainer = {
-      id: "test-ca",
-      pluginId: "@lando/test",
-      uninstall: {
-        plan: () =>
-          Effect.succeed([
-            ownedStep("anchor", {
-              receiptId,
-              change,
-              preserveOnKeepData: true,
-              detail: "Remove the anchor.",
-            }),
-          ]),
-        execute: () => Effect.succeed({ outcome: "completed" as const }),
-      },
-    };
-    const receipts = [
-      {
-        id: receiptId,
-        owner: "@lando/test",
-        summary: "Trust the CA",
-        phase: "applied",
-        startedAt: "2026-11-26T00:00:00.000Z",
-        undo: { _tag: "steps", consent: "separate", summary: "Remove the anchor", steps: change.steps },
-      } as const,
-    ];
-    const plan = (mode: "keep-data" | "purge") =>
-      Effect.runPromise(
-        planHostUninstallContributions(
-          { maintainers: [maintainer] },
-          { platform: "linux", userDataRoot: "/tmp/data", mode, receipts, undo: ["all"] },
-        ),
-      );
-
-    // When it is planned with --undo all under each mode.
-    const [kept] = (await plan("keep-data")).steps;
-    const [undone] = (await plan("purge")).steps;
-
-    // Then both list it as the receipt's id; only --purge undoes it.
-    expect(kept).toMatchObject({ id: "test-ca:trust-system-store", status: "skipped" });
-    expect(kept?.detail).toContain("`--purge --undo test-ca:trust-system-store`");
-    expect(undone).toMatchObject({ id: "test-ca:trust-system-store", status: "owned" });
-    expect(undone?.detail).toContain("`--undo` named `test-ca:trust-system-store`");
   });
 
   test("executes owned contributions without generic remove of the step target", async () => {
@@ -358,55 +300,30 @@ describe("host uninstall contributions", () => {
     }
   });
 
-  test("rejects reserved built-in step ids before execution", async () => {
-    const roots = makeUninstallRoots("lando-uninstall-contrib-reserved-");
-    let executeCalls = 0;
+  test.each([
+    { collision: "reserved built-in", steps: ["runtime-service"], target: "fake-helper:runtime-service" },
+    {
+      collision: "duplicate composite",
+      steps: ["unit-files", "unit-files"],
+      target: "fake-helper:unit-files",
+    },
+  ])("rejects $collision step ids before execution", async ({ steps, target }) => {
+    const roots = makeUninstallRoots("lando-uninstall-contrib-conflict-");
     try {
       const maintainer: HostMaintenanceContribution = {
         id: "fake-helper",
         uninstall: {
-          plan: () => Effect.succeed([ownedStep("runtime-service")]),
-          execute: () => {
-            executeCalls += 1;
-            return Effect.succeed({ outcome: "completed" });
-          },
+          plan: () => Effect.succeed(steps.map(ownedStep)),
+          execute: () => Effect.die("Colliding steps must not execute"),
         },
       };
       const result = await Effect.runPromise(
         runUninstall(sandboxUninstallOptions(roots, { yes: true, purge: true }), [maintainer]),
       );
       expect(result.failed).toBe(true);
-      expect(result.steps[0]?.id).toBe("host-maintenance-contributions");
-      expect(result.steps[0]?.error).toContain("reserved");
-      expect(executeCalls).toBe(0);
-    } finally {
-      rmSync(roots.root, { recursive: true, force: true });
-    }
-  });
-
-  test("rejects duplicate composite step ids before execution", async () => {
-    const roots = makeUninstallRoots("lando-uninstall-contrib-dup-");
-    try {
-      const maintainer: HostMaintenanceContribution = {
-        id: "fake-helper",
-        uninstall: {
-          plan: () => Effect.succeed([ownedStep("unit-files"), ownedStep("unit-files")]),
-          execute: () => Effect.succeed({ outcome: "completed" }),
-        },
-      };
-      const planned = await Effect.runPromise(
-        Effect.result(
-          planHostUninstallContributions(
-            { maintainers: [{ ...maintainer, pluginId: "@lando/test" }] },
-            { platform: "linux", userDataRoot: roots.userDataRoot, mode: "purge", receipts: [], undo: [] },
-          ),
-        ),
-      );
-      expect(Result.isFailure(planned)).toBe(true);
-      if (Result.isFailure(planned)) {
-        expect(planned.failure).toBeInstanceOf(UninstallContributionConflictError);
-        expect(planned.failure.reason).toBe("duplicate");
-      }
+      expect(result.steps).toMatchObject([
+        { id: "host-maintenance-contributions", target, outcome: "failed" },
+      ]);
     } finally {
       rmSync(roots.root, { recursive: true, force: true });
     }

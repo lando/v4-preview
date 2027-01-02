@@ -15,15 +15,16 @@ import type { NssDatabase } from "./nss-databases.ts";
 type TrustRecord = "trusted" | "distrusted" | "none" | "missing" | "unsigned-trust";
 export type DatabaseFiles = { readonly cert9: string; readonly key4: string };
 
-type NssContents =
-  | { readonly kind: "absent" }
-  | {
-      readonly kind: "present";
-      readonly label: string;
-      readonly uniqueLabel: boolean;
-      readonly legacy: TrustRecord;
-      readonly modern: TrustRecord;
-    };
+type TrustRecords = { readonly legacy: TrustRecord; readonly modern: TrustRecord };
+type NssContents = TrustRecords &
+  (
+    | { readonly kind: "absent" }
+    | {
+        readonly kind: "present";
+        readonly label: string;
+        readonly uniqueLabel: boolean;
+      }
+  );
 
 export type ReadableNssStore = NssContents & {
   readonly files: DatabaseFiles;
@@ -116,17 +117,6 @@ const inspectContents = (cert: Database, keys: Database, root: CertificateFields
       return root.der.equals(der);
     });
   const [entry] = matches;
-  if (entry === undefined) return { kind: "absent" };
-  if (matches.length !== 1 || !(entry.label instanceof Uint8Array)) {
-    throw new BrowserDatabaseError("The local CA does not have one readable NSS certificate entry");
-  }
-  const label =
-    hex(entry.label) === "a5005a"
-      ? ""
-      : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(entry.label);
-  const labelRows = cert
-    .query<unknown, [Uint8Array, Buffer]>("SELECT id FROM nssPublic WHERE a3 = ? AND a0 = ? LIMIT 2")
-    .all(entry.label, CERTIFICATE);
   const modernColumn = (name: "a62c" | "a635" | "a8c") => (columns.has(name) ? name : "NULL");
   const trust = cert.query<TrustRow, [Buffer, Buffer, Buffer, Buffer]>(
     `SELECT id, a0 AS objectClass, ace536358 AS legacyValue, ace5363b4 AS legacyHash,
@@ -173,6 +163,18 @@ const inspectContents = (cert: Database, keys: Database, root: CertificateFields
         ? "unsigned-trust"
         : value;
   }
+  // NSS can stop listing a deleted certificate while a trust record still validates chains.
+  if (entry === undefined) return { kind: "absent", ...records };
+  if (matches.length !== 1 || !(entry.label instanceof Uint8Array)) {
+    throw new BrowserDatabaseError("The local CA does not have one readable NSS certificate entry");
+  }
+  const label =
+    hex(entry.label) === "a5005a"
+      ? ""
+      : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(entry.label);
+  const labelRows = cert
+    .query<unknown, [Uint8Array, Buffer]>("SELECT id FROM nssPublic WHERE a3 = ? AND a0 = ? LIMIT 2")
+    .all(entry.label, CERTIFICATE);
   return { kind: "present", label, uniqueLabel: labelRows.length === 1, ...records };
 };
 

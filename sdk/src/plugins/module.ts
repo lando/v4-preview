@@ -193,8 +193,14 @@ export interface HostMaintenanceContribution {
     readonly stateStore: PluginStateStore;
   }) => Effect.Effect<HostTeardownResult, never>;
   readonly uninstall?: {
+    /**
+     * Local plan step ids for receipt-independent undos. Lando accepts them as
+     * `<unscoped-plugin-name>:<step-id>` even when planning returns no such step.
+     */
+    readonly undoSteps?: ReadonlyArray<string>;
+    /** Reads only: do not create files, acquire locks, or migrate plugin state. */
     readonly plan: (input: HostUninstallInput) => Effect.Effect<ReadonlyArray<HostUninstallStep>, never>;
-    /** Read-only paths purge must not remove or traverse recursively. */
+    /** Read-only discovery of paths purge must not remove or traverse recursively. */
     readonly protectedPaths?: (
       input: HostUninstallInput,
     ) => Effect.Effect<
@@ -207,7 +213,7 @@ export interface HostMaintenanceContribution {
         readonly step: HostUninstallStep;
         /**
          * Runs the steps `step.change` declared, privileged ones through the uninstall's one
-         * administrator session. Absent when the step declared no change or no session exists.
+         * administrator session. Absent when the step declared no change.
          */
         readonly run?: HostChangeStepRunner;
       },
@@ -220,6 +226,8 @@ export interface HostUninstallInput {
   readonly userDataRoot: string;
   /** The host changes setup recorded for this maintainer's plugin. */
   readonly receipts: ReadonlyArray<HostChangeReceipt>;
+  /** The same plugin namespace as teardown; use only read operations in plan and protectedPaths. */
+  readonly stateStore: PluginStateStore;
 }
 
 export interface HostRuntimePaths {

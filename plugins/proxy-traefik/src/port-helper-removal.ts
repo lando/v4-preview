@@ -29,9 +29,9 @@ const REMOVAL_IDS = {
 } as const satisfies Record<ProxyPaths["platform"], string | undefined>;
 
 export const planPortHelperRemoval = Effect.fnUntraced(function* (
-  dependencies: Pick<TraefikProxyDependencies, "paths" | "socketProxy" | "loopbackForwarder">,
+  dependencies: Pick<TraefikProxyDependencies, "paths" | "socketProxy" | "loopbackForwarder" | "stateStore">,
 ): Effect.fn.Return<readonly HostChangeProposal[]> {
-  const { paths, socketProxy, loopbackForwarder } = dependencies;
+  const { paths, socketProxy, loopbackForwarder, stateStore } = dependencies;
   const { platform } = paths;
   const userDataRoot = paths.userDataRoot ?? socketProxy?.userDataRoot;
   if (userDataRoot === undefined || platform === "win32") return [];
@@ -43,7 +43,7 @@ export const planPortHelperRemoval = Effect.fnUntraced(function* (
       : makeSocketProxyHostMaintainer(socketProxy === undefined ? {} : { access: socketProxy }).uninstall;
   if (uninstall === undefined) return [];
 
-  const input = { platform, userDataRoot, receipts: [] };
+  const input = { platform, userDataRoot, receipts: [], stateStore };
   const [step] = yield* uninstall.plan(input);
   const removal = step?.change;
   if (step?.status !== "owned" || removal === undefined) return [];

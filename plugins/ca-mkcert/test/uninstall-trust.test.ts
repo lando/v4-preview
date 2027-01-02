@@ -1,15 +1,10 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
-import {
-  HostChangeId,
-  type HostChangeReceipt,
-  type HostPlatform,
-  type HostUninstallStep,
-} from "@lando/sdk/schema";
+import { HostChangeId, type HostChangeReceipt, type HostPlatform } from "@lando/sdk/schema";
 import { TEST_CERTIFICATES } from "@lando/sdk/test";
 import { Effect } from "effect";
 
@@ -20,6 +15,7 @@ import {
   type LocalCaHostAccess,
   makeLocalCaHostMaintainer,
 } from "../src/uninstall-trust.ts";
+import { browserTrustState } from "./support/browser-trust-state.ts";
 import { writeNssFixture } from "./support/fake-certutil.ts";
 import { CHROMIUM_SANDBOXES, GECKO_FORKS } from "./support/nss-browser-paths.ts";
 
@@ -69,10 +65,16 @@ describe("local CA uninstall step", () => {
     const maintainer = makeLocalCaHostMaintainer({ exists: () => false, ...access });
     expect(maintainer.id).toBe(LOCAL_CA_MAINTAINER_ID);
     const steps = await Effect.runPromise(
-      maintainer.uninstall?.plan({ platform, userDataRoot: dir, receipts: [] }) ?? Effect.die("no uninstall"),
+      maintainer.uninstall?.plan({
+        platform,
+        userDataRoot: dir,
+        receipts: [],
+        stateStore: browserTrustState(dir),
+      }) ?? Effect.die("no uninstall"),
     );
-    expect(steps).toHaveLength(1);
-    return steps[0] as HostUninstallStep;
+    const manual = steps.find(({ id }) => id === "trust");
+    if (manual === undefined) throw new Error("Expected the local CA trust step");
+    return manual;
   };
 
   test("is skipped when CAROOT holds no root", async () => {
@@ -361,11 +363,15 @@ describe("local CA uninstall step", () => {
     ];
     const discovered: string[] = [];
     const unregistered: string[] = [];
+    const template = join(dir, "nss-template");
+    holder(template);
     const addPair = async (root: string) => {
       const registered = join(root, "registered.default");
       const extra = join(root, "orphan.default");
-      holder(registered);
-      holder(extra);
+      for (const profile of [registered, extra]) {
+        await mkdir(profile, { recursive: true });
+        for (const name of ["cert9.db", "key4.db"]) await copyFile(join(template, name), join(profile, name));
+      }
       await writeFile(
         join(root, "profiles.ini"),
         "[Profile0]\nName=registered\nIsRelative=1\nPath=registered.default\n",
@@ -552,8 +558,13 @@ describe("local CA uninstall step", () => {
     const maintainer = makeLocalCaHostMaintainer({ env: { CAROOT: caroot } });
     const step = await plan("win32", { env: { CAROOT: caroot } });
     const outcome = await Effect.runPromise(
-      maintainer.uninstall?.execute({ platform: "win32", userDataRoot: dir, receipts: [], step }) ??
-        Effect.die("no uninstall"),
+      maintainer.uninstall?.execute({
+        platform: "win32",
+        userDataRoot: dir,
+        receipts: [],
+        step,
+        stateStore: browserTrustState(dir),
+      }) ?? Effect.die("no uninstall"),
     );
     expect(outcome).toEqual({ outcome: "manual", detail: step.detail });
   });
@@ -598,7 +609,12 @@ describe("local CA uninstall step", () => {
         readText: (path) =>
           path === anchor ? installed : path.endsWith("rootCA.pem") ? TEST_CERTIFICATES.rootA : undefined,
       });
-      const input = { platform: "linux", userDataRoot: dir, receipts: [receipt] } as const;
+      const input = {
+        platform: "linux",
+        userDataRoot: dir,
+        receipts: [receipt],
+        stateStore: browserTrustState(dir),
+      } as const;
       const steps = await Effect.runPromise(maintainer.uninstall?.plan(input) ?? Effect.die("no uninstall"));
       return { maintainer, input, steps };
     };
@@ -625,6 +641,7 @@ describe("local CA uninstall step", () => {
 
       expect(steps.map(({ id, status }) => [id, status])).toEqual([
         ["trust-system-store", "owned"],
+        ["trust-browsers", "skipped"],
         ["trust", "manual"],
       ]);
       expect(step).toMatchObject({

@@ -46,7 +46,7 @@ test("provider apply names every service an activation starts", () => {
   );
 });
 
-test("host maintenance teardown receives the contributing plugin's confined state store", () => {
+test("host maintenance exposes confined teardown state and static local undo steps", () => {
   const file = join(repoRoot, "sdk/src/plugins/module.ts");
   const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
   const contract = source.statements.find(
@@ -56,6 +56,29 @@ test("host maintenance teardown receives the contributing plugin's confined stat
   const teardown = contract?.members.find((member) => member.name?.getText(source) === "teardown");
   expect(teardown === undefined ? undefined : normalizeSignature(teardown.getText(source))).toBe(
     normalizeSignature(publicSurface.hostMaintenanceTeardownSignature),
+  );
+  const uninstall = contract?.members.find((member) => member.name?.getText(source) === "uninstall");
+  const undoSteps =
+    uninstall !== undefined &&
+    ts.isPropertySignature(uninstall) &&
+    uninstall.type !== undefined &&
+    ts.isTypeLiteralNode(uninstall.type)
+      ? uninstall.type.members.find((member) => member.name?.getText(source) === "undoSteps")
+      : undefined;
+  expect(undoSteps === undefined ? undefined : normalizeSignature(undoSteps.getText(source))).toBe(
+    normalizeSignature(publicSurface.hostMaintenanceUndoStepsSignature),
+  );
+});
+
+test("host uninstall receives the contributing plugin's confined state store", () => {
+  const file = join(repoRoot, "sdk/src/plugins/module.ts");
+  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+  const contract = source.statements.find(
+    (statement): statement is ts.InterfaceDeclaration =>
+      ts.isInterfaceDeclaration(statement) && statement.name.text === "HostUninstallInput",
+  );
+  expect(contract?.members.map((member) => normalizeSignature(member.getText(source))).sort()).toEqual(
+    publicSurface.hostUninstallInputFields.map(normalizeSignature).sort(),
   );
 });
 

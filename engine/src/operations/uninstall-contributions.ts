@@ -1,5 +1,6 @@
+import type { LandoPaths } from "@lando/paths";
 import { UninstallContributionConflictError, causeMessage } from "@lando/sdk/errors";
-import type { HostMaintenanceContribution } from "@lando/sdk/plugins";
+import type { HostMaintenanceContribution, HostUninstallInput } from "@lando/sdk/plugins";
 import type {
   HostChangeReceipt,
   HostPlatform,
@@ -7,10 +8,13 @@ import type {
   HostUninstallStep,
   UninstallStepResult,
 } from "@lando/sdk/schema";
-import type { HostChangeStepRunner, PrivilegeService } from "@lando/sdk/services";
+import type { HostChangeStepRunner, PrivilegeService, StateStoreShape } from "@lando/sdk/services";
+import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect, type Exit } from "effect";
 
+import { hostChangeOwnerName } from "../host-changes/plan.ts";
 import type { HostChangeReceiptStore } from "../host-changes/receipts.ts";
+import { makeContextStateStore, preparePluginStateRoot } from "../plugins/context-state.ts";
 import type { HostMaintenanceRegistryShape } from "../runtime/host-maintenance";
 import type { UninstallMode, UninstallPlanStep, UninstallStepOutcome } from "./uninstall.ts";
 import { GIT_IGNORE_STEP } from "./uninstall-git-ignore.ts";
@@ -40,9 +44,8 @@ const BUILT_IN_UNINSTALL_STEP_IDS = [
 const builtInIdSet: ReadonlySet<string> = new Set(BUILT_IN_UNINSTALL_STEP_IDS);
 
 export interface ContributionBinding {
-  readonly maintainerId: string;
   readonly localStep: HostUninstallStep;
-  readonly receipts: ReadonlyArray<HostChangeReceipt>;
+  readonly input: HostUninstallInput;
   readonly uninstall: NonNullable<HostMaintenanceContribution["uninstall"]>;
 }
 
@@ -51,23 +54,38 @@ export type ElevateCapability = PrivilegeService["Service"]["elevate"];
 export const contributedStepId = (maintainerId: string, localStepId: string): string =>
   `${maintainerId}:${localStepId}`;
 
-const applyKeepDataPreservation = (
-  step: HostUninstallStep,
-  mode: UninstallMode | undefined,
-): HostUninstallStep => {
-  if (mode !== "keep-data" || step.preserveOnKeepData !== true) return step;
-  return { ...step, status: "skipped", detail: keepDataDetail(step) };
-};
+export const independentUndoStepId = (pluginId: string, localStepId: string): string =>
+  contributedStepId(hostChangeOwnerName(pluginId), localStepId);
 
-/** A step that undoes a recorded change is listed under the receipt's id, the one `--undo` takes. */
-const planStepId = (
-  maintainerId: string,
-  local: HostUninstallStep,
-  receipts: ReadonlyArray<HostChangeReceipt>,
-): string =>
-  local.receiptId !== undefined && receipts.some(({ id }) => id === local.receiptId)
-    ? String(local.receiptId)
-    : contributedStepId(maintainerId, local.id);
+export interface UninstallMaintenanceInput {
+  readonly platform: HostPlatform;
+  readonly receipts: ReadonlyArray<HostChangeReceipt>;
+  readonly state: {
+    readonly paths: Pick<LandoPaths, "roots" | "pluginsDir" | "pluginStateDir">;
+    readonly stateStore: StateStoreShape;
+    readonly privateFileAccess: PrivateFileAccess;
+  };
+}
+
+export const hostUninstallInput = (
+  { platform, receipts, state }: UninstallMaintenanceInput,
+  pluginId: string,
+  access: "read" | "write",
+): HostUninstallInput => {
+  const { paths } = state;
+  const store = makeContextStateStore({
+    ...state,
+    pluginStateRoot: () => preparePluginStateRoot(paths, pluginId, access),
+  });
+  return {
+    platform,
+    userDataRoot: paths.roots.userDataRoot,
+    receipts: receipts.filter(({ owner }) => owner === pluginId),
+    // A default bucket read could quarantine a corrupt file.
+    stateStore:
+      access === "write" ? store : { ...store, open: (spec) => store.open({ ...spec, onCorrupt: "fail" }) },
+  };
+};
 
 const toPlanStep = (id: string, local: HostUninstallStep): UninstallPlanStep => ({
   id,
@@ -80,11 +98,8 @@ const toPlanStep = (id: string, local: HostUninstallStep): UninstallPlanStep => 
 
 export const planHostUninstallContributions = (
   registry: HostMaintenanceRegistryShape | undefined,
-  input: {
-    readonly platform: HostPlatform;
-    readonly userDataRoot: string;
+  input: UninstallMaintenanceInput & {
     readonly mode?: UninstallMode;
-    readonly receipts: ReadonlyArray<HostChangeReceipt>;
     readonly undo: ReadonlyArray<string>;
   },
 ): Effect.Effect<
@@ -107,15 +122,19 @@ export const planHostUninstallContributions = (
       const uninstall = maintainer.uninstall;
       if (uninstall === undefined) continue;
 
-      const receipts = input.receipts.filter(({ owner }) => owner === maintainer.pluginId);
-      const planned = yield* uninstall.plan({
-        platform: input.platform,
-        userDataRoot: input.userDataRoot,
-        receipts,
-      });
+      const planInput = hostUninstallInput(input, maintainer.pluginId, "read");
+      const planned = yield* uninstall.plan(planInput);
+      const executeInput = hostUninstallInput(input, maintainer.pluginId, "write");
 
       for (const raw of planned) {
-        const local = gateContributedUndo(applyKeepDataPreservation(raw, input.mode), input.undo);
+        const independentId =
+          raw.receiptId === undefined && uninstall.undoSteps?.includes(raw.id)
+            ? independentUndoStepId(maintainer.pluginId, raw.id)
+            : undefined;
+        const local: HostUninstallStep =
+          input.mode === "keep-data" && raw.preserveOnKeepData === true && raw.status !== "skipped"
+            ? { ...raw, status: "skipped", detail: keepDataDetail(raw.receiptId ?? independentId) }
+            : gateContributedUndo(raw, input.undo, independentId);
         if (builtInIdSet.has(local.id)) {
           return yield* Effect.fail(
             new UninstallContributionConflictError({
@@ -129,7 +148,10 @@ export const planHostUninstallContributions = (
           );
         }
 
-        const composite = planStepId(maintainer.id, local, receipts);
+        const composite =
+          local.receiptId !== undefined && planInput.receipts.some(({ id }) => id === local.receiptId)
+            ? local.receiptId
+            : (independentId ?? contributedStepId(maintainer.id, local.id));
         if (seen.has(composite)) {
           return yield* Effect.fail(
             new UninstallContributionConflictError({
@@ -145,9 +167,8 @@ export const planHostUninstallContributions = (
 
         steps.push(toPlanStep(composite, local));
         bindings.set(composite, {
-          maintainerId: maintainer.id,
           localStep: local,
-          receipts,
+          input: executeInput,
           uninstall,
         });
       }
@@ -189,8 +210,6 @@ const receiptLifecycle = (store: HostChangeReceiptStore | undefined, step: HostU
 export const executeHostUninstallContribution = (
   binding: ContributionBinding,
   input: {
-    readonly platform: HostPlatform;
-    readonly userDataRoot: string;
     /** Runs the step's declared change; absent when it declared none or no session exists. */
     readonly run?: HostChangeStepRunner;
     readonly receipts?: HostChangeReceiptStore;
@@ -205,9 +224,7 @@ export const executeHostUninstallContribution = (
     }
     const exit = yield* Effect.exit(
       uninstall.execute({
-        platform: input.platform,
-        userDataRoot: input.userDataRoot,
-        receipts: binding.receipts,
+        ...binding.input,
         step: localStep,
         ...(input.run === undefined ? {} : { run: input.run }),
       }),
