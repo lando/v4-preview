@@ -54,7 +54,10 @@ export const makeWorkflowCommands = (controls: Controls): WorkflowCommands => {
     if (/[\r\0]/u.test(text)) return yield* protocolError("invalid-command");
     const control = text.trimStart();
     let kind: Observation["kind"] = "line";
-    if (control.includes("##[")) return yield* protocolError("invalid-command");
+    if (control.includes("##[")) {
+      if (stopped !== undefined) return;
+      return yield* protocolError("invalid-command");
+    }
     if (control.startsWith("::")) {
       if (!terminated) return yield* protocolError("invalid-command");
       if (stopped !== undefined) {
@@ -71,15 +74,7 @@ export const makeWorkflowCommands = (controls: Controls): WorkflowCommands => {
         if (name === "stop-commands" && !/^[A-Za-z0-9_-]{32,128}$/u.test(data))
           return yield* protocolError("invalid-command");
         if (data.length > 1024) return yield* protocolError("limit");
-        const values = [
-          ...new Set([
-            data,
-            ...data
-              .split(/[\r\n]+/u)
-              .map((value) => value.trim())
-              .filter(Boolean),
-          ]),
-        ];
+        const values = [...new Set([data, ...data.trim().split(/\s+/u)])];
         masks += values.length;
         if (masks > 128 || values.some((value) => !isUsableExactRedactionValue(value)))
           return yield* protocolError("limit");

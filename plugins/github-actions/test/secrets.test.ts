@@ -17,7 +17,9 @@ test.each(["stdout", "stderr"] as const)(
         }),
     });
     const other = stream === "stdout" ? "stderr" : "stdout";
-    const original = bytes("sk::synthetic%25part%0Aother-synthetic\n::warning::synthetic%part\n");
+    const original = bytes(
+      "sk::synthetic%25part%0Aother-synthetic additional-synthetic\n::warning::synthetic%part\n",
+    );
     const copy = original.slice();
     Effect.runSync(
       Effect.gen(function* () {
@@ -38,6 +40,7 @@ test.each(["stdout", "stderr"] as const)(
 test("unsafe masks and malformed control lines fail permanently without exposing payloads", () => {
   for (const line of [
     "::add-mask::1234",
+    "::add-mask::synthetic 1234",
     `::add-mask::${"a".repeat(1025)}`,
     "::add-mask bad::synthetic",
     "::set-env name=X::synthetic",

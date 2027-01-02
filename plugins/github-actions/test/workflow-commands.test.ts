@@ -47,7 +47,7 @@ test("only an exact resume token restores command parsing across streams", () =>
   const token = "6d1c8e03f5a74b298f0e3d26a4c78159";
   const forgedResume = `::${token.slice(0, -1)}::`;
   protocol.writeText("stdout", `::stop-commands::${token}\n`);
-  protocol.writeText("stderr", `::error::ordinary while stopped\n${forgedResume}\n`);
+  protocol.writeText("stderr", `##[warning]stopped\n::error::ordinary while stopped\n${forgedResume}\n`);
   protocol.writeText("stdout", "::warning::still stopped\n");
   protocol.writeText("stderr", `::${token}::\n::debug::resumed\n`);
 
