@@ -209,8 +209,8 @@ const decodeUrl = (text: string): string =>
   });
 
 /**
- * Keep a known secret in the opened path, from `--path` or a named page, out of the result. A masked link opens nothing, so refuse to
- * print one; a launched browser already has the full URL.
+ * Keep a known secret in the opened path, from `--path` or a named page, out of the result. A
+ * masked link opens nothing, so refuse to print one; a launched browser already has the full URL.
  */
 export const hideSecretPath = Effect.fnUntraced(function* (
   result: OpenAppResult,
@@ -270,7 +270,7 @@ export const openApp = Effect.fn("OpenApp.open")(function* (
             ? (resolved.landofile ?? (yield* loadUserLandofileAt(landofileService, resolved.root)))
             : undefined,
         };
-  const pages = named && landofile !== undefined ? appPages(landofile) : [];
+  const pages = named && landofile !== undefined ? yield* appPages(landofile, desired) : [];
   const page = pages.find(({ name }) => name === options.target);
   if (page !== undefined && options.path !== undefined) return yield* Effect.fail(pagePathConflict());
   const plan = yield* observedAppPlan(desired);

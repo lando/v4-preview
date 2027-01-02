@@ -10,9 +10,10 @@ import {
 } from "@lando/sdk/schema";
 import { LandofileService } from "@lando/sdk/services";
 import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { infoApp } from "../../src/operations/info.ts";
+import { compileTestLandofile } from "../compiled-landofile.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const mail = makeServicePlanFixture({
@@ -36,7 +37,7 @@ const planned: AppPlan = {
 const applied: AppliedAppPlan = makeAppliedAppPlanFixture(appliedPlanRecord(planned));
 
 const info = async (
-  pages: LandofileShape["pages"],
+  pages: LandofileShape["pages"] | LoadScopedLandofile,
   options: {
     readonly services?: readonly string[];
     readonly stopped?: readonly string[];
@@ -68,12 +69,14 @@ const info = async (
       });
     },
   });
-  const landofile = LoadScopedLandofile.make({
-    stage: "load-scoped",
-    document: { name: planned.name, services: {}, ...(pages === undefined ? {} : { pages }) },
-    pendingSites: [],
-    context: { appRoot: planned.root, env: {} },
-  });
+  const landofile = Schema.is(LoadScopedLandofile)(pages)
+    ? pages
+    : LoadScopedLandofile.make({
+        stage: "load-scoped",
+        document: { name: planned.name, services: {}, ...(pages === undefined ? {} : { pages }) },
+        pendingSites: [],
+        context: { appRoot: planned.root, env: {} },
+      });
   const broken = new LandofileParseError({
     filePath: `${planned.root}/.lando.yml`,
     line: undefined,
@@ -152,4 +155,25 @@ test("omits pages when the Landofile names none or does not load", async () => {
   expect((await info(undefined)).result).not.toHaveProperty("pages");
   expect((await info({})).result).not.toHaveProperty("pages");
   expect((await info(authored, { broken: true })).result).not.toHaveProperty("pages");
+});
+
+test("resolves expressions in a page's path", async () => {
+  const landofile = await Effect.runPromise(
+    compileTestLandofile(
+      {
+        name: planned.name,
+        services: {},
+        pages: {
+          docs: "{{ app.name }}/docs",
+          mail: { service: "mail", path: "{{ app.name }}" },
+        },
+      },
+      planned.root,
+    ),
+  );
+  const { result } = await info(landofile);
+  expect(result.pages).toEqual([
+    { name: "docs", path: `${planned.name}/docs`, url: `http://localhost:3000/${planned.name}/docs` },
+    { name: "mail", service: "mail", path: planned.name, url: `http://localhost:8025/${planned.name}` },
+  ]);
 });
