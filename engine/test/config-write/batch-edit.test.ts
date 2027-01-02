@@ -6,6 +6,7 @@ import { Effect, Result } from "effect";
 import { prepareBatchEdit } from "../../src/config-write/batch-edit.ts";
 import { parseBatchInput } from "../../src/config-write/batch-input.ts";
 import { landofileSyntax } from "../../src/config-write/document.ts";
+import { runSetVerb } from "../../src/config-write/verbs.ts";
 
 const prepare = (
   source: string,
@@ -120,7 +121,7 @@ test.each([
   const value = "private-payload".padEnd(1_048_576 - headroom, "g");
   const entries = Effect.runSync(parseBatchInput(`qz: ${value}`, file));
   const result = await prepare(text, entries, file);
-  if (Result.isSuccess(result)) throw new Error("Published an oversized batch candidate");
+  if (Result.isSuccess(result)) throw new Error("Accepted an oversized batch candidate");
   const failure = result.failure;
   expect(failure).toMatchObject({
     _tag: "LandofileWriteValidationError",
@@ -129,6 +130,27 @@ test.each([
   expect(failure).not.toHaveProperty("path");
   expect(failure.issues[0]).not.toHaveProperty("suggestion");
   expect(JSON.stringify(failure)).not.toMatch(/qz|private-payload|g{32}|\b(?!1048576\b)\d{7}\b/);
+
+  // A private batch must preserve the same stage-specific advice as a single edit.
+  const single = await Effect.runPromise(
+    Effect.flip(
+      runSetVerb({
+        file,
+        syntax: landofileSyntax(file),
+        configCommand: "lando app:config",
+        readText: Effect.succeed(text),
+        decode: () => Result.succeed(true),
+        writeText: () => Effect.void,
+        dryRun: true,
+        key: "qz",
+        raw: value,
+        type: "string",
+      }),
+    ),
+  );
+  expect(single._tag).toBe("LandofileWriteValidationError");
+  expect(failure.remediation).toMatch(/\S/);
+  expect(failure.remediation).toBe(single.remediation);
 });
 
 test("a service selector redirected to its sole variant collides with an explicit variant selector", async () => {
