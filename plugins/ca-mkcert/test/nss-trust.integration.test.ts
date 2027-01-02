@@ -1,16 +1,17 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readlink, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ProcessResult, ProcessRunner, ProcessSpawnOptions } from "@lando/sdk/services";
+import type { ProcessResult } from "@lando/sdk/services";
 import { TEST_CERTIFICATES } from "@lando/sdk/test";
-import { type Context, Effect, Stream } from "effect";
+import { Effect } from "effect";
 
 import { makeNssTrust } from "../src/nss-trust.ts";
 import { makeLocalCaHostMaintainer } from "../src/uninstall-trust.ts";
 import { browserTrustState } from "./support/browser-trust-state.ts";
+import { type NssContainerExec as Exec, containerWriter } from "./support/nss-container-writer.ts";
 
 const socket = process.env.LANDO_TEST_DOCKER_SOCKET;
 const docker = (args: readonly string[]): Promise<ProcessResult> => {
@@ -70,31 +71,6 @@ const CASES = [
   { name: "primary-password", password: true, listed: undefined, state: "untrusted", reason: "missing" },
 ] as const;
 
-type Exec = (args: ReadonlyArray<string>) => Promise<ProcessResult>;
-
-// The host-side writer gives certutil a private view. Recreate only those two links in the
-// container, where the database and root are bind-mounted at the same absolute paths.
-// A foreground timeout lets certutil reach the TTY rather than stopping on SIGTTIN.
-const containerWriter = (exec: Exec): Context.Service.Shape<typeof ProcessRunner> => ({
-  run: ({ args, env }: ProcessSpawnOptions) =>
-    Effect.promise(async () => {
-      const dir = args[2]?.replace(/^sql:/u, "") ?? "";
-      return exec([
-        "sh",
-        "-ec",
-        `db=$(mktemp -d); trap 'rm -r "$db"' EXIT
-       ln -s "$1" "$db/cert9.db"; ln -s "$2" "$db/key4.db"; shift 2
-       cmd=$1; shift; timeout --foreground --kill-after=1s 5s certutil "$cmd" -d "sql:$db" "$@"`,
-        "sh",
-        await readlink(join(dir, "cert9.db")),
-        await readlink(join(dir, "key4.db")),
-        ...(env?.NSS_TRUST_TYPE === "NSS" ? [args[0] ?? "", ...args.slice(3)] : ["unsupported-trust-mode"]),
-      ]);
-    }),
-  stream: () => Stream.die("unused"),
-  streamWithExit: () => Stream.die("unused"),
-});
-
 const removePrintedEntry = async (exec: Exec, home: string, caroot: string) => {
   const maintainer = makeLocalCaHostMaintainer({ env: { HOME: home, CAROOT: caroot, PATH: "" } });
   const plan = await Effect.runPromise(
@@ -152,7 +128,7 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
           const list = (dir: string) => checked(exec(["certutil", "-L", "-d", `sql:${dir}`]));
           const trustFor = (home: string, path = "") =>
             makeNssTrust({
-              processRunner: containerWriter(tty),
+              processRunner: containerWriter(tty, root),
               stateStore: browserTrustState(home),
               env: { HOME: home, PATH: path },
               platform: "linux",

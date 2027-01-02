@@ -247,7 +247,7 @@ If a browser still warns after setup, check these:
 
 - **The browser or profile is new.** Open it once to create its certificate database. If your system already trusts the local CA, the next `lando start` for an app with local HTTPS adds the CA to the database and asks you to restart the browser.
 - **NSS's `certutil` isn't installed.** Setup offers to install it on supported distributions only when a database needs an update. If setup can't install it on your distribution, install it yourself and rerun setup.
-- **You removed the CA from the browser.** If Lando added it before, `lando start` leaves it out. Run `lando setup` to add it again.
+- **You removed the CA from the browser.** If Lando recorded adding it before, `lando start` leaves it out. If Lando can't read that record, it also leaves the browser alone and warns. Run `lando setup` to add the CA in either case, then restart the browser.
 - **You distrusted the CA in the browser.** Setup never overrides a CA you've distrusted in the browser's certificate settings. Change that setting in the browser if you want the CA trusted again.
 - **The browser protects its certificate store with a primary password.** If setup can't update it, unlock the store in the browser and import the `rootCA.pem` file at the path setup reports. Trust it to identify websites.
 

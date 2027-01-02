@@ -867,7 +867,7 @@ describe("NSS trust", () => {
     expect(certutil.calls().filter(({ args }) => args[0] === "-A")).toEqual([]);
   });
 
-  test("install adds the root under mkcert's decimal-serial nickname and re-inspects that database", async () => {
+  test("install trusts the verified root even when the CAROOT file changes", async () => {
     // Given: a Chromium database without the root and a Firefox profile that already trusts it
     const profile = join(firefoxDir(), "p.default");
     await mkdir(profile, { recursive: true });
@@ -887,9 +887,14 @@ describe("NSS trust", () => {
     const before = await Effect.runPromise(trust.inspect(rootA));
     expect(before.map(({ status }) => status.reason)).toEqual(["missing", undefined]);
     const listingsBefore = certutil.calls().length;
+    await writeFile(join(home, "rootCA.pem"), rootB);
     // When
     const after = await Effect.runPromise(trust.install(home, rootA, before));
     // Then
+    expect(certutil.entries(legacyChromium())?.map(({ nickname, pem }) => ({ nickname, pem }))).toEqual([
+      { nickname: "Other Root", pem: rootB },
+      { nickname: "mkcert development CA 4096", pem: rootA },
+    ]);
     const writes = certutil.calls().slice(listingsBefore);
     expect(writes[0]).toEqual({
       cmd: join(path, process.platform === "win32" ? "certutil.cmd" : "certutil"),
@@ -904,7 +909,7 @@ describe("NSS trust", () => {
         "-n",
         "mkcert development CA 4096",
         "-i",
-        join(home, "rootCA.pem"),
+        expect.any(String),
       ],
     });
     expect(writes).toHaveLength(1);

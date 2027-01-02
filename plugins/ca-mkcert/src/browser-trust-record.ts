@@ -30,6 +30,7 @@ export const openBrowserTrust = (stateStore: PluginStateStore) =>
     version: BROWSER_TRUST_RECORD_VERSION,
     lock: "advisory",
     mode: 0o600,
+    // A corrupt receipt could describe a deliberate removal. Never treat it as empty.
     onCorrupt: "fail",
     onVersionMismatch: "fail",
   });

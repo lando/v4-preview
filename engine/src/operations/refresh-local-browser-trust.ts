@@ -3,7 +3,11 @@ import type { StartedService } from "@lando/sdk/schema";
 import type { EventServiceShape } from "@lando/sdk/services";
 import { Cause, Duration, Effect, Option } from "effect";
 import { resolveRouterDefaultDomain } from "../config/router-default-domain.ts";
-import { LOCAL_CA_TRUST_REMEDIATION, publishTrustStoreChanges } from "../http/local-ca-trust.ts";
+import {
+  LOCAL_CA_TRUST_REMEDIATION,
+  publishTrustStoreChanges,
+  trustStoreSentence,
+} from "../http/local-ca-trust.ts";
 import { CertificateAuthorityResolver } from "../plugins/certificate-authority-resolver.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { resolveScanRedactor } from "../subsystems/scanner/redactor.ts";
@@ -33,14 +37,14 @@ export const refreshLocalBrowserTrust = Effect.fnUntraced(function* (
     return yield* authority.refreshTrust ?? Effect.succeed([]);
   });
   const settled = yield* Effect.exit(refresh.pipe(Effect.timeout(Duration.seconds(REFRESH_SECONDS))));
-  const warn = Effect.fnUntraced(function* (details: string, remediation: string) {
+  const warn = Effect.fnUntraced(function* (message: string) {
     const redactor = yield* resolveScanRedactor;
     yield* publishCommandWarnings(
       [
         {
           code: "LANDO_CA_TRUST_INCOMPLETE",
-          message: redactor.redactString(`Local CA trust refresh was incomplete: ${details}`),
-          remediation: redactor.redactString(remediation),
+          message: redactor.redactString(message),
+          remediation: LOCAL_CA_TRUST_REMEDIATION,
           context: { store: "browser", state: "unknown", reason: "refresh-incomplete" },
         },
       ],
@@ -50,24 +54,15 @@ export const refreshLocalBrowserTrust = Effect.fnUntraced(function* (
   if (settled._tag === "Failure") {
     if (Cause.hasInterrupts(settled.cause)) return yield* Effect.interrupt;
     const failure = Cause.findErrorOption(settled.cause);
-    if (Option.isNone(failure))
-      return yield* warn("the certificate authority failed.", LOCAL_CA_TRUST_REMEDIATION);
-    const error = failure.value;
-    return yield* warn(
-      error._tag === "TimeoutError" ? `the ${REFRESH_SECONDS}-second time limit expired.` : error.message,
-      error._tag === "TimeoutError" ? LOCAL_CA_TRUST_REMEDIATION : error.remediation,
-    );
+    const reason = Option.isNone(failure)
+      ? "the certificate authority failed."
+      : failure.value._tag === "TimeoutError"
+        ? `the ${REFRESH_SECONDS}-second time limit expired.`
+        : failure.value.message;
+    return yield* warn(`Lando could not check whether browsers trust the local CA: ${reason}`);
   }
   yield* publishTrustStoreChanges(settled.value, events);
   const failures = settled.value.filter(({ state }) => state !== "trusted");
   if (failures.length === 0) return;
-  yield* warn(
-    failures
-      .map(({ name, location, state, detail }) => {
-        const where = location === undefined ? "" : ` (${location})`;
-        return `${name}${where}: ${detail ?? state}`;
-      })
-      .join("; "),
-    LOCAL_CA_TRUST_REMEDIATION,
-  );
+  yield* warn(failures.map(trustStoreSentence).join(" "));
 });

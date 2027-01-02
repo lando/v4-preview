@@ -140,21 +140,13 @@ export const makeNssTrust = ({
   const installInto = Effect.fnUntraced(function* (
     binary: string,
     input: NssImport,
-    { entry: { database }, store: before, mode, matches, timeoutMs }: NssTarget,
+    { entry: { database }, store: before, matches, timeoutMs }: NssTarget,
   ) {
     const { action, status } = verdict(database, before);
     const unchanged = { database, action, status, changed: false };
     if (action === "leave") return unchanged;
-    const path = join(input.caroot, "rootCA.pem");
     const nickname = mkcertNickname(input.root);
-    const importArgs = ["-A", "-t", "C,,", "-n", nickname] as const;
-    const added = yield* write(
-      binary,
-      before.files,
-      mode === "refresh"
-        ? { args: importArgs, root: input.root, timeoutMs }
-        : { args: [...importArgs, "-i", path], timeoutMs },
-    );
+    const added = yield* write(binary, before.files, { kind: "add", nickname, root: input.root, timeoutMs });
     const after = inspectNssStore(database, input.root);
     const inspected = verdict(database, after);
     const verifiedImport =
@@ -179,7 +171,11 @@ export const makeNssTrust = ({
         matches(after.files.cert9)
       ) {
         // certutil can insert the certificate before it discovers that it cannot set trust.
-        const removed = yield* write(binary, after.files, { args: ["-D", "-n", after.label], timeoutMs });
+        const removed = yield* write(binary, after.files, {
+          kind: "delete",
+          nickname: after.label,
+          timeoutMs,
+        });
         if (removed.exitCode !== 0)
           detail += ` Could not remove the incomplete import: ${failureDetail(removed)}`;
       } else if (before.kind === "absent" && after.kind === "unreadable") {
@@ -193,7 +189,7 @@ export const makeNssTrust = ({
           reason: "install-failed",
           detail,
           remediation: lockedToken
-            ? `In ${database.browser}'s certificate settings, unlock the certificate store, import ${path}, and trust it to identify websites.`
+            ? `In ${database.browser}'s certificate settings, unlock the certificate store, import ${join(input.caroot, "rootCA.pem")}, and trust it to identify websites.`
             : `Close ${database.browser} if it reports the database is locked, then run \`lando setup\` again.`,
         },
       } satisfies NssInspection;

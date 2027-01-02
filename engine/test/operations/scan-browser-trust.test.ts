@@ -104,8 +104,51 @@ test("activation probes and refreshes concurrently, announcing changed trust and
   expect(actual.checks?.map(({ verdict }) => verdict)).toEqual(["ready"]);
   expect(actual.notices.map(({ body }) => body)).toEqual([expect.stringContaining("/profiles/changed")]);
   expect(actual.warnings.map(({ code }) => code)).toEqual(["LANDO_CA_TRUST_INCOMPLETE"]);
-  expect(actual.warnings[0]?.message).toContain("/profiles/locked");
-  expect(actual.warnings[0]?.message).toContain("/profiles/unreadable");
+  expect(actual.warnings[0]?.message).toContain("/profiles/locked does not trust the local CA");
+  expect(actual.warnings[0]?.message).toContain("/profiles/unreadable may not trust the local CA");
+  expect(actual.warnings[0]?.remediation).toContain("`lando setup`");
+});
+
+test("activation escapes browser profile names and locations in trust notices", async () => {
+  const rows = [
+    {
+      id: "nss",
+      name: "Firefox `Work\nProfile",
+      location: "/profiles/work\u202e",
+      changed: true,
+      state: "trusted",
+    },
+    {
+      id: "nss",
+      name: "Chromium `Test\nProfile",
+      location: "/profiles/test\u202e",
+      changed: false,
+      state: "untrusted",
+    },
+  ] as const satisfies readonly TrustStoreChange[];
+  const { provide } = harness(Effect.succeed(rows));
+
+  const notices = await Effect.runPromise(
+    provide(
+      Effect.gen(function* () {
+        yield* scanAppUrls(scanInput);
+        const events = yield* EventService;
+        const info = yield* events.query("message.info");
+        const warnings = yield* events.query("message.warn");
+        return {
+          info: info.map(({ body }) => body),
+          warnings: warnings
+            .filter(({ code }) => code === "LANDO_CA_TRUST_INCOMPLETE")
+            .map(({ body }) => body),
+        };
+      }),
+    ),
+  );
+
+  expect(notices).toEqual({
+    info: [expect.stringContaining("Firefox ?Work\\u000aProfile (/profiles/work\\u202e)")],
+    warnings: [expect.stringContaining("Chromium ?Test\\u000aProfile at /profiles/test\\u202e")],
+  });
 });
 
 test.each(["check", "untrusted-system", "public-https", "local-http", "parked"] as const)(
@@ -184,7 +227,15 @@ test.each(["timeout", "interruption"] as const)("settles a stalled trust refresh
     expect(actual.warnings).toEqual([]);
   } else {
     expect(Exit.isSuccess(actual.exit)).toBe(true);
-    expect(actual.warnings.map(({ code }) => code)).toEqual(["LANDO_CA_TRUST_INCOMPLETE"]);
+    expect(actual.warnings).toMatchObject([
+      {
+        code: "LANDO_CA_TRUST_INCOMPLETE",
+        message: expect.stringMatching(
+          /^Lando could not check whether browsers trust the local CA:.*time limit/u,
+        ),
+        remediation: expect.stringContaining("`lando setup`"),
+      },
+    ]);
   }
 });
 
@@ -203,6 +254,10 @@ test("keeps the check result when the authority reports a refresh error", async 
 
   expect(checks?.map(({ verdict }) => verdict)).toEqual(["ready"]);
   expect(await Effect.runPromise(warnings)).toMatchObject([
-    { code: "LANDO_CA_TRUST_INCOMPLETE", remediation: "Repair browser profile permissions." },
+    {
+      code: "LANDO_CA_TRUST_INCOMPLETE",
+      message: "Lando could not check whether browsers trust the local CA: The browser store is read-only.",
+      remediation: expect.stringContaining("`lando setup`"),
+    },
   ]);
 });

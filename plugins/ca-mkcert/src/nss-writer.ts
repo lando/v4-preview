@@ -34,32 +34,37 @@ const withDatabaseView = <A, E>(files: DatabaseFiles, use: (view: string) => Eff
   );
 };
 
+type NssWriteRequest = {
+  readonly nickname: string;
+  readonly timeoutMs: number;
+} & ({ readonly kind: "add"; readonly root: string } | { readonly kind: "delete" });
+
 export const makeNssWriter =
   (processRunner: Context.Service.Shape<typeof ProcessRunner>) =>
-  (
-    binary: string,
-    files: DatabaseFiles,
-    request: {
-      readonly args: readonly [command: "-A" | "-D", ...string[]];
-      readonly root?: string;
-      readonly timeoutMs: number;
-    },
-  ) =>
+  (binary: string, files: DatabaseFiles, request: NssWriteRequest) =>
     withDatabaseView(
       files,
       Effect.fnUntraced(function* (view: string) {
         let args: readonly [command: "-A" | "-D", ...string[]];
-        if (request.root !== undefined) {
-          // Import the verified PEM even if rootCA.pem changes while the command runs.
-          const path = join(view, "rootCA.pem");
-          const root = request.root;
-          yield* Effect.tryPromise({
-            try: () => writeFile(path, root, { mode: 0o600 }),
-            catch: (cause) => caError("Cannot stage the verified NSS certificate.", { cause }),
-          });
-          args = [...request.args, "-i", path];
-        } else {
-          args = request.args;
+        switch (request.kind) {
+          case "add": {
+            // Import the verified PEM even if rootCA.pem changes while the command runs.
+            const path = join(view, "rootCA.pem");
+            const root = request.root;
+            yield* Effect.tryPromise({
+              try: () => writeFile(path, root, { mode: 0o600 }),
+              catch: (cause) => caError("Cannot stage the verified NSS certificate.", { cause }),
+            });
+            args = ["-A", "-t", "C,,", "-n", request.nickname, "-i", path];
+            break;
+          }
+          case "delete":
+            args = ["-D", "-n", request.nickname];
+            break;
+          default: {
+            const exhaustive: never = request;
+            return exhaustive;
+          }
         }
         return yield* processRunner
           .run({
