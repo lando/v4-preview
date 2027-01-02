@@ -17,7 +17,7 @@ describe("@lando/provider-docker plugin descriptor", () => {
         platform: "linux",
         env: {},
         dockerApi: {
-          info: Effect.succeed({ Architecture: "x86_64", OSType: "linux" }),
+          info: Effect.succeed({ ID: "fixture-docker", Architecture: "x86_64", OSType: "linux" }),
           request: (request) => {
             paths.push(request.path);
             return Effect.succeed({ status: 200, body: '{"Volumes":[{"Name":"legacy"}]}' });

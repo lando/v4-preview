@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { makeProviderDataPlane } from "@lando/container-runtime/data-plane";
-import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
 import { identityRedactor } from "@lando/sdk/command-result";
 import { StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, type VolumeIdentity, type VolumeRef } from "@lando/sdk/schema";
@@ -17,6 +16,7 @@ import {
   settleGoneVolume,
 } from "../../src/lifecycle/volume-removal.ts";
 import { makeTestStateStore, recordInterruptedPublication } from "../../src/testing/state-store.ts";
+import { podmanStorage } from "../support/podman-storage.ts";
 
 const appId = AppId.make("app");
 const ownerRoot = AbsolutePath.make("/apps/app");
@@ -218,14 +218,16 @@ test.each(["database-migration", "volume-initialization", "other-generation", "o
     const { identity } = volume;
     const { coordinationKey: key, nativeName: name } = identity;
     const info = { host: { hostname: "original" }, store: { graphRoot: "/storage" } };
-    const engine = podmanEngineIdentity(info, "test");
-    if (!engine) throw new TypeError("Expected a Podman identity.");
+    const { identity: engine, path: markerPath, response } = podmanStorage("test");
     const plane = makeProviderDataPlane({
       providerId: "lando",
       endpointNamespace: "test",
       redactor: identityRedactor,
       capabilities: { volumeSnapshot: "native" },
-      api: { info: Effect.succeed(info), request: () => Effect.succeed({ status: 404, body: "" }) },
+      api: {
+        info: Effect.succeed(info),
+        request: ({ path }) => Effect.succeed(path === markerPath ? response : { status: 404, body: "" }),
+      },
     });
     const receipt = {
       ...identity,

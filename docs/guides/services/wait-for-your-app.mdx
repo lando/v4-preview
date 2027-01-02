@@ -201,7 +201,7 @@ lando app:cache:refresh --format=json
 lando start
 ```
 
-Plan refresh validates the configuration without starting services. Start then waits until `.ready` exists. A missing file exhausts the configured attempts; create it and retry start. If another host process creates the file, launch that process before start and ensure it can finish without waiting for this app's routes or dependent services. Those may not exist until after the readiness gate, so probing an app URL here can make startup wait on itself.
+Plan refresh validates the configuration without starting services. Start then waits until `.ready` exists. A missing file makes the command exit with a nonzero status, so Lando retries the probe. If Lando refuses permission to run the host command, it stops waiting immediately. Check the reported permission before retrying. If another host process creates the file, launch that process before start and ensure it can finish without waiting for this app's routes or dependent services. Those may not exist until after the readiness gate, so probing an app URL here can make startup wait on itself.
 
 For that host example, the normalized `readiness` configuration value is below. This is a configuration fragment, not runtime health or a captured info result; omitted timing fields receive defaults during planning.
 
@@ -684,4 +684,5 @@ expect(names).toEqual(["cache", "web"]);
 
 - [Add Node.js](./node.mdx)
 - [Read service logs](../cli/service-logs.mdx)
+- [Trust HTTPS from a one-time setup job](../subsystems/certificates-mkcert.mdx#trust-https-from-a-one-time-setup-job)
 - [Add a Keycloak login server](./keycloak.mdx) for a readiness probe on an image without `curl`

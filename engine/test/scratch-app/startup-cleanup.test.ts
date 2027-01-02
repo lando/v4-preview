@@ -4,6 +4,7 @@ import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { DEPENDENCY_GATE_OPERATION } from "@lando/container-runtime/start-failure";
 import {
+  ArtifactBuildError,
   ProviderUnavailableError,
   ScratchAppError,
   ServiceNotReadyError,
@@ -41,6 +42,70 @@ const acquire = (options: { readonly keepOnFailure?: boolean; readonly detached?
       ...(options.keepOnFailure === undefined ? {} : { keepOnFailure: options.keepOnFailure }),
     }),
   );
+
+test.each(["build", "apply", "retained build"] as const)(
+  "scratch rolls back a failed %s using only recorded storage claims",
+  (phase) =>
+    withStartupFixture(
+      {
+        apply: () =>
+          Effect.fail(
+            new ProviderUnavailableError({
+              providerId: "lando",
+              operation: "apply",
+              message: "injected failure after recording inventory",
+              remediation: "Retry apply.",
+            }),
+          ),
+      },
+      async (f) => {
+        const retained = phase === "retained build";
+        const builder = Layer.succeed(BuildOrchestrator, {
+          build: (plan) =>
+            f.readMarker.pipe(
+              Effect.flatMap((marker) => {
+                if (marker === undefined) return Effect.die("Build reached a markerless store");
+                return phase === "apply"
+                  ? Effect.succeed({ plan, artifacts: new Map() })
+                  : Effect.fail(
+                      new ArtifactBuildError({
+                        providerId: "lando",
+                        operation: "build",
+                        message: "injected failure before recording inventory",
+                        remediation: "Retry the build.",
+                      }),
+                    );
+              }),
+            ),
+          buildApp: () => Effect.void,
+        });
+        const failed = await Effect.runPromiseExit(
+          acquire({ keepOnFailure: retained }).pipe(
+            Effect.scoped,
+            Effect.provide(f.layer.pipe(Layer.provide(builder))),
+          ),
+        );
+        expect(failureOf(failed)).toMatchObject({
+          _tag: "ScratchAppError",
+          cause: { _tag: phase === "apply" ? "ProviderUnavailableError" : "ArtifactBuildError" },
+        });
+        if (retained) {
+          const entry = [...f.entries.values()][0];
+          if (entry === undefined) throw new TypeError("Expected a retained scratch");
+          await Effect.runPromise(
+            ScratchAppService.pipe(
+              Effect.flatMap((scratch) => scratch.destroy(entry.id)),
+              Effect.provide(f.layer),
+            ),
+          );
+        }
+        expect(f.entries.size).toBe(0);
+        expect(f.nativeCalls).toEqual(phase === "apply" ? ["inventory cleanup"] : []);
+        expect(await readFile(join(f.sourceRoot, "keep.txt"), "utf8")).toBe("source survives");
+      },
+      { strictStorage: true },
+    ),
+);
 
 test.each([
   [false, false],
@@ -345,15 +410,16 @@ test("scratch interruption during apply reaps the acquiring instance", async () 
         "pre-app-start",
         "pre-start",
         "pre-scratch-destroy",
-        "pre-scratch-stop",
         "pre-stop",
         "post-stop",
-        "post-scratch-stop",
         "pre-destroy",
         "post-destroy",
         "post-scratch-destroy",
       ];
       expect(lifecycle.filter((tag) => nested.includes(tag))).toEqual(nested);
+      expect(lifecycle).not.toContain("pre-scratch-stop");
+      expect(lifecycle).not.toContain("post-scratch-stop");
+      expect(f.nativeCalls).toEqual(["inventory cleanup"]);
       expect(lifecycle).not.toContain("post-scratch-start");
       expect(lifecycle).not.toContain("post-start");
       expect(lifecycle).not.toContain("post-app-start");

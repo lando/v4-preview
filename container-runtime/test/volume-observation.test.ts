@@ -5,6 +5,12 @@ import { AbsolutePath, AppId, PortablePath } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { resolveNativeVolumeIdentity, volumeCoordinationKey } from "../src/native-volume-identity.ts";
 import { locateVolume, observeMountedVolume } from "../src/volume-observation.ts";
+import {
+  fakeStorageUuid,
+  replacementStorageUuid,
+  storageMarker,
+  storageMarkerName,
+} from "./support/fake-engine-assets.ts";
 
 test("preserves transport failures across volume and daemon observations", async () => {
   // Given an unavailable provider transport.
@@ -97,35 +103,42 @@ test("retains decode causes at daemon namespace and witness boundaries", async (
   }
 });
 
-test("keys a volume by its engine store, not Podman's per-request compatibility ID", async () => {
-  // Given a Podman compatibility endpoint that answers /info with a new random ID each time.
+test("without a configured endpoint, only a Podman marker supplies its volume coordination key", async () => {
+  // All connections report a different compatibility ID on every read.
   let requests = 0;
-  const podman = (graphRoot: string) => ({
+  const podman = (marker: string | undefined, hostname: string) => ({
     providerId: "lando",
     api: {
-      request: () =>
+      request: ({ path }: { readonly path: string }) =>
         Effect.sync(() => {
+          if (path === `/volumes/${storageMarkerName}`)
+            return marker === undefined
+              ? { status: 404, body: "" }
+              : { status: 200, body: JSON.stringify(storageMarker(marker)) };
           requests += 1;
           return {
             status: 200,
             body: JSON.stringify({
               ID: `random-${requests}`,
               BuildahVersion: "1.40.0",
-              Name: "host",
-              DockerRootDir: graphRoot,
+              Name: hostname,
+              DockerRootDir: "/store",
             }),
           };
         }),
     },
   });
   // When the same volume's coordination key is read twice, and once on another store.
-  const first = await Effect.runPromise(volumeCoordinationKey(podman("/store"), "data"));
-  const second = await Effect.runPromise(volumeCoordinationKey(podman("/store"), "data"));
-  const elsewhere = await Effect.runPromise(volumeCoordinationKey(podman("/other-store"), "data"));
+  const first = await Effect.runPromise(volumeCoordinationKey(podman(fakeStorageUuid, "host"), "data"));
+  const second = await Effect.runPromise(volumeCoordinationKey(podman(fakeStorageUuid, "renamed"), "data"));
+  const elsewhere = await Effect.runPromise(
+    volumeCoordinationKey(podman(replacementStorageUuid, "host"), "data"),
+  );
   // Then one engine store yields one key, and another store a different one.
   expect(first).toBeDefined();
   expect(second).toBe(first);
   expect(elsewhere).not.toBe(first);
+  expect(await Effect.runPromise(volumeCoordinationKey(podman(undefined, "host"), "data"))).toBeUndefined();
 });
 
 test("reports an unexpected daemon namespace HTTP status without its body", async () => {

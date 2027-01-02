@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeHostChangeApplier } from "@lando/engine/host-changes/apply";
 import type { ProcessExecError } from "@lando/sdk/errors";
+import type { PluginStateStore } from "@lando/sdk/plugins";
 import type { ToolArtifactEntry } from "@lando/sdk/schema";
 import type {
   CertificateAuthorityShape,
@@ -17,6 +18,7 @@ import { Cause, type Context, Effect, Exit, Stream } from "effect";
 import { makeMkcertCertificateAuthority } from "../src/ca.ts";
 import { MKCERT_TOOL_MANIFEST } from "../src/provision.ts";
 import type { WindowsTrustPaths } from "../src/windows-trust.ts";
+import { browserTrustState } from "./support/browser-trust-state.ts";
 import { makeFakeDownloader, sha256Hex } from "./support/fake-downloader.ts";
 
 export const text = (value: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(value);
@@ -142,7 +144,6 @@ export const makeFakeMkcertRunner = (options: {
       args: [...input.args],
       ...(input.env === undefined ? {} : { env: { ...input.env } }),
     });
-    if (input.args[0] === "-CAROOT") return okResult(`${options.caRoot}\n`);
     if (input.args[0] === "postinstall") {
       if (options.brewPostinstall === undefined) throw new Error(`unexpected brew run: ${input.cmd}`);
       return options.brewPostinstall();
@@ -276,6 +277,7 @@ export const makeCa = (
     readonly platform?: string;
     readonly env?: Readonly<Record<string, string | undefined>>;
     readonly hostTrustsPem?: (pem: string) => boolean;
+    readonly stateStore?: PluginStateStore;
     /** System bundle candidates; none exist unless a test supplies them, whatever the host has. */
     readonly linuxSystemBundles?: ReadonlyArray<string>;
     /** WSL markers and certutil.exe fallback; absent unless a test supplies them, whatever the host is. */
@@ -297,7 +299,8 @@ export const makeCa = (
       platform: overrides.platform ?? "linux",
       arch: overrides.arch ?? "x64",
       // No Homebrew unless a test supplies one, whatever the host has installed.
-      env: overrides.env ?? { PATH: "" },
+      env: { CAROOT: harness.caRoot, PATH: "", ...overrides.env },
+      stateStore: overrides.stateStore ?? browserTrustState(harness.root),
       hostTrustsPem: overrides.hostTrustsPem,
       linuxSystemBundles: overrides.linuxSystemBundles ?? [join(harness.root, "no-system-bundle.pem")],
       windowsTrustPaths: overrides.windowsTrustPaths ?? {

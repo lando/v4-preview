@@ -64,6 +64,7 @@ test.each<{ key: string; raw: string; saved: string | boolean; type?: ValueType 
   { key: "services.app.environment.DEBUG", raw: "true", type: "string", saved: "true" },
 ])("set $key $raw saves $saved", async ({ key, raw, saved, type }) => {
   const result = await set(key, raw, type);
-  expect(result).toMatchObject({ changed: true, value: saved });
+  expect(result).toMatchObject({ key, changed: true });
+  expect(result).not.toHaveProperty("value");
   expect(Bun.YAML.parse(await Bun.file(join(root, ".lando.yml")).text())).toHaveProperty(key, saved);
 });

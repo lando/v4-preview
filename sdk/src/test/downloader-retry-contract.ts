@@ -80,4 +80,51 @@ export const runDownloaderRetryContract = (harness: DownloaderContractHarness) =
       "HTTP 404 is classified and never retried",
       missing,
     );
+
+    const rateLimitedUrl = "https://contract.test/rate-limited.bin";
+    yield* harness.serveSource(rateLimitedUrl, bytes);
+    yield* failures.status(rateLimitedUrl, 429, { retryAfter: "10", count: 1 });
+    const rateLimited = yield* Effect.forkChild(
+      Effect.scoped(harness.service.download({ url: rateLimitedUrl, destination: { kind: "memory" } })).pipe(
+        Effect.provideService(OnlineAcquisition, true),
+      ),
+    );
+    const waitState = yield* Effect.raceFirst(
+      failures.nextRetry.pipe(Effect.as("retrying" as const)),
+      Fiber.await(rateLimited).pipe(Effect.as("finished" as const)),
+    );
+    let finishedEarly = true;
+    if (waitState === "retrying") {
+      yield* TestClock.adjust("9 seconds");
+      finishedEarly = rateLimited.pollUnsafe() !== undefined;
+      yield* TestClock.adjust("1 second");
+    }
+    const rateLimitedOutcome = yield* Fiber.await(rateLimited);
+    yield* requireContract(
+      waitState === "retrying" &&
+        !finishedEarly &&
+        rateLimitedOutcome._tag === "Success" &&
+        rateLimitedOutcome.value.sizeBytes === bytes.length,
+      "Retry-After on HTTP 429 waits the requested duration before retrying",
+      { waitState, finishedEarly, rateLimitedOutcome },
+    );
+
+    const aboveCapUrl = "https://contract.test/above-cap.bin";
+    yield* harness.serveSource(aboveCapUrl, bytes);
+    yield* failures.status(aboveCapUrl, 429, { retryAfter: "120", count: 1 });
+    const aboveCap = yield* Effect.result(
+      Effect.scoped(harness.service.download({ url: aboveCapUrl, destination: { kind: "memory" } })).pipe(
+        Effect.provideService(OnlineAcquisition, true),
+      ),
+    );
+    yield* requireContract(
+      Result.isFailure(aboveCap) &&
+        aboveCap.failure._tag === "DownloadFetchError" &&
+        aboveCap.failure.reason === "http-status" &&
+        aboveCap.failure.status === 429 &&
+        aboveCap.failure.retryAfterMs === 120_000 &&
+        aboveCap.failure.attempts === 1,
+      "Retry-After above the 60 s cap fails immediately while preserving retryAfterMs",
+      aboveCap,
+    );
   }).pipe(Effect.provide(TestClock.layer()));

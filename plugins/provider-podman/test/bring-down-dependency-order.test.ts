@@ -11,12 +11,13 @@ import {
   type DependencyPlan,
   ProviderId,
   ServiceName,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { persistAppliedPlan } from "../src/applied-state.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
-import { makeRuntimeProvider } from "./provider-fixture.ts";
+import { makeRuntimeProvider, podmanMarkerResponseFor, seededPodmanEngine } from "./provider-fixture.ts";
 
 const dependency = (name: string): DependencyPlan => ({
   service: ServiceName.make(name),
@@ -64,6 +65,8 @@ const makeFake = (plan: AppliedAppPlan) => {
       ping: Effect.void,
       request: (input: EngineHttpRequest) =>
         Effect.sync(() => {
+          const marker = podmanMarkerResponseFor(input);
+          if (marker !== undefined) return marker;
           calls.push(input);
           if (input.method === "GET" && input.path.startsWith("/containers/json?"))
             return { status: 200, body: "[]" };
@@ -85,12 +88,19 @@ const makeFake = (plan: AppliedAppPlan) => {
 const paths = (calls: ReadonlyArray<EngineHttpRequest>, method: EngineHttpRequest["method"]) =>
   calls.filter((call) => call.method === method).map((call) => call.path);
 
+const persistRecordedPlan = (store: ReturnType<typeof state>, plan: AppliedAppPlan) =>
+  seededPodmanEngine().pipe(
+    Effect.flatMap((engineIdentity) =>
+      persistAppliedPlan(store, appliedPlanRecord({ ...plan, engineIdentity })),
+    ),
+  );
+
 test("stop orders a recorded dependency through the real provider", async () => {
   // Given a pass-through plan with no edge and a record whose web depends on db.
   const passed = planOf([service("db"), service("web")]);
   const recorded = planOf([service("db"), service("web", [dependency("db")])]);
   const appliedPlanState = state();
-  await Effect.runPromise(persistAppliedPlan(appliedPlanState, recorded));
+  await Effect.runPromise(persistRecordedPlan(appliedPlanState, recorded));
   const fake = makeFake(passed);
   const provider = await Effect.runPromise(
     makeRuntimeProvider({ platform: "linux", env: {}, appliedPlanState, podmanApi: fake.api }),
@@ -107,7 +117,7 @@ test("remove keeps the recorded dependency order and deletes the dependent first
   const passed = planOf([service("db"), service("web")]);
   const recorded = planOf([service("db"), service("web", [dependency("db")])]);
   const appliedPlanState = state();
-  await Effect.runPromise(persistAppliedPlan(appliedPlanState, recorded));
+  await Effect.runPromise(persistRecordedPlan(appliedPlanState, recorded));
   const fake = makeFake(passed);
   const provider = await Effect.runPromise(
     makeRuntimeProvider({ platform: "linux", env: {}, appliedPlanState, podmanApi: fake.api }),
@@ -131,7 +141,7 @@ test("a passed plan that reverses the edge still follows the record", async () =
   const passed = planOf([service("db", [dependency("web")]), service("web")]);
   const recorded = planOf([service("db"), service("web", [dependency("db")])]);
   const appliedPlanState = state();
-  await Effect.runPromise(persistAppliedPlan(appliedPlanState, recorded));
+  await Effect.runPromise(persistRecordedPlan(appliedPlanState, recorded));
   const fake = makeFake(passed);
   const provider = await Effect.runPromise(
     makeRuntimeProvider({ platform: "linux", env: {}, appliedPlanState, podmanApi: fake.api }),
@@ -146,7 +156,7 @@ test("the record never widens the planned pass to a service only it names", asyn
   const passed = planOf([service("web")]);
   const recorded = planOf([service("web"), service("ghost", [dependency("web")])]);
   const appliedPlanState = state();
-  await Effect.runPromise(persistAppliedPlan(appliedPlanState, recorded));
+  await Effect.runPromise(persistRecordedPlan(appliedPlanState, recorded));
   const fake = makeFake(passed);
   const provider = await Effect.runPromise(
     makeRuntimeProvider({ platform: "linux", env: {}, appliedPlanState, podmanApi: fake.api }),

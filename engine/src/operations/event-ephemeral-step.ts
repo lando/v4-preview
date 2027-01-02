@@ -1,4 +1,5 @@
 import { isAbsolute, join, relative } from "node:path";
+import { withAppStorageMutation } from "@lando/container-runtime/provider-assembly";
 import { RedactionService } from "@lando/redaction/service";
 import { ToolingCompileError } from "@lando/sdk/errors";
 import {
@@ -25,6 +26,7 @@ import {
 } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option } from "effect";
+import { requireUnmanagedService } from "../execution/admission.ts";
 import { userAppRef } from "../landofile/app-resolution.ts";
 import { HostMountPoints, prepareHostMountPoints } from "../lifecycle/host-mount-points.ts";
 import { resolveCertsDir } from "../lifecycle/service-certificate-paths.ts";
@@ -32,7 +34,7 @@ import { withPlanVolumeCoordination } from "../lifecycle/volume-coordination.ts"
 import { volumeCreationRecorder } from "../lifecycle/volume-initialization.ts";
 import { ephemeralStepsUnsupported } from "../planner/resource-capabilities.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
-import { planAppKind } from "../providers/app-placement.ts";
+import { planAppKind, requireOwningEngine } from "../providers/app-placement.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
 import { OperationImagesRef, noteEventSteps } from "../services/operation-images.ts";
 import { runEphemeralToolingInvocation } from "../services/tooling-engine.ts";
@@ -132,7 +134,7 @@ const withGpgHomeSeed = (invocation: ToolingInvocation): ToolingInvocation => ({
 /**
  * Runs the one-off with the start overlays a started service gets (GPG agent, SSH agent,
  * host-proxy, debugger), validated as start validates them, from the app's own relay workers.
- * Relays the step started for a stopped app are stopped again afterwards, except after a
+ * Unretained relays for a stopped app are stopped again afterwards, except after a
  * successful `pre-start`, whose launch adopts them (and stops them if it fails before that). A
  * host without the app runtime services (an embedding host or a test) runs it without overlays.
  */
@@ -169,7 +171,7 @@ const withStepOverlays = Effect.fnUntraced(function* <E, R>(
       },
     });
   });
-  const stop = cleanupAppWorkers(app, "stop");
+  const stop = cleanupAppWorkers(app, "stop-unretained");
   const handedOff = (result: ToolingEngineResult) =>
     input.event === "pre-start" && result.exitCode === 0 && handoff !== undefined;
   // A failed step keeps its own failure; a cleanup failure after the step is the step's.
@@ -221,29 +223,19 @@ const withServiceVolumeCoordination = Effect.fnUntraced(function* <A, E, R>(
   });
 });
 
-/**
- * Runs compiled event invocations each in a one-off container of its service, in order, stopping
- * at the first non-zero exit like exec does. Nothing starts the service or its peers.
- */
-export const runEphemeralEventInvocations = Effect.fnUntraced(function* (input: {
+type EphemeralEventStep = {
   readonly plan: AppPlan;
   readonly tool: string;
   readonly invocations: ReadonlyArray<ToolingInvocation>;
   readonly builds: Option.Option<BuildOrchestrator["Service"]>;
   readonly event: LandofileEventName;
-}) {
-  const registry = yield* Effect.serviceOption(RuntimeProviderRegistry);
-  if (Option.isNone(registry))
-    return yield* Effect.fail(
-      new ToolingCompileError({
-        message: "Runtime provider registry is unavailable for event execution.",
-        tool: input.tool,
-      }),
-    );
-  const provider = yield* registry.value.select(input.plan);
-  const run = provider.runEphemeralService;
-  if (provider.capabilities.ephemeralServiceRun !== true || run === undefined)
-    return yield* Effect.fail(ephemeralStepsUnsupported(provider.id));
+};
+
+const executeInvocations = Effect.fnUntraced(function* (
+  input: EphemeralEventStep,
+  provider: RuntimeProviderShape,
+  run: NonNullable<RuntimeProviderShape["runEphemeralService"]>,
+) {
   const session = yield* (yield* EnvironmentValueResolver).openSession();
   let combined: ToolingEngineResult = { tool: input.tool, service: "", exitCode: 0, stdout: "", stderr: "" };
   for (const typed of input.invocations) {
@@ -302,3 +294,30 @@ export const runEphemeralEventInvocations = Effect.fnUntraced(function* (input: 
   }
   return combined;
 }, Effect.scoped);
+
+/**
+ * Runs compiled event invocations each in a one-off container of its service, in order, stopping
+ * at the first non-zero exit like exec does. Nothing starts the service or its peers.
+ */
+export const runEphemeralEventInvocations = Effect.fnUntraced(function* (input: EphemeralEventStep) {
+  yield* requireUnmanagedService;
+  const registry = yield* Effect.serviceOption(RuntimeProviderRegistry);
+  if (Option.isNone(registry))
+    return yield* Effect.fail(
+      new ToolingCompileError({
+        message: "Runtime provider registry is unavailable for event execution.",
+        tool: input.tool,
+      }),
+    );
+  const provider = yield* registry.value.select(input.plan);
+  const run = provider.runEphemeralService;
+  if (provider.capabilities.ephemeralServiceRun !== true || run === undefined)
+    return yield* Effect.fail(ephemeralStepsUnsupported(provider.id));
+
+  const body = executeInvocations(input, provider, run);
+  const bound = withAppStorageMutation(provider, input.plan, body);
+  if (bound !== undefined) return yield* bound;
+  const recorded = yield* registry.value.readAppliedPlanStrict(input.plan);
+  yield* requireOwningEngine(provider, planAppKind(input.plan), [recorded]);
+  return yield* body;
+});

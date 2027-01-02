@@ -23,6 +23,7 @@ import { MONGODB_CONFIG_TARGET, MONGODB_DEFAULT_VERSION, MONGODB_LISTENER } from
 import { MSSQL_LISTENER } from "./services/mssql.ts";
 import { MYSQL_CONFIG_TARGET, MYSQL_DEFAULT_VERSION, MYSQL_LISTENER } from "./services/mysql.ts";
 import { APP_MOUNT_TARGET as NGINX_APP_MOUNT, NGINX_LISTENER } from "./services/nginx.ts";
+import { NGINX_SERVER_CONFIG_TARGET } from "./services/nginx-config.ts";
 import { APP_MOUNT_TARGET as NODE_APP_MOUNT, NODE_LISTENER } from "./services/node.ts";
 import { OPENSEARCH_LISTENER } from "./services/opensearch.ts";
 import { APP_MOUNT_TARGET as PHP_APP_MOUNT, PHP_LISTENER } from "./services/php.ts";
@@ -160,7 +161,11 @@ export const buildServiceTypeFacts = (
       defaultVersion: MYSQL_DEFAULT_VERSION,
       configTargets: { server: MYSQL_CONFIG_TARGET },
     },
-    nginx: { ...http(NGINX_LISTENER), appMountTarget: NGINX_APP_MOUNT },
+    nginx: {
+      ...http(NGINX_LISTENER),
+      appMountTarget: NGINX_APP_MOUNT,
+      configTargets: { server: NGINX_SERVER_CONFIG_TARGET },
+    },
     node: {
       ...http(NODE_LISTENER),
       appMountTarget: NODE_APP_MOUNT,

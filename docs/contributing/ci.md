@@ -62,6 +62,41 @@ Record per-PR macOS and Windows performance results as advisory. Treat nightly p
 
 Finish the report with separate conclusions for **selected CI** and **broader acceptance**, each using the outcome vocabulary above. List every outstanding mandatory or applicable conditional row and its blocker or next action. Broader acceptance is `pass` only when all required evidence is current and passing; absent evidence must remain visible even when selected CI passes.
 
+### Compare local unit shard results
+
+On Linux x64, use a trusted, clean checkout with the pinned Bun, bootstrapped dependencies, generated SDK declarations, and both container helpers. Capture runs repository code. Never use it to run an untrusted PR. Start with the plan to inspect the revision, shard size and input digests without running tests.
+
+```bash
+bun scripts/hybrid-ci.ts plan 1/4
+evidence=$(mktemp -d)
+bun scripts/hybrid-ci.ts capture 1/4 "$evidence/local"
+bun scripts/hybrid-ci.ts compare 1/4 "$evidence/local" "$evidence/reference"
+```
+
+For the last command, put an existing second capture of the same revision in `$evidence/reference`. Each capture needs a fresh directory outside the checkout. Keep the directory private. The raw `unit.xml` may contain sensitive output. Do not upload it or commit it.
+
+Capture runs `bun run test:unit:shard 1/4` with `LANDO_TEST_RESULTS_DIR`. It measures elapsed time locally and omits the hosted timing collector's `--timings` and `--update-timings` flags. The receipt records the ordered selection, report and case digests, counts, commit, tree, original parents and setup fingerprints. For a GitHub pull request merge ref, compare the synthetic merge commit with its base and head parents in that order. Testing the branch tip alone does not cover that merge. A new merge commit needs fresh evidence.
+
+Linux shards normally include platform-specific skips. Capture keeps a receipt for a successful command with skips and exits nonzero with `captured-with-skips`. This tool cannot distinguish optional skips from required ones.
+
+Comparison recomputes the plan and reads both reports. For valid reports, inspect `local` and `reference` for case and skip counts, case digests and XML digests. Case identity includes skip status. A case mismatch, invalid report or changed input yields `incomparable`.
+
+When cases agree but either report includes skips or the reference has only `unit.xml`, comparison returns `matching-cases-incomplete` and lists the reasons. An XML file alone supplies no authenticated provenance or reference duration. Both incomplete and incomparable results exit nonzero.
+
+`matching-observations` means the recorded inputs and cases agree. Local files and timestamps cannot prove independent execution, installed dependencies, runner identity or hosted success. Every result is advisory and ineligible for reuse. Required checks still run. A future verifier would need authoritative workflow, job, attempt, revision and artifact evidence before counting any saved work.
+
+#### Compare a hosted observation
+
+After a successful Linux unit shard uploads its results, the advisory step tries to print one `hosted-observation` JSON line. It skips the attempt near the job deadline. The step reconstructs the plan from the checkout after the tests finish and summarizes the finished JUnit file. It prints counts and digests without test names or paths. A missing observation provides no evidence.
+
+Check the run, attempt, shard and checkout against GitHub. Save only the JSON object from that step as `observation.json`. In the same trusted checkout used for the local capture, run the comparison with the matching shard number.
+
+```bash
+bun scripts/hybrid-ci.ts compare-hosted 1/4 "$evidence/local" observation.json
+```
+
+This comparison always exits nonzero. A different revision or file selection prevents comparison. Matching cases remain incomplete, with separate reasons for skips and different job inputs such as a different Linux image. Compare the case digests across runs. The XML digest identifies the reported bytes, including run-specific timing, and cannot be independently checked without the report. Candidate code can forge the entire observation.
+
 ### Reproduce the problem first
 
 A fix starts from a failure you've seen on current `main`. Reproduce it in an isolated temp app with the command a user would run, and put the command, its output, and the provider in the PR description or in the issue it closes. Reviewers can then check the fix against the failure, not a description of it.
@@ -378,7 +413,15 @@ Even with `--file`, selection walks imports from every shard-eligible test. Its 
 
 Whenever the changed set touches `sdk/src/schema/` or `scripts/persisted-stores/`, the listing prints a hint naming the `schema-contracts` preset; see [generated schema and bundled-codegen gates](#generated-schema-and-bundled-codegen-gates).
 
-A changed `package.json`, `tsconfig*.json`, `bunfig.toml`, `bun.lock`, or `.bun-version` selects every test, with one exception. When a workspace package's `package.json` differs from the merge base only in `exports` entries and metadata fields (`author`, `bugs`, `contributors`, `description`, `funding`, `homepage`, `keywords`, `license`, `repository`), the selector picks the tests that import a changed, added, or removed subpath, tests that import the manifest and read a changed field, tests that name its repository path in a string, and tests or scripts that scan every workspace manifest. A module that imports the manifest but reads only unchanged fields, such as `version`, does not count. A changed subpath pattern (`./*`) or a change to any other field, including `scripts`, `version`, `landoPlugin`, and dependencies, still selects every test.
+A tool configuration file inside a guide fixture, recipe fixture, or recipe scaffold counts as project data. For example, changing `docs/guides/node/fixtures/node-vite/package.json` selects the Node guide and tests that read the fixture. An actual workspace manifest still follows the workspace rules.
+
+For workspace changes, the selector compares the current files with the merge base.
+
+- A change confined to `dependencies` and `devDependencies` selects the workspace's tests. Runtime dependency changes also select tests in dependent workspaces. A workspace's development dependencies apply only to that workspace.
+- For `bun.lock`, the selector follows the old and new dependency trees. A changed package resolution selects every workspace that uses that copy, including through transitive dependencies. Changes to the lockfile format, overrides, root dependencies, or entries the selector can't attribute select every test.
+- A workspace `package.json` change confined to `exports` and metadata (`author`, `bugs`, `contributors`, `description`, `funding`, `homepage`, `keywords`, `license`, `repository`) selects importers of changed, added, or removed subpaths. Changes to wildcard exports or other fields such as `scripts`, `version`, and `landoPlugin` select every test.
+
+The selector also follows readers of changed files, including tests or scripts that scan workspace manifests. A module that imports a manifest and reads only unchanged fields, such as `version`, doesn't count as a reader of a changed field. Changes to the root `package.json`, `bunfig.toml`, or `.bun-version` select every test. Typecheck-only changes to `tsconfig*.json` select configuration readers. Run `bun run typecheck` to check the types.
 
 Guide selection is separate from unit selection and has its own count line:
 
@@ -645,6 +688,12 @@ The check adds the PHP `zip` extension to the stock PHP CLI image for every supp
 
 The daily `wp-cli-bump` workflow runs the same check on Linux x64 and Linux arm64 runners before it opens or updates the PR. A failure on either one blocks publication. The workflow does not auto-merge. A failed run changes nothing for apps, which keep installing the committed pin. If you see a `wp-cli-bump automation failure` issue, its quoted log shows which check failed; the linked run has the rest.
 
+## Refresh Mutagen and its bundled agents
+
+Run `bun run update:mutagen` on Linux with Bun and Python 3.8 or newer. The updater reads the [latest stable Mutagen release](https://github.com/mutagen-io/mutagen/releases/latest) and its `SHA256SUMS`. When a newer release is available it downloads the macOS and Linux x64 and arm64 archives and the Windows x64 ZIP. It checks each archive's size and SHA-256 before checking the archive layout for the CLI, the agent bundle and its Linux amd64, arm64 and ARMv7 members. It never executes downloaded programs.
+
+The daily `mutagen-bump` workflow proposes `plugins/file-sync-mutagen/mutagen-pin.json` and its generated `mutagen-versions.json` in one rolling PR for review. Changes to the generated manifest select provider integration and the Windows native app lifecycle check on the PR. An unchanged release skips archive downloads. Use `bun run update:mutagen --verify-current` to recheck all five archives when the pin is current without changing files. Run `bun run codegen:mutagen-versions` to regenerate the manifest offline and `bun run test:selection mutagen-bump` for the updater and provisioning checks.
+
 ## Refresh the private Windows Docker CLI
 
 Run `bun run update:docker-cli` with Bun and Info-ZIP's `unzip` on Linux. The updater reads the [Docker Official Images catalog](https://github.com/docker-library/docker/blob/master/versions.json) for stable Docker 29 on Windows x64. A major version change needs separate review. The updater checks the official download URL and archive SHA-256, then reads the single `docker/docker.exe` member and checks its Windows x64 executable header. It records the size and SHA-256 of both files in `plugins/file-sync-mutagen/src/docker-cli-pin.json`. Ordinary `bun run codegen:docker-cli-versions` regenerates the tool manifest offline.
@@ -653,7 +702,7 @@ The daily `docker-cli-bump` workflow proposes only the pin and manifest. Run `bu
 
 ## Extend the internal maintenance workflows
 
-`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `docker-cli-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, `php-extensions-bump.yml`, `wp-cli-bump.yml`, and `test-timings-refresh.yml`. It runs only on `main` and keeps one rolling PR per caller up to date with the caller's owned paths. The `Lando Maintenance` GitHub App, not `GITHUB_TOKEN`, pushes the branch and opens the PR, so each new head starts the PR's own `pull_request` CI without manual run approval, including the required `ci` check. The workflow never force-pushes or auto-merges.
+`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `mutagen-bump.yml`, `docker-cli-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, `php-extensions-bump.yml`, `wp-cli-bump.yml`, and `test-timings-refresh.yml`. It runs only on `main` and keeps one rolling PR per caller up to date with the caller's owned paths. The `Lando Maintenance` GitHub App, not `GITHUB_TOKEN`, pushes the branch and opens the PR, so each new head starts the PR's own `pull_request` CI without manual run approval, including the required `ci` check. The workflow never force-pushes or auto-merges.
 
 ### Know when a run publishes
 
@@ -1213,7 +1262,7 @@ Nightly runs every generated `[e2e]` guide scenario and the live integration sui
 | Job | Cells | Runs | Limit per cell |
 | --- | --- | --- | --- |
 | `guide-e2e` | Each platform, five shards | `run-guide-scenarios.ts --e2e --shard=<n>/5` | 60 minutes |
-| `provider-lando-e2e` | Each platform | `test:selection nightly-provider-e2e`, plus `test:selection ca-mkcert-homebrew-trust-live` on Linux x64 | 90 minutes |
+| `provider-lando-e2e` | Each platform | `test:selection nightly-provider-e2e`, plus `test:selection ca-mkcert-homebrew-trust-live` and `test:selection ca-mkcert-nss-trust-live` on Linux x64 | 90 minutes |
 
 One failing cell does not cancel the others, and a failed runtime bundle build fails only that platform's cells. Every cell downloads the container helper and the runtime bundle built for its commit, compiles `dist/lando` for its platform, prepares the managed `lando` provider with `lando setup`, requires a passing `lando doctor`, and pre-pulls images.
 

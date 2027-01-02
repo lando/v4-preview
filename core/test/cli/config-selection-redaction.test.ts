@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as ConfigLayer from "@lando/engine/services/config";
 import * as FileSystemLayer from "@lando/engine/services/file-system";
+import { validateToolInput } from "@lando/mcp/registry";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
@@ -29,12 +30,16 @@ import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
 import { type RenderContext, renderUiResult } from "../../src/cli/renderer-boundary.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
-import { loadedBuiltIns } from "../_support/built-in-specs.ts";
+import { builtInSpec, loadedBuiltIns } from "../_support/built-in-specs.ts";
 import { globalConfigLayer } from "../_support/global-config-layer.ts";
 import { layer as landofileLayer, testStateStoreLayer } from "../_support/landofile-layer.ts";
 import { withCwd } from "../_support/temp-cwd.ts";
 
-type Input = { readonly args?: Record<string, unknown>; readonly flags?: Record<string, unknown> };
+type Input = {
+  readonly args?: Record<string, unknown>;
+  readonly flags?: Record<string, unknown>;
+  readonly stdin?: string;
+};
 type Path = ReadonlyArray<string | number>;
 type Redaction = ReturnType<typeof makeRedactionService>;
 
@@ -45,7 +50,7 @@ const mcpSpec = (id: string): LandoCommandSpec => {
 };
 
 /** Runs a command as the CLI does, inside a root that holds an app, its global app, and a config.yml. */
-const execute = (root: string, service: Redaction, spec: LandoCommandSpec, input: Input) =>
+const execute = (root: string, service: Redaction, spec: LandoCommandSpec, { stdin, ...input }: Input) =>
   withCwd(root, () =>
     Effect.runPromise(
       spec.run({ args: {}, flags: {}, ...input }).pipe(
@@ -67,7 +72,10 @@ const execute = (root: string, service: Redaction, spec: LandoCommandSpec, input
             Layer.succeed(CliInvocation, {
               cwd: root,
               env: { LANDO_USER_CONF_ROOT: join(root, "conf") },
-              io: createBufferedRendererIO(),
+              io: {
+                ...createBufferedRendererIO(),
+                ...(stdin === undefined ? {} : { stdin: new Blob([stdin]).stream() }),
+              },
               setExitCode: () => undefined,
             }),
           ),
@@ -344,28 +352,92 @@ test("a selected value is masked as the whole-document view masks it, at every p
 }, 120_000);
 
 test.each([
-  ["app:config:set", appConfigSetSpec],
-  ["meta:global:config:set", metaGlobalConfigSetSpec],
-])("%s masks a number it wrote under a secret-named key in every format", async (_, spec) => {
+  ["app:config:set", appConfigSetSpec, ".lando.yml"],
+  ["meta:global:config:set", metaGlobalConfigSetSpec, "global/.lando.yml"],
+] as const)("%s reports the selectors, not the numbers it writes", async (_, spec, relativeFile) => {
   await withRoot(async (root) => {
     await writeDocument(root, { "x-data": { plain: "kept" } });
     const service = makeRedactionService();
     const input = { args: { key: "x-data.api_token", value: "80000001" }, flags: { type: "number" } };
-    expect(await envelope(root, service, spec, input)).toMatchObject({
+    const receipt = await envelope(root, service, spec, input);
+    expect(receipt).toMatchObject({
       key: "x-data.api_token",
-      value: "[redacted]",
       changed: true,
     });
+    expect(receipt).not.toHaveProperty("value");
     const other = { args: { key: "x-data.other_token", value: "80000002" }, flags: { type: "number" } };
     for (const text of await texts(root, service, spec, other)) {
       expect(text).toContain("x-data.other_token");
-      expect(text).toContain("[redacted]");
-      expect(text).not.toContain("80000002");
+      expect(text).not.toMatch(/\[redacted\]|80000002/u);
     }
     const appended = { args: { key: "x-data.tokens[+]", value: "80000004" }, flags: { type: "number" } };
-    expect(await envelope(root, service, spec, appended)).toMatchObject({ value: "[redacted]" });
+    expect(await envelope(root, service, spec, appended)).toMatchObject({
+      changed: true,
+      affectedPaths: ["x-data.tokens"],
+    });
     const plain = { args: { key: "x-data.port", value: "80000003" }, flags: { type: "number" } };
-    expect(await envelope(root, service, spec, plain)).toMatchObject({ value: 80_000_003 });
+    const plainReceipt = await envelope(root, service, spec, plain);
+    expect(plainReceipt).toMatchObject({ key: "x-data.port", changed: true });
+    expect(plainReceipt).not.toHaveProperty("value");
+    expect(Bun.YAML.parse(await readFile(join(root, relativeFile), "utf8"))).toMatchObject({
+      "x-data": { api_token: 80_000_001, other_token: 80_000_002, port: 80_000_003, tokens: [80_000_004] },
+    });
+  });
+});
+
+test("config set from stdin produces the same value-free receipt before and after writing", async () => {
+  await withRoot(async (root) => {
+    await writeDocument(root, {});
+    const key = "serviceDefaults.environment";
+    const value = "TEAM: stdin-canary";
+    const input = {
+      args: { subcommand: "set", key },
+      flags: { "value-file": "-", type: "yaml" },
+      stdin: value,
+    };
+    const file = join(root, "conf/config.yml");
+    const original = "defaultRenderer: plain\n";
+    await writeFile(file, original);
+    const service = makeRedactionService();
+    for (const [dryRun, changed] of [
+      [true, true],
+      [false, true],
+      [false, false],
+    ] as const) {
+      const receipt = await envelope(root, service, metaConfigSpec, {
+        ...input,
+        flags: { ...input.flags, "dry-run": dryRun },
+      });
+      expect(receipt).toMatchObject({ subcommand: "set", key, configPath: file, changed, dryRun });
+      expect(receipt).not.toHaveProperty("value");
+      const saved = await readFile(file, "utf8");
+      if (dryRun) expect(saved).toBe(original);
+      else
+        expect(Bun.YAML.parse(saved)).toEqual({
+          defaultRenderer: "plain",
+          serviceDefaults: { environment: { TEAM: "stdin-canary" } },
+        });
+    }
+  });
+});
+
+test.each([
+  ["meta:config", { subcommand: "set", key: "serviceDefaults.environment.NOTE" }, "conf/config.yml"],
+  ["meta:global:config:set", { key: "x-note" }, "global/.lando.yml"],
+] as const)("%s returns a value-free receipt through its MCP projection", async (id, args, file) => {
+  await withRoot(async (root) => {
+    await writeDocument(root, {});
+    const spec = mcpRegistryFromBuiltIns(loadedBuiltIns).commandEntries.find(
+      ({ spec }) => spec.id === id,
+    )?.spec;
+    if (spec === undefined) throw new Error(`Missing MCP entry for ${id}`);
+    const value = "mcp-canary";
+    const input = validateToolInput(spec, { args: { ...args, value } });
+    const result = await execute(root, makeRedactionService(), builtInSpec(id), input);
+    const receipt = Schema.encodeUnknownSync(spec.resultSchema)(result);
+    expect(receipt).toMatchObject({ subcommand: "set", key: args.key, changed: true });
+    expect(receipt).not.toHaveProperty("value");
+    expect(await readFile(join(root, file), "utf8")).toContain(value);
   });
 });
 
@@ -440,9 +512,10 @@ test.each(["raw", "merged"] as const)(
         expect(text).not.toContain("literalsecret77");
       }
       const written = { args: { key: "services.web.environment.STORE_TOKEN", value: "${secret:OTHER}" } };
-      expect(await envelope(root, service, appConfigSetSpec, written)).toMatchObject({
-        value: "${secret:OTHER}",
-      });
+      expect(await envelope(root, service, appConfigSetSpec, written)).not.toHaveProperty("value");
+      expect(read.valueOf(await envelope(root, service, read.spec, read.select(written.args.key)))).toBe(
+        "${secret:OTHER}",
+      );
     });
   },
 );
@@ -655,9 +728,9 @@ test.each(["raw", "merged", "resolved"] as const)(
 );
 
 test.each([
-  ["app:config:set", appConfigSetSpec],
-  ["meta:global:config:set", metaGlobalConfigSetSpec],
-])("%s shows the definition it wrote and masks the secrets inside it", async (_, spec) => {
+  ["app:config:set", appConfigSetSpec, ".lando.yml"],
+  ["meta:global:config:set", metaGlobalConfigSetSpec, "global/.lando.yml"],
+] as const)("%s writes whole definitions without echoing any fields", async (_, spec, relativeFile) => {
   await withRoot(async (root) => {
     await writeDocument(root, {});
     const definition = {
@@ -669,15 +742,22 @@ test.each([
       args: { key: "services.auth-token", value: JSON.stringify(definition) },
       flags: { type: "json" },
     };
-    const shown = { ...definition, environment: { DB_PASSWORD: "[redacted]" } };
     const service = makeRedactionService();
-    expect(await envelope(root, service, spec, input)).toMatchObject({ value: shown });
+    const receipt = await envelope(root, service, spec, input);
+    expect(receipt).toMatchObject({ key: "services.auth-token", changed: true });
+    expect(receipt).not.toHaveProperty("value");
     for (const text of await texts(root, service, spec, input)) {
-      expect(text).toContain("npm start");
-      expect(text).not.toContain("literalsecret79");
+      expect(text).toContain("services.auth-token");
+      expect(text).not.toMatch(/npm start|literalsecret79|\[redacted\]/u);
     }
     const task = { args: { key: "tooling.reset-password", value: "drush upwd admin" }, flags: {} };
-    expect(await envelope(root, service, spec, task)).toMatchObject({ value: "drush upwd admin" });
+    const taskReceipt = await envelope(root, service, spec, task);
+    expect(taskReceipt).toMatchObject({ key: "tooling.reset-password", changed: true });
+    expect(taskReceipt).not.toHaveProperty("value");
+    expect(Bun.YAML.parse(await readFile(join(root, relativeFile), "utf8"))).toMatchObject({
+      services: { "auth-token": definition },
+      tooling: { "reset-password": "drush upwd admin" },
+    });
   });
 });
 
@@ -828,9 +908,9 @@ test.each([
 );
 
 test.each([
-  ["app:config:set", appConfigSetSpec],
-  ["meta:global:config:set", metaGlobalConfigSetSpec],
-])("%s hides the variables it wrote", async (_, spec) => {
+  ["app:config:set", appConfigSetSpec, ".lando.yml"],
+  ["meta:global:config:set", metaGlobalConfigSetSpec, "global/.lando.yml"],
+] as const)("%s stores each variable form without exposing any entries", async (_, spec, relativeFile) => {
   await withRoot(async (root) => {
     await writeDocument(root, {
       services: { web: { type: "node:22" }, "auth-token": { type: "node:22" } },
@@ -847,15 +927,18 @@ test.each([
           flags: { type: "json" },
         };
         const service = makeRedactionService();
-        const shown = JSON.stringify(await envelope(root, service, spec, input));
-        expect(shown, `${name} ${JSON.stringify(value)}`).not.toMatch(canary);
-        expect(shown).toContain("ops");
-        for (const text of await texts(root, service, spec, input)) expect(text).not.toMatch(canary);
+        const receipt = await envelope(root, service, spec, input);
+        expect(receipt, `${name} ${JSON.stringify(value)}`).not.toHaveProperty("value");
+        expect(Bun.YAML.parse(await readFile(join(root, relativeFile), "utf8"))).toMatchObject({
+          services: { [name]: { [field]: value } },
+        });
+        for (const text of await texts(root, service, spec, input))
+          expect(text).not.toMatch(/literalcanary|ops|\[redacted\]/u);
       }
     for (const key of ["services.web.environment.MYSQL_PASS", "services.auth-token.environment.MYSQL_PASS"]) {
       const input = { args: { key, value: String(numberCanary) }, flags: { type: "number" } };
       const service = makeRedactionService();
-      expect(await envelope(root, service, spec, input), key).toMatchObject({ value: "[redacted]" });
+      expect(await envelope(root, service, spec, input), key).not.toHaveProperty("value");
       for (const text of await texts(root, service, spec, input)) expect(text, key).not.toMatch(canary);
     }
   });
@@ -872,19 +955,19 @@ test("a host config command masks copies of any secret in its document", async (
       }),
     );
     const service = makeRedactionService();
-    for (const input of [
-      {
-        args: { subcommand: "set", key: "defaultSecretStore", value: "literalcanary" },
-        flags: { "dry-run": true },
-      },
-      ...["raw", "resolved"].flatMap((source) => [
-        { flags: { source } },
-        ...["defaultSecretStore", "commandAliases.custom", "serviceDefaults.environment"].flatMap((key) => [
-          { args: { subcommand: "get", key }, flags: { source } },
-          { flags: { source, path: key } },
-        ]),
+    const written = await envelope(root, service, metaConfigSpec, {
+      args: { subcommand: "set", key: "defaultSecretStore", value: "literalcanary" },
+      flags: { "dry-run": true },
+    });
+    expect(written).toMatchObject({ key: "defaultSecretStore", dryRun: true, changed: false });
+    expect(written).not.toHaveProperty("value");
+    for (const input of ["raw", "resolved"].flatMap((source) => [
+      { flags: { source } },
+      ...["defaultSecretStore", "commandAliases.custom", "serviceDefaults.environment"].flatMap((key) => [
+        { args: { subcommand: "get", key }, flags: { source } },
+        { flags: { source, path: key } },
       ]),
-    ]) {
+    ])) {
       const shown = JSON.stringify(await envelope(root, service, metaConfigSpec, input));
       expect(shown, JSON.stringify(input)).toContain("[redacted]");
       expect(shown, JSON.stringify(input)).not.toMatch(canary);
@@ -1033,11 +1116,9 @@ test("every command whose schema says its selections were masked masks them", as
   expect([...selecting].sort()).toEqual([
     "app:config",
     "app:config:get",
-    "app:config:set",
     "app:config:view",
     "meta:config",
     "meta:global:config",
-    "meta:global:config:set",
   ]);
 });
 

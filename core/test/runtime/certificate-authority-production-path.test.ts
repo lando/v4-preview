@@ -40,8 +40,7 @@ test("bundled mkcert issues certs when the production runtime prepares a plan, n
         if (input.cmd !== binaryPath) {
           return { exitCode: 2, stdout: "", stderr: `unexpected command: ${input.cmd}` };
         }
-        // Like mkcert, -CAROOT only reports the directory and an issuing run creates a missing root.
-        if (input.args[0] === "-CAROOT") return { exitCode: 0, stdout: `${caRoot}\n`, stderr: "" };
+        // Like mkcert, an issuing run creates a missing root.
         if (input.args[0] === "-install") {
           if (input.env?.CAROOT !== caRoot) {
             return { exitCode: 2, stdout: "", stderr: "mkcert install requires the resolved CAROOT" };
@@ -72,6 +71,8 @@ test("bundled mkcert issues certs when the production runtime prepares a plan, n
     streamWithExit: () => Stream.empty,
   } satisfies Context.Service.Shape<typeof ProcessRunner>);
 
+  const previousCaRoot = process.env.CAROOT;
+  process.env.CAROOT = caRoot;
   try {
     await mkdir(appRoot, { recursive: true });
     await mkdir(binDir, { recursive: true });
@@ -105,7 +106,7 @@ test("bundled mkcert issues certs when the production runtime prepares a plan, n
             }),
           );
           const authority = yield* Context.get(context, CertificateAuthorityResolver).resolve;
-          yield* authority.setup({ force: false });
+          yield* authority.setup({ force: false, skipTrustInstall: true });
           const issuedBySetup = issuances.length;
           const plan = yield* planWithCapabilities(
             literalLandofile(landofile, appRoot),
@@ -120,7 +121,7 @@ test("bundled mkcert issues certs when the production runtime prepares a plan, n
 
     // Then: selection, issued files, CA material, and service plan metadata are production-shaped.
     expect(result.authorityId).toBe("mkcert");
-    // Trust is a planned host change; setup handed no approval, so mkcert never touched a store.
+    // This fixture exercises root creation and issuance, not host trust changes.
     expect(await exists(setupMarker)).toBe(false);
     expect(result.issuedWhilePlanning).toBe(0);
     // Setup needs one throwaway issuance to create the root; preparation needs the service leaf.
@@ -165,6 +166,8 @@ test("bundled mkcert issues certs when the production runtime prepares a plan, n
       { createHostPath: false, sourceIdentity: identity },
     ]);
   } finally {
+    if (previousCaRoot === undefined) Reflect.deleteProperty(process.env, "CAROOT");
+    else process.env.CAROOT = previousCaRoot;
     await rm(root, { recursive: true, force: true });
   }
 });

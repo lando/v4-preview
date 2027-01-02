@@ -602,6 +602,14 @@ export const TEST_SELECTIONS = [
     liveProvider: true,
   },
   {
+    id: "ca-mkcert-nss-trust-live",
+    paths: ["plugins/ca-mkcert/test/nss-trust.integration.test.ts"],
+    unit: "exclude",
+    jobs: [{ workflow: "nightly.yml", job: "provider-lando-e2e" }],
+    needs: "LANDO_TEST_DOCKER_SOCKET and network for Debian and Ubuntu NSS packages",
+    liveProvider: true,
+  },
+  {
     id: "nightly-tier",
     paths: NIGHTLY_TIER_TESTS,
     unit: "exclude",
@@ -639,6 +647,17 @@ export const TEST_SELECTIONS = [
     jobs: [{ workflow: "nightly.yml", job: "service-listener-matrix-linux-x64" }],
     needs: "LANDO_TEST_LISTENER_MATRIX_STRICT=1 and live socket",
     liveProvider: true,
+  },
+  {
+    id: "mutagen-bump",
+    paths: [
+      "plugins/file-sync-mutagen/test/mutagen-update.test.ts",
+      "plugins/file-sync-mutagen/test/mutagen-archive.test.ts",
+      "plugins/file-sync-mutagen/test/manifest.test.ts",
+      "plugins/file-sync-mutagen/test/provision.test.ts",
+      "plugins/file-sync-mutagen/test/provision-failure.test.ts",
+    ],
+    jobs: [{ workflow: "mutagen-bump.yml", job: "bump" }],
   },
   {
     id: "docker-cli-bump",

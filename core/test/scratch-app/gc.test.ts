@@ -195,6 +195,7 @@ const makeLayer = (
       pruneScratch: pruneScratch ?? ((id: string) => Effect.sync(() => pruned.push(id))),
       prepareScratch: (id) =>
         Effect.succeed({
+          hasServices: false,
           stop: Effect.succeed(false),
           destroy: (pruneScratch?.(id) ?? Effect.sync(() => pruned.push(id))).pipe(
             Effect.as({ removed: true, skipped: [] }),

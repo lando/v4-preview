@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { listCheckpoints, publishCheckpoint } from "@lando/data-mover/checkpoints";
 import { AppId } from "@lando/sdk/schema";
 import { EventService, RuntimeProviderRegistry } from "@lando/sdk/services";
+import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { prepareAppsGc } from "../../src/operations/apps-gc.ts";
 import {
@@ -10,6 +11,7 @@ import {
   type EngineRecordsObservation,
   type RootRecordEvidence,
 } from "../../src/providers/engine-records.ts";
+import { podmanStorage } from "../support/podman-storage.ts";
 import { byTag } from "./destroy-progress-topology-support.ts";
 import { appliedRoot, withBackup } from "./missing-root-backup-fixture.ts";
 
@@ -102,11 +104,25 @@ test.each(["unverified", "replaced", "removed"])(
   (state) =>
     withBackup(async (f) => {
       const { registry, applied, providerId } = appliedRoot(f.owner, currentApp);
+      let pruneRegistry = registry;
       if (state === "unverified") {
+        const recorded = podmanStorage("/run/managed.sock").identity;
+        const foreign = podmanStorage("/run/managed.sock", true).identity;
         const { id, digest, sizeBytes } = f.info;
         await f.writeSnapshot({
           ...f.info,
-          native: { provider: providerId, id, digest, sizeBytes, format: "native" },
+          native: { provider: providerId, id, digest, sizeBytes, format: "native", engine: recorded },
+        });
+        pruneRegistry = makeTestRuntimeProviderRegistry({
+          base: registry,
+          select: () =>
+            Effect.succeed({
+              ...TestRuntimeProvider,
+              id: providerId,
+              capabilities: { ...TestRuntimeProvider.capabilities, volumeSnapshot: "native" },
+              inspectVolumeSnapshot: () => Effect.succeed({ engine: foreign, status: "present" as const }),
+              listVolumeSnapshots: () => Effect.succeed([]),
+            }),
         });
       }
       const report = await Effect.runPromise(
@@ -129,7 +145,7 @@ test.each(["unverified", "replaced", "removed"])(
                   ),
             }),
           );
-        }).pipe(Effect.provideService(RuntimeProviderRegistry, registry), Effect.provide(f.layer)),
+        }).pipe(Effect.provideService(RuntimeProviderRegistry, pruneRegistry), Effect.provide(f.layer)),
       );
       const pre = byTag(f.events, "pre-destroy");
       const post = byTag(f.events, "post-destroy");

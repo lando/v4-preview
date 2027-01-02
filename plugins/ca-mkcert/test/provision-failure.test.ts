@@ -4,6 +4,7 @@ import { Downloader } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { makeMkcertCertificateAuthority } from "../src/ca.ts";
 import { failure, makeCaHarness, makeFakeMkcertRunner } from "./_fixtures.ts";
+import { browserTrustState } from "./support/browser-trust-state.ts";
 
 test("mkcert provisioning preserves download advice and appends the setup repair command", async () => {
   const harness = await makeCaHarness();
@@ -20,6 +21,7 @@ test("mkcert provisioning preserves download advice and appends the setup repair
       arch: "x64",
       processRunner: makeFakeMkcertRunner({ caRoot: harness.caRoot }).service,
       privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
+      stateStore: browserTrustState(harness.root),
       downloader: Downloader.of({
         id: "provision-failure",
         capabilities: {

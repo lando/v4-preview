@@ -84,6 +84,7 @@ describe("fresh system trust store check", () => {
       expect(unreadable).toMatchObject({
         state: "unknown",
         reason: "inspection-failed",
+        detail: expect.stringContaining("Lando could not read the system trust store"),
         remediation: INSTALL,
       });
       expect(unreadable.detail).toContain(missing);

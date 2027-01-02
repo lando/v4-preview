@@ -1,5 +1,7 @@
 import { Context, type Effect } from "effect";
 import type {
+  ExecutionPolicyError,
+  ExecutionSessionClosedError,
   HealthcheckTargetUnsupportedError,
   HostApprovalRequiredError,
   ServiceNotReadyError,
@@ -17,7 +19,11 @@ export class ServiceReadiness extends Context.Service<
       readonly services: ReadonlyArray<ServiceName>;
     }) => Effect.Effect<
       void,
-      ServiceNotReadyError | HealthcheckTargetUnsupportedError | HostApprovalRequiredError
+      | ServiceNotReadyError
+      | HealthcheckTargetUnsupportedError
+      | HostApprovalRequiredError
+      | ExecutionPolicyError
+      | ExecutionSessionClosedError
     >;
   }
 >()("@lando/core/ServiceReadiness") {}

@@ -16,16 +16,11 @@ import { builtInEntryForSpec } from "../../src/cli/built-in-command-registry.ts"
 import {
   appConfigExplainSpec,
   appConfigMcpSpecs,
-  appConfigSetSpec,
   appConfigSpec,
 } from "../../src/cli/command-specs/app-config.ts";
 import { infoSpec } from "../../src/cli/command-specs/app-lifecycle.ts";
 import { metaConfigSpec } from "../../src/cli/command-specs/meta-basic.ts";
-import {
-  metaGlobalConfigSetSpec,
-  metaGlobalConfigSpec,
-  metaGlobalInfoSpec,
-} from "../../src/cli/command-specs/meta-global.ts";
+import { metaGlobalConfigSpec, metaGlobalInfoSpec } from "../../src/cli/command-specs/meta-global.ts";
 import { maskNamedField } from "../../src/cli/commands/config-redaction.ts";
 import { presentEventCommandResult } from "../../src/cli/event-command-presentation.ts";
 import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
@@ -294,32 +289,11 @@ const reports = {
     }),
   },
 };
-const written = { subcommand: "set", affectedPaths: ["x-app"], key: "x-app", changed: true, dryRun: false };
-const writes = {
-  "app:config set": {
-    spec: appConfigSetSpec,
-    result: (value: unknown) => ({ ...written, filePath: "/app/.lando.yml", value: read(value) }),
-  },
-  "meta:config set": {
-    spec: metaConfigSpec,
-    result: (value: unknown) => ({
-      ...written,
-      configPath: "/conf/config.yml",
-      format: "table",
-      value: read(value),
-    }),
-  },
-  "meta:global:config set": {
-    spec: metaGlobalConfigSetSpec,
-    result: (value: unknown) => ({ ...written, filePath: "/global/.lando.yml", value: read(value) }),
-  },
-};
-const writeNames = Object.keys(writes) as ReadonlyArray<keyof typeof writes>;
 const infoCommands = {
   "app:info --create-config": { spec: infoSpec, result: infoWithCommand },
   "meta:global:info": { spec: metaGlobalInfoSpec, result: infoWithCommand },
 };
-const commands = { ...views, ...selections, ...reports, ...infoCommands, ...writes };
+const commands = { ...views, ...selections, ...reports, ...infoCommands };
 const commandNames = Object.keys(commands) as ReadonlyArray<keyof typeof commands>;
 
 /** What one command prints for a document: a terminal panel, piped text, or `--format=yaml`. */
@@ -493,19 +467,8 @@ describe("piped config text", () => {
 });
 
 describe("config set", () => {
-  test.each(writeNames)("%s prints the text after a masked secret", (command) => {
-    const second = "export API_TOKEN=abc\nPASSWORD='second-value\nlast-value";
-    for (const output of ["panel", "piped"] as const) {
-      const print = (value: unknown) => show(command, value, makeRedactionService(), [], output);
-      expect(print(cmd)).toContain(
-        String.raw`"export API_TOKEN=[redacted]\nnpm run seed\necho done\n" (text)`,
-      );
-      expect(print(second)).toContain(String.raw`"export API_TOKEN=[redacted]\nPASSWORD=[redacted]" (text)`);
-    }
-  });
-
   test(
-    "writes the exact value while printing it masked",
+    "writes the exact value without echoing it or a placeholder",
     async () => {
       const root = await mkdtemp(join(tmpdir(), "lando-config-set-"));
       try {
@@ -521,18 +484,29 @@ describe("config set", () => {
           LANDO_USER_DATA_ROOT: join(root, "home/data"),
           LANDO_USER_CACHE_ROOT: join(root, "home/cache"),
         };
-        const set = async (command: string, key: string, value: string, ...flags: string[]) => {
-          const args = [...command.split(" "), key, value, ...flags];
+        const set = async (command: string, key: string, ...input: string[]) => {
+          const args = [...command.split(" "), key, ...input];
           const { exitCode, stdout, stderr } = await runSource({ root, env }, args);
           expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
           return stdout;
         };
-        const printed = String.raw`"export API_TOKEN=[redacted]\nnpm run seed\necho done\n" (text)`;
+        const valueFile = join(root, "value.txt");
+        await writeFile(valueFile, `${cmd}\n`);
         // When
         const key = "services.web.environment.NOTE";
-        expect(await set("app:config:set", key, cmd)).toContain(printed);
-        expect(await set("meta:global:config:set", key, cmd)).toContain(printed);
-        expect(await set("meta:config set", "serviceDefaults.environment.NOTE", cmd)).toContain(printed);
+        for (const [command, selector] of [
+          ["app:config:set", key],
+          ["meta:global:config:set", key],
+          ["meta:config set", "serviceDefaults.environment.NOTE"],
+        ] as const) {
+          const text = await set(
+            command,
+            selector,
+            ...(command === "meta:global:config:set" ? ["--value-file", valueFile] : [cmd]),
+          );
+          expect(text).toContain(selector);
+          expect(text).not.toMatch(/abc123|\[redacted\]|npm run seed|echo done| → | = /u);
+        }
         const json = await set(
           "app:config:set",
           "services.web.environment.API_TOKEN",
@@ -542,6 +516,7 @@ describe("config set", () => {
         // Then
         const authored = String.raw`"export API_TOKEN=abc123\nnpm run seed\necho done\n"`;
         expect(json).not.toContain("abc123");
+        expect(JSON.parse(json).result).not.toHaveProperty("value");
         expect(await readFile(landofile, "utf8")).toBe(
           `${app}    environment:\n      NOTE: ${authored}\n      API_TOKEN: abc123\n`,
         );

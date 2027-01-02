@@ -13,12 +13,16 @@ import type { WorkspaceGitCapability, WorkspaceLifecycleCapability } from "./cap
 import { workspaceClient } from "./client.ts";
 import type { RecordedWorkspace } from "./client-list.ts";
 import type { WorkspaceScope } from "./intent.ts";
+import { type ExportWorkspaceOptions, exportWorkspace } from "./local/export.ts";
 import { fetchWorkspace } from "./local/fetch.ts";
 import {
   type CreateWorkspaceOptions,
+  type DryRunCreateWorkspaceOptions,
   type WorkspacePowerOptions,
+  type WorkspaceStartOptions,
   changeWorkspacePower,
   createWorkspace,
+  dryRunCreateWorkspace,
 } from "./local/lifecycle.ts";
 import {
   type WorkspaceInventory,
@@ -26,6 +30,7 @@ import {
   silentProviders,
   withRecordedOwners,
   workspaceDetails,
+  workspaceFolderProblem,
   workspaceHead,
   workspaceObserver,
 } from "./local/observe.ts";
@@ -36,11 +41,25 @@ import {
   removeWorkspace,
 } from "./local/remove-workspace.ts";
 import { unavailable } from "./receipts.ts";
+import { activeRemovalId } from "./selectors.ts";
+import { type TargetState, openWorkspaceTarget } from "./state.ts";
 import { makeWorkspaceTarget } from "./target.ts";
 
 export { type WorkspaceListResult, WorkspaceListResultSchema } from "./client-list.ts";
+export {
+  type WorkspaceBudgetOptions,
+  type WorkspaceBudgetResult,
+  WorkspaceBudgetResultSchema,
+  localWorkspaceBudget,
+} from "./local/budget.ts";
 export type { WorkspaceFetchDetails } from "./local/fetch.ts";
-export type { CreateWorkspaceOptions, WorkspacePowerOptions } from "./local/lifecycle.ts";
+export { HostHeadroom } from "./local/headroom.ts";
+export type {
+  CreateWorkspaceOptions,
+  DryRunCreateWorkspaceOptions,
+  WorkspacePowerOptions,
+  WorkspaceStartOptions,
+} from "./local/lifecycle.ts";
 export type { WorkspaceDetails } from "./local/observe.ts";
 export { type ProjectLocation, whereAmI } from "./local/project.ts";
 export type {
@@ -179,6 +198,14 @@ const warnUnconfirmed = Effect.fnUntraced(function* (
 const scopeKey = (scope: WorkspaceScope) =>
   JSON.stringify([scope.installationId, scope.projectId, scope.offer?.label, scope.offer?.generation]);
 
+const describeFolder = Effect.fnUntraced(function* <A extends WorkspaceInfo>(
+  state: TargetState | null,
+  row: A,
+) {
+  const problem = yield* workspaceFolderProblem(state, row);
+  return problem === undefined ? row : { ...row, reason: `${problem.message} ${problem.remediation}` };
+});
+
 const listRead = (project: string, env: Readonly<Record<string, string | undefined>>, paths: LandoPaths) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -225,7 +252,8 @@ const listRead = (project: string, env: Readonly<Record<string, string | undefin
         };
       });
       yield* warnUnconfirmed(workspaces, inventory, retryCommand);
-      return { workspaces };
+      const state = yield* (yield* openWorkspaceTarget).get;
+      return { workspaces: yield* Effect.forEach(workspaces, (row) => describeFolder(state, row)) };
     }),
   );
 
@@ -250,10 +278,14 @@ const statusRead = (
         lifecycle: lifecycleCapability(observer),
       });
       const origin = { origin: "native", surface: "cli", repositoryRoot: project } as const;
+      const { workspaceId } = (yield* client.lookup(selector)).info;
+      const state = yield* (yield* openWorkspaceTarget).get;
+      const removalId = requestId === undefined ? activeRemovalId(state, workspaceId) : undefined;
+      const removal = removalId === undefined ? undefined : yield* client.request(removalId);
       const answer = yield* client.status(
-        selector,
+        workspaceId,
         (query) => target.status({ origin, ...query }),
-        requestId,
+        requestId ?? removal?.intent.requestId,
       );
       const root = answer.workspace?.directory;
       const routes =
@@ -267,7 +299,9 @@ const statusRead = (
         inventory,
         retryCommand,
       );
-      return result;
+      return result.workspace === undefined
+        ? result
+        : { ...result, workspace: yield* describeFolder(state, result.workspace) };
     }),
   );
 
@@ -289,18 +323,45 @@ const fetchFromWorkspace = Effect.fnUntraced(function* (projectRoot: string, sel
   return yield* fetchWorkspace({ projectRoot, selector, host, target });
 }, Effect.scoped);
 
+export const dryRunLocalCreateWorkspace = Effect.fn("Workspaces.dryRunCreate")(function* (
+  cwd: string,
+  options: DryRunCreateWorkspaceOptions,
+) {
+  const paths = yield* PathsService;
+  const env = (yield* resolveScopedHostEnv()) ?? {};
+  const inventory = inventoryEffect("apps:workspace:create", "lando workspace:list", env, paths);
+  return yield* dryRunCreateWorkspace(cwd, options, inventory);
+});
+
 export const openLocalWorkspaces = Effect.fn("Workspaces.openLocal")(function* (location: ProjectLocation) {
   const paths = yield* PathsService;
   const env = (yield* resolveScopedHostEnv()) ?? {};
-  const inventory = (method: "create" | "start" | "stop" | "remove") =>
+  const inventory = (method: "create" | "start" | "stop" | "remove" | "export") =>
     inventoryEffect(`apps:workspace:${method}`, "lando workspace:list", env, paths);
   return {
     create: (options: CreateWorkspaceOptions) => createWorkspace(location, options, inventory("create")),
-    start: (options: WorkspacePowerOptions) =>
+    start: (options: WorkspaceStartOptions) =>
       changeWorkspacePower(location.projectRoot, { method: "start", ...options }, inventory("start")),
     stop: (options: WorkspacePowerOptions) =>
       changeWorkspacePower(location.projectRoot, { method: "stop", ...options }, inventory("stop")),
     fetch: (selector: string) => fetchFromWorkspace(location.projectRoot, selector),
+    export: (selector: string, options: ExportWorkspaceOptions) =>
+      Effect.scoped(
+        resolveProviderInventoryRegistry(
+          {
+            commandId: "apps:workspace:export",
+            retryCommand: "lando workspace:list",
+            plugins: { policy: "discovery", discovery: { app: false } },
+          },
+          env,
+        ).pipe(
+          Effect.flatMap((registry) =>
+            exportWorkspace(location.projectRoot, selector, options, inventory("export")).pipe(
+              Effect.provideService(RuntimeProviderRegistry, registry),
+            ),
+          ),
+        ),
+      ),
     remove: <E, R>(
       options: RemoveWorkspaceOptions,
       confirm: (preview: RemovalPreview) => Effect.Effect<readonly string[], E, R>,

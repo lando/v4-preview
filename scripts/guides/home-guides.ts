@@ -372,6 +372,8 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "db-commands",
     guide: "docs/guides/tooling/db-import-export.mdx",
     sources: [
+      "data-mover/src/forget-snapshot.ts",
+      "engine/src/operations/snapshot-forget.ts",
       "data-mover/src/snapshot-retention.ts",
       "plugins/sql/src/actions.ts",
       "plugins/sql/src/checked-execution.ts",
@@ -644,6 +646,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/github-actions/src/plan-report.ts",
       "plugins/github-actions/src/plan-schema.ts",
       "plugins/github-actions/src/plan.ts",
+      "plugins/github-actions/src/planning/compatibility.ts",
       "plugins/github-actions/src/planning/errors.ts",
       "plugins/github-actions/src/planning/events.ts",
       "plugins/github-actions/src/planning/graph.ts",
@@ -757,6 +760,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "landofile-config-writes",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: [
+      "core/src/cli/commands/config-value-file.ts",
+      "core/src/cli/commands/config-value-file-bytes.ts",
+      "core/src/cli/commands/config-value-file-path.ts",
+      "engine/src/config-write/batch-edit.ts",
+      "engine/src/config-write/batch-input.ts",
+      "engine/src/operations/app-config-batch.ts",
       "engine/src/operations/app-config-effective.ts",
       "engine/src/operations/app-config-write.ts",
       "engine/src/operations/app-config-write-document.ts",
@@ -764,8 +773,10 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/config-write/app-config-file.ts",
       "engine/src/config-write/mutation.ts",
       "engine/src/config-write/publish.ts",
+      "engine/src/config-write/set-reporting.ts",
       "engine/src/config-write/write-advice.ts",
       "engine/src/config-write/write-issues.ts",
+      "engine/src/services/landofile-replacement-diagnostics.ts",
     ],
   },
   {
@@ -1512,6 +1523,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["templates/drupal-module/template.yml", "templates/drupal-module/files/**"],
   },
   {
+    feature: "template-full-stack",
+    guide: "templates/full-stack/README.mdx",
+    sources: ["templates/full-stack/template.yml", "templates/full-stack/files/**"],
+  },
+  {
     feature: "template-ghost-theme",
     guide: "templates/ghost-theme/README.mdx",
     sources: ["templates/ghost-theme/template.yml", "templates/ghost-theme/files/**"],
@@ -1628,6 +1644,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/tooling/git-worktrees.mdx",
     sources: [
       "core/src/cli/command-specs/apps-workspace.ts",
+      "core/src/cli/commands/apps-workspace-budget.ts",
       "core/src/cli/commands/apps-workspace-create.ts",
       "core/src/cli/commands/apps-workspace-fetch.ts",
       "core/src/cli/commands/apps-workspace-remove.ts",

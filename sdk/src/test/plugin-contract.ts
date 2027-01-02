@@ -7,7 +7,6 @@ import type { ServiceType } from "../services/index.ts";
 import { ContractFailure, isNonEmptyString } from "./_shared.ts";
 
 type PluginLayerExportName =
-  | "ca"
   | "engine"
   | "logger"
   | "provider"
@@ -19,6 +18,7 @@ type PluginLayerExportName =
 export interface PluginContractInput {
   readonly manifest: unknown;
   readonly layers?: Partial<Record<PluginLayerExportName, Layer.Layer<never, unknown, unknown>>>;
+  readonly certificateAuthorities?: LandoPluginModule["certificateAuthorities"];
   readonly globalServices?: ReadonlyMap<string, Effect.Effect<unknown, unknown, never>>;
   readonly serviceTypes?: ReadonlyMap<string, ServiceType>;
   readonly snapshotParticipants?: LandoPluginModule["snapshotParticipants"];
@@ -29,7 +29,6 @@ const pluginContributionLayerExports: ReadonlyArray<{
   readonly key: keyof NonNullable<PluginManifest["contributes"]>;
   readonly exportName: PluginLayerExportName;
 }> = [
-  { key: "certificateAuthorities", exportName: "ca" },
   { key: "fileSyncEngines", exportName: "engine" },
   { key: "loggers", exportName: "logger" },
   { key: "providers", exportName: "provider" },
@@ -188,6 +187,14 @@ export const runPluginContract = Effect.fnUntraced(function* (
       { id },
     );
   }
+
+  const authorities = contributions.certificateAuthorities ?? [];
+  yield* requirePluginContract(
+    authorities.length === (input.certificateAuthorities?.size ?? 0) &&
+      authorities.every(({ id }) => typeof input.certificateAuthorities?.get(id)?.make === "function"),
+    "certificateAuthorities ids match the declared factories",
+    authorities,
+  );
 
   const participants = contributions.snapshotParticipants ?? [];
   yield* requirePluginContract(

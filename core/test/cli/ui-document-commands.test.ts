@@ -20,7 +20,9 @@ import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.t
 import { appConfigSpec } from "../../src/cli/command-specs/app-config.ts";
 import { appTrustSpec } from "../../src/cli/command-specs/app-trust.ts";
 import {
+  workspaceBudgetSpec,
   workspaceCreateSpec,
+  workspaceExportSpec,
   workspaceFetchSpec,
   workspaceListSpec,
   workspaceRemoveSpec,
@@ -96,7 +98,7 @@ import {
   renderShareResult,
   renderShareStopResult,
 } from "../../src/cli/commands/share.ts";
-import { renderSnapshotGcReport } from "../../src/cli/commands/snapshots-gc.ts";
+import { renderSnapshotForget, renderSnapshotGcReport } from "../../src/cli/commands/snapshots-gc.ts";
 import { renderSourceGcReport } from "../../src/cli/commands/sources-gc.ts";
 import { renderStopAppResult } from "../../src/cli/commands/stop.ts";
 import { renderStorageListResult } from "../../src/cli/commands/storage.ts";
@@ -190,6 +192,62 @@ const surfaces: ReadonlyArray<{
   readonly dataHeadings?: readonly string[];
   readonly render: (ctx?: RenderContext) => string;
 }> = [
+  {
+    name: "apps:workspace:budget",
+    render: (ctx) =>
+      renderedText(
+        workspaceBudgetSpec.render?.(
+          {
+            source: "configured",
+            budget: { cpus: 4, memoryBytes: 8 * 1024 ** 3 },
+            claimed: { cpus: 1, memoryBytes: 2 * 1024 ** 3 },
+            overcommitted: false,
+            headroom: {
+              detectedCpus: 8,
+              detectedMemoryBytes: 16 * 1024 ** 3,
+              availableMemoryBytes: 10 * 1024 ** 3,
+              effectiveAvailableMemoryBytes: 10 * 1024 ** 3,
+              loadAverage1m: 0.75,
+            },
+          },
+          undefined,
+          ctx,
+        ),
+        ctx,
+      ) ?? "",
+  },
+  {
+    name: "apps:workspace:create (--dry-run)",
+    render: (ctx) =>
+      renderedText(
+        workspaceCreateSpec.render?.(
+          {
+            mode: "local",
+            chosen: "local",
+            candidates: [
+              {
+                machine: "local",
+                verdict: "fits",
+                reason: "fits",
+                budget: { cpus: 4, memoryBytes: 8 * 1024 ** 3 },
+                claimed: { cpus: 1, memoryBytes: 2 * 1024 ** 3 },
+                reclaimable: { cpus: 0, memoryBytes: 0 },
+                requested: { cpus: 1, memoryBytes: 2 * 1024 ** 3 },
+                headroom: {
+                  detectedCpus: 8,
+                  detectedMemoryBytes: 16 * 1024 ** 3,
+                  availableMemoryBytes: 10 * 1024 ** 3,
+                  effectiveAvailableMemoryBytes: 10 * 1024 ** 3,
+                },
+              },
+            ],
+          },
+          undefined,
+          ctx,
+        ),
+        ctx,
+      ) ?? "",
+  },
   ...(
     [
       ["create", workspaceCreateSpec],
@@ -254,6 +312,26 @@ const surfaces: ReadonlyArray<{
             ref: "refs/lando/workspaces/fix-cart-3f2a9c1e",
             kept: [],
             removed: ["/tmp/shop.workspaces/fix-cart-3f2a9c1e", "volume shop_database"],
+          },
+          undefined,
+          ctx,
+        ),
+        ctx,
+      ) ?? "",
+  },
+  {
+    name: "apps:workspace:export",
+    render: (ctx) =>
+      renderedText(
+        workspaceExportSpec.render?.(
+          {
+            path: "/tmp/cart.patch",
+            baseCommit: "a".repeat(40),
+            headCommit: "b".repeat(40),
+            sha256: "c".repeat(64),
+            bytes: 123,
+            complete: false,
+            omitted: [{ path: "notes.txt", reason: "untracked" }],
           },
           undefined,
           ctx,
@@ -757,7 +835,6 @@ const surfaces: ReadonlyArray<{
           file: "/tmp/demo/lando.yml",
           subcommand: "set",
           key: "name",
-          value: "demo",
           changed: true,
           editSavedLabel: "Landofile",
         },
@@ -1222,6 +1299,22 @@ const surfaces: ReadonlyArray<{
   {
     name: "meta:templates:list",
     render: (ctx) => renderedText(templatesListSpec.render?.({ templates: [] }, undefined, ctx), ctx) ?? "",
+  },
+  {
+    name: "meta:snapshots:forget",
+    render: (ctx) =>
+      renderSnapshotForget(
+        {
+          id: "example",
+          app: "demo",
+          store: "files",
+          ownerKey: "a".repeat(64),
+          digest: "sha256:example",
+          forgotten: false,
+          imageStatus: "unknown",
+        },
+        ctx,
+      ),
   },
   {
     name: "meta:snapshots:gc",

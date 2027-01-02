@@ -390,6 +390,31 @@ test("an owner-only worker document without a valid control record cannot claim 
   expect(report.unreadableRecords).toMatchObject([{ path, kind: "worker-state" }]);
 });
 
+test("an invalid retention mark keeps a worker visible and retryable", async () => {
+  const f = fixture([]);
+  const { root, id } = at("gone");
+  const directory = f.paths.hostProxyRunDir(id, root);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const record = join(directory, "worker.json");
+  const mark = join(directory, ".retained-worker");
+  await writeFile(record, JSON.stringify(hostWorkerRecord(root)), { mode: 0o600 });
+  await mkdir(mark, { mode: 0o700 });
+  const prune = prepareAppsGc({}, { prune: true }).pipe(
+    Effect.flatMap(({ prune }) => prune),
+    Effect.provide(f.layer),
+  );
+
+  const blocked = await Effect.runPromise(prune);
+  expect(blocked.roots).toMatchObject([{ root, outcome: "retained" }]);
+  expect(blocked.unreadableRecords).toMatchObject([{ path: record, kind: "worker-state" }]);
+  expect(await Bun.file(record).exists()).toBe(true);
+
+  await rm(mark, { recursive: true });
+  const retried = await Effect.runPromise(prune);
+  expect(retried.roots).toMatchObject([{ root, outcome: "destroyed" }]);
+  expect(await Bun.file(record).exists()).toBe(false);
+});
+
 test("a worker directory listed but not searchable is reported unreadable", async () => {
   const f = fixture([]);
   const { root, id } = at("gone");

@@ -10,7 +10,7 @@ updateable: true
 provides:
   certificateAuthorities:
     - id: mkcert
-      module: ./src/ca.ts
+      module: ./src/index.ts
 
 requires:
   "@lando/core": "^4.0.0"

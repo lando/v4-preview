@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { DownloadFetchError, RecipeSourceError } from "@lando/sdk/errors";
 import { SourceAcquisitionError, acquisitionError, displaySource } from "../src/errors.ts";
 
 describe("displaySource", () => {
@@ -128,6 +129,41 @@ describe("acquisitionError", () => {
     expect(wrapped.kind).toBe("auth");
     expect(wrapped.source).toBe("https://git.example/x.git");
     expect(wrapped.message).not.toContain("pw");
+  });
+
+  test("preserves retryAfterMs and DownloadFetchError cause across acquisition wrapping", () => {
+    const downloadError = new DownloadFetchError({
+      message: "Couldn't download pkg.tgz from https://registry.example: HTTP 429.",
+      urlOrigin: "https://registry.example",
+      reason: "http-status",
+      status: 429,
+      retryAfterMs: 120_000,
+      attempts: 1,
+      remediation: "The origin asked Lando to wait 2 minutes before retrying; wait at least that long.",
+    });
+    const fromDownload = acquisitionError("fetch-failed", "https://registry.example/pkg.tgz", downloadError);
+    expect(fromDownload.retryAfterMs).toBe(120_000);
+    expect(fromDownload.cause).toBe(downloadError);
+
+    const rewrapped = acquisitionError("fetch-failed", "ignored", fromDownload);
+    expect(rewrapped.retryAfterMs).toBe(120_000);
+    expect(rewrapped.cause).toBe(downloadError);
+
+    const fromRecipe = acquisitionError(
+      "fetch-failed",
+      "@acme/pkg",
+      new RecipeSourceError({
+        message: 'npm registry https://registry.example returned HTTP 429 for "@acme/pkg".',
+        source: "@acme/pkg",
+        kind: "registry-failed",
+        remediation: "The origin asked Lando to wait 2 minutes before retrying; wait at least that long.",
+        retryAfterMs: 120_000,
+        cause: downloadError,
+      }),
+    );
+    expect(fromRecipe.phase).toBe("metadata");
+    expect(fromRecipe.retryAfterMs).toBe(120_000);
+    expect(fromRecipe.cause).toBe(downloadError);
   });
 });
 

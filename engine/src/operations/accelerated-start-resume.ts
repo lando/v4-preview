@@ -20,6 +20,7 @@ import {
   matchesRecordedTargets,
   recordedStartCommand,
 } from "./accelerated-start-record.ts";
+import { checkActivationStorage, pendingStartStorageRecord } from "./app-activation-storage.ts";
 import { acquireFileSyncEngine, requireFileSyncProvider } from "./file-sync-acquire.ts";
 import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { sameFileSyncSessionSpec } from "./file-sync-paths.ts";
@@ -99,6 +100,9 @@ export const verifyPendingStartResume = Effect.fnUntraced(function* (
   const provider = yield* registry
     .select(plan)
     .pipe(mapFailureErrors((cause) => resumeError(record, "The recorded provider is unavailable.", cause)));
+  yield* checkActivationStorage(provider, app.kind, [pendingStartStorageRecord({ record, plan })]).pipe(
+    mapFailureErrors((cause) => resumeError(record, cause.message, cause)),
+  );
   yield* requireFileSyncProvider(yield* fileSyncBundle(plan), provider);
   if (provider.prepareFileSyncTargets === undefined || provider.inspectAppliedFileSync === undefined)
     return yield* Effect.fail(

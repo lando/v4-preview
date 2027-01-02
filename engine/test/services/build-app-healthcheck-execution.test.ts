@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
+import { ExecutionPolicyError } from "@lando/sdk/errors";
 import { ContainerUser, ServiceName } from "@lando/sdk/schema";
 import { BuildOrchestrator, ProcessRunner } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Layer, Result, Stream } from "effect";
+import { ExecutionAdmission } from "../../src/execution/admission.ts";
 import { makeLayer, planWith, withTempRoots } from "./build-app-runner-test-support.ts";
 
 const db = ServiceName.make("db");
@@ -101,12 +103,18 @@ test("app build gates use captured host runners before dependent builds", async 
         streamWithExit: () => Stream.empty,
       }),
     );
-    // When
-    await Effect.runPromise(
-      Effect.flatMap(BuildOrchestrator, (build) => build.buildApp(plan)).pipe(
-        Effect.provide(makeLayer(provider).pipe(Layer.provide(hostLayer))),
-      ),
+    const denied = new ExecutionPolicyError({ message: "Denied.", remediation: "Check permission." });
+    const invocation = { authorizeSecret: () => Effect.void, authorizeHost: () => Effect.fail(denied) };
+    const buildApp = Effect.flatMap(BuildOrchestrator, (build) => build.buildApp(plan)).pipe(
+      Effect.provide(makeLayer(provider).pipe(Layer.provide(hostLayer))),
     );
+    expect(
+      await Effect.runPromise(
+        buildApp.pipe(Effect.provideService(ExecutionAdmission, invocation), Effect.flip),
+      ),
+    ).toBe(denied);
+    expect(calls).toEqual([]);
+    await Effect.runPromise(buildApp);
     // Then
     expect(calls).toEqual([
       { cmd: "ready", args: ["literal arg", "$HOME"], cwd: plan.root, capture: true },

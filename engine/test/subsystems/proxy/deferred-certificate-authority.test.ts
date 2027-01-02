@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { CaError, NoCertificateAuthorityError } from "@lando/sdk/errors";
 import { CertificateAuthority } from "@lando/sdk/services";
-import { TEST_CERTIFICATES } from "@lando/sdk/test";
+import { TEST_CERTIFICATES, TestCertificateAuthority } from "@lando/sdk/test";
 import { Cause, Context, Effect, Exit, Layer, Option, Redacted } from "effect";
 
 import {
@@ -99,6 +99,29 @@ describe("deferred proxy certificate authority", () => {
 
     // Then: the resolver is lazy and cached.
     expect(resolutions).toBe(1);
+  });
+
+  test("reads fresh trust state on every refresh through the deferred authority", async () => {
+    let pendingRepair = true;
+    const authority = await Effect.runPromise(
+      buildAuthority({
+        resolve: Effect.succeed({
+          ...TestCertificateAuthority,
+          refreshTrust: Effect.sync(() => {
+            const changed = pendingRepair;
+            pendingRepair = false;
+            return [{ id: "nss", name: "Firefox", changed, state: "trusted" as const }];
+          }),
+        }),
+      }),
+    );
+
+    const refresh = authority.refreshTrust ?? Effect.succeed([]);
+    const first = await Effect.runPromise(refresh);
+    const second = await Effect.runPromise(refresh);
+
+    expect(first.map(({ changed }) => changed)).toEqual([true]);
+    expect(second.map(({ changed }) => changed)).toEqual([false]);
   });
 
   test("folds resolver remediation into CaError and preserves the tagged cause", async () => {

@@ -37,7 +37,7 @@ The split is almost one section per file, with these principled merges and addit
 | 08 | [`08-cli-and-tooling.md`](./08-cli-and-tooling.md) | §8 | Defines command identity and dispatch, built-ins, tooling, recipes, rendering, interaction, help, and machine-readable output. |
 | 09 | [`09-embedding.md`](./09-embedding.md) | §16 | Defines the Effect-native library API, runtime and app handles, plugin/config policy, scope ownership, programmatic CLI access, testing exports, and compatibility. |
 | 10 | [`10-plugins.md`](./10-plugins.md) | §9 | Defines plugin identity, discovery, manifest keys, contribution surfaces, install and loading policy, constrained context, and authoring commands. |
-| 11 | [`11-subsystems.md`](./11-subsystems.md) | §10 | Specifies networking, routing, tunnels, trust and downloads, SSH, probes, file sync, setup, diagnostics, host proxy, data movement, managed files, remote sync with code sync and vendor tools, browser authorization, MCP, and container egress proxy. |
+| 11 | [`11-subsystems.md`](./11-subsystems.md) | §10 | Specifies networking, routing, tunnels, trust and downloads (including Linux browser trust refresh at app start), SSH, probes, file sync, setup, diagnostics, host proxy, data movement, managed files, remote sync with code sync and vendor tools, browser authorization, MCP, and container egress proxy. |
 | 12 | [`12-caches-and-persistence.md`](./12-caches-and-persistence.md) | §12 | Catalogs caches and persistent artifacts, encoding and atomicity, managed-file transactions, the durable ownership manifest, hot-path budgets, offline state, and `StateStore`. |
 | 13 | [`13-testing-and-distribution.md`](./13-testing-and-distribution.md) | §13 | Defines test layers, schema/type/quality gates, synchronized binary and library distribution, CI cadences, release channels, and boundary enforcement. |
 | 14 | [`14-appendices.md`](./14-appendices.md) | §15 | Provides provider-neutral terminology, forbidden dependencies, the source-derived acceptance checklist, historical dispatcher rationale, and glossary. |
@@ -88,7 +88,9 @@ If you are looking for a public surface or policy:
 | Plugin manifest contribution registration | 04 | §4.4 |
 | Mandatory abstraction guarantees | 04 | §4.5 |
 | `RuntimeProvider` service and capability schema | 05 | §5.3 + §5.4 |
+| Podman storage identity (`lando-storage-identity-v1`, `RuntimeProvider.readEngineIdentity`), engine-bound approvals and record-only teardown | 05 + 12 | §5.3 + §5.3.1 + §5.8.2 + §12.4 |
 | Native volume snapshots: `VolumeSnapshotRef.engine` (since `SnapshotInfo` v5), `inspectVolumeSnapshot`, `VolumeSnapshotInspection`, immutable image IDs and engine-bound removal (`expectedEngine`) | 05 + 11 + 12 | §5.3 + §10.11.2 + §12.4 |
+| Record-only snapshot forget (`meta:snapshots:forget`): offline eligibility, checkpoint, pending-removal and retained-cleanup refusals, image left unchecked | 08 + 11 | §8.2 + §10.11.2 |
 | Multi-apply activation scope: `ApplyOptions.activationServices`, earlier-wave dependency gates and requiredness across waves | 05 + 06 | §5.3 + §6.7 |
 | Exec completion when the container run ends mid-command (`ExecExit`, `ExecContainerEnded`) and the `LANDO_EXEC_CONTAINER_ENDED` warning | 05 + 08 | §5.3 + §8.11.1 |
 | Stable creation-time helper mount, single supervised exec with framed stdin for TTY and non-TTY commands (helper-owned pty for TTY), keyboard attachment and quiet SIGINT presentation, cancellation/disconnect join budget, normal background descendants, missing-mount refusal, `CommandSpec.raw`, and managed Windows limitation | 05 + 08 + 20 | §5.3 + §5.8.1 + §8.4.1 + §22.5 |
@@ -100,7 +102,7 @@ If you are looking for a public surface or policy:
 | Shutdown observations: `ServiceShutdownObservation`, `FileSyncQuiesceResult`, optional `shutdownObservations` on teardown receipts, no graceful/forced verdict | 05 | §5.3.3 |
 | Stop deadline: every stop bounded by the container's own grace plus a margin, and no forced removal after an unanswered stop | 05 | §5.3.3 |
 | Durable ownership manifest and verified teardown cleanup | 05 + 12 | §5.3.1 + §12.4.2 |
-| `AppPlan` and `ServicePlan` schema families; applied-state v1–v28 readers, v7-to-v8 `kind` migration, v9 `keepAlive` intent, v10 `RouteText` environments, v11 event-intent removal, v12 planned ports, v13 route-fact members, v14 optional database version intent, v15 `publicPort` and `scheme` members, v16 service dotenv intent, v17 plan-level `primaryService` replacing per-service `primary` flag, v18 `inline` mount members, v19 optional parked services (v17 and v18 frames decode unchanged, keeping `primaryService`), v20 bind `syncOwner` and `generated-job` file-sync reason, v21 `VolumeMountPlan.initialization` for provider fresh-volume root initialization, v22 required `ServicePlan.processUser` main-process identity projected from older records, v23 optional `ServicePlan.documentRoot`, v24 binary database version records, v25 optional `ServicePlan.keyValueEndpoint`, v26 optional `ServicePlan.secretFiles` and `ServicePlan.buildSecrets`, v27 `scratch-app` file-sync reason, v28 optional `imageVersion` and `imageId` on `ServicePlan.dataVersion.series` and a `ServiceDataMigration` upgrade policy, strict applied-map writers, newer-format protection on the stamp alone (`AppliedStateVersionError`), required contribution and registry inventory and targeted strict read | 05 | §5.3.1 + §5.5 + §5.5.2 |
+| `AppPlan` and `ServicePlan` schema families; applied-state v1–v29 readers, v7-to-v8 `kind` migration, v9 `keepAlive` intent, v10 `RouteText` environments, v11 event-intent removal, v12 planned ports, v13 route-fact members, v14 optional database version intent, v15 `publicPort` and `scheme` members, v16 service dotenv intent, v17 plan-level `primaryService` replacing per-service `primary` flag, v18 `inline` mount members, v19 optional parked services (v17 and v18 frames decode unchanged, keeping `primaryService`), v20 bind `syncOwner` and `generated-job` file-sync reason, v21 `VolumeMountPlan.initialization` for provider fresh-volume root initialization, v22 required `ServicePlan.processUser` main-process identity projected from older records, v23 optional `ServicePlan.documentRoot`, v24 binary database version records, v25 optional `ServicePlan.keyValueEndpoint`, v26 optional `ServicePlan.secretFiles` and `ServicePlan.buildSecrets`, v27 `scratch-app` file-sync reason, v28 optional `imageVersion` and `imageId` on `ServicePlan.dataVersion.series` and a `ServiceDataMigration` upgrade policy, strict applied-map writers, newer-format protection on the stamp alone (`AppliedStateVersionError`), required contribution and registry inventory and targeted strict read | 05 | §5.3.1 + §5.5 + §5.5.2 |
 | Runtime-owned helper creation mount, logical/applied-plan exclusion, non-root cache permissions, and file-log delivery | 05 + 06 + 12 | §5.5 + §6.2.1 + §6.4 + §6.14.3 + §12.1 |
 | Assignment names (environment, labels, build arguments), environment values and executable-plan eligibility | 05 + 07 | §5.5.2 + §7.3.1 |
 | Engine liveness: pings behind slow requests and the `engine-liveness` failure | 05 | §5.7 |
@@ -173,6 +175,7 @@ If you are looking for a public surface or policy:
 | Storage reset (`storage:reset`, `App.storage.reset`): store selection, volume proof and holders, approval, selected-start recovery, and failure advice | 06 + 05 + 08 + 09 + 11 | §6.5.2 + §6.15 + §5.3 + §8.2 + §16.2 + §10.6.3 |
 | Storage inventory and prune (`storage:list`, `storage:prune`, `App.storage.list`/`prune`, doctor `unused-volumes`): opaque approval tokens for exact prune consent via CLI, library, or MCP; `unmatchedApprovals` result | 06 + 05 + 08 + 09 + 11 + 12 | §6.15 + §5.3.1 + §8.2 + §16.2 + §10.9 + §10.14 + §12 |
 | Volume removal outcomes and receipt settlement (`RuntimeProvider.removeVolume`, `VolumeReceipts`) | 05 + 06 | §5.3 + §6.15 |
+| Missing-root file-sync cleanup (`inspectRecordedFileSyncDisposal`, `prepareRecordedFileSyncDisposal`) | 05 + 08 + 11 | §5.3.1 + §8.2 + §10.6.3 |
 | Orphaned data roots (`apps:gc` `orphanedDataRoots` / `--approve`, `listDataRootResources` / `removeDataRootResource`, doctor `orphaned-data-root`) | 05 + 08 + 11 | §5.3.1 + §5.4 + §8.2 + §10.2.3 + §10.9 |
 | `DataRootResource` provider schema for labeled containers and networks | 05 | §5.4 |
 | `DataRootResourceRemoval` provider removal outcome schema | 05 | §5.4 |
@@ -235,6 +238,7 @@ If you are looking for a public surface or policy:
 | Same-app wildcard route ties (`wildcard-tie`), `LANDO_ROUTE_WILDCARD_TIE` | 06 + 07 + 08 | §6.6 + §7.8 + §8.11.1 |
 | Built-in command registry | 08 | §8.2 |
 | Config verb inputs, supported flags, positional arguments, and duplicate selectors for `config`, `global:config`, and `app:config` | 08 | §8.2.1 + §8.2.2 |
+| Config `set` from a file or stdin (`--value-file`), empty input, value-free receipts, and `describe` guidance | 08 | §8.2.1 |
 | Checkout-only Landofile writes (`app:config set` and `unset` with `--local`), layer precedence, and Git warnings | 07 + 08 | §7.2 + §7.8 + §8.2.1 |
 | App `set` and `unset` results: authored `changed` versus `effective` source, resets and absence, including dry runs and no-ops | 08 | §8.2.1 |
 | Lint after an app config write, its filters, cap, and time limit, and the `LANDO_CONFIG_LINT_FINDINGS` warning | 07 + 08 | §7.7.5 + §8.2.1 + §8.11.1 |
@@ -285,6 +289,7 @@ If you are looking for a public surface or policy:
 | Durable `lando` grants, scope-local `lando-session`, and 1Password references | 10 | §9.5.1 |
 | Plugin authoring commands (`PluginLinkConflictError`, `PluginUnlinkNotLinkedError`) | 10 | §9.10 |
 | Networking, same-provider routes, provider mismatch rejection, tunnels, and host ports | 11 | §10.1 + §10.2 |
+| Host-only route withdrawal with `RouterService.removeRouteFiles` when forgetting engine records | 05 + 11 | §5.3.1 + §10.2.1 |
 | Router setup on global start, restart, and rebuild, fallback notices, port occupancy, `RouterPortsExhausted` holder diagnostics (`RouterPortHolder`, `RouterPortFailure`), unresolved helper warnings, and `RouterService.portSelection` (`refusedBy`) | 11 + 18 | §10.2 + §10.2.3 + §20.6.5 |
 | macOS loopback forwarder, LaunchAgent ownership, setup consent, doctor, and uninstall | 08 + 11 | §8 + §10.2.3 + §10.8 |
 | `router.portHelper`: installation-only opt-out, owned helper removal, and doctor | 07 + 11 | §7.5 + §7.6 + §10.2.3 + §10.8 |
@@ -293,6 +298,7 @@ If you are looking for a public surface or policy:
 | Manifest-only router selection, static global-service requirements, and plan-cache identity | 04 + 10 + 11 | §4.3 + §9.5 + §10.2 |
 | Exact route-application acceptance, served-TLS proof, one-label default-domain certificates and proof hostnames, single-label HTTPS wildcard refusal, retained-route partition omission of uncoverable legacy HTTPS legs across selected stop/start/relaunch and global policy cleanup, router mutation lock, bounded convergence, warm-route reuse, and stopped-router withdrawal | 11 | §10.2.1 |
 | Certificate authority, proxy trust, Effect HTTP client, strict content decoding, redirect target policy (`outboundRedirects.allowPrivateHosts`), request policy, and downloads | 11 | §10.3 |
+| Trust store rows and kinds, shared browser NSS inventory and native read verdicts, write-only `certutil` and its conditional install, browser CA removal commands, and `TrustStoreChange.changed` | 11 | §10.3 + §10.8 |
 | Shared certificate-pair preparation, router leaf renewal, current-root checks, issuer repair, and watched certificate reload | 11 | §10.3 + §10.2.1 |
 | `@lando/sdk/certificates` container leaf paths (`serviceLeafCertificatePaths`, `SERVICE_LEAF_CERTIFICATE_DIR`), direct and cloned `build.prepare` `LANDO_SERVICE_KEY` redaction scope | 03 + 06 + 11 | §3.7 + §6.8 + §10.3 |
 | External-tool egress exception and browser authorization | 11 | §10.3.1 + §10.3.5 |
@@ -380,6 +386,7 @@ If you are looking for a public surface or policy:
 | Private local artifact retention and fresh-runtime access | 20 | §22.8 |
 | Effect composition and future integration boundary | 20 | §22.9 |
 | Local-development UX/performance and execution acceptance | 20 | §22.10 + §22.12 |
+| Approved private App origin design | [Trusted runtime composition](trusted-runtime-composition.md) | §22.12.2 |
 | Execution tagged errors | 20 | §22.11 |
 | Templates versus recipes, and the `@lando/scaffold` seam | 21 | §23.1 |
 | `apps:create`, its initial files-only Git scope, `--add`, and the `meta:templates:*` commands (including native-CLI-only `meta:templates:trust`) | 08 + 09 + 11 + 21 | §8.2 + §10.14 + §16.7 + §23.2 |

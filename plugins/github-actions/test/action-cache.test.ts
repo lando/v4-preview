@@ -181,6 +181,16 @@ describe("controlled verified fixture cache orchestration", () => {
     expect(loaded.receipt).toEqual(verified.receipt);
     expect(await run(loadActionMetadata(loaded))).toMatchObject({ kind: "node24" });
   });
+  it("rejects a mutable ref presented as an immutable pin before opening the cache", async () => {
+    const store = storeFixture();
+    const { resolved, manifest } = await fixture();
+    const load = loadCachedSource({ ...resolved, provenance: "immutable-pin" }, manifest);
+    expect(await failure(Effect.provideService(load, StateStore, store.service))).toMatchObject({
+      reason: "integrity-mismatch",
+    });
+    expect(store.specs).toHaveLength(0);
+  });
+
   it("reports an offline miss without network or a mutable reference mapping", async () => {
     const store = storeFixture();
     const { resolved, manifest } = await fixture();
@@ -242,6 +252,28 @@ describe("controlled verified fixture cache orchestration", () => {
       await failure(Effect.provideService(loadCachedSource(resolved, manifest), StateStore, store.service)),
     ).toMatchObject({ reason: "integrity-mismatch" });
   });
+  it("rejects a cached descendant of a regular file even when all independent hashes agree", async () => {
+    const store = storeFixture();
+    const { resolved, manifest, verified } = await fixture();
+    await run(Effect.provideService(cacheVerifiedSource(verified), StateStore, store.service));
+    const entry = [...store.records.entries()][0];
+    if (entry === undefined) throw new Error("Expected stored source");
+    const path = "action.yml/extra";
+    const bytes = Buffer.from("fixture");
+    const expected = {
+      ...manifest,
+      files: [...manifest.files, { path, size: bytes.length, sha256: sha256Hex(bytes) }],
+    };
+    const record = JSON.parse(JSON.stringify(entry[1]));
+    const selection = record.selections[sha256Hex(resolved.subpath)];
+    selection.manifest = expected;
+    selection.files.push({ path, base64: bytes.toString("base64") });
+    store.records.set(entry[0], record);
+    expect(
+      await failure(Effect.provideService(loadCachedSource(resolved, expected), StateStore, store.service)),
+    ).toMatchObject({ reason: "integrity-mismatch" });
+  });
+
   it("rejects manifest and payload rewritten together even when their own digest matches", async () => {
     const store = storeFixture();
     const { resolved, manifest, verified } = await fixture();

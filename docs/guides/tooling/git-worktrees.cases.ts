@@ -39,6 +39,8 @@ import { checkpointExperiments, seededWorktrees } from "./git-worktrees-seeded-c
 import {
   smallWorkspaceClaim,
   workspaceApprovalRequired,
+  workspaceBudgetAndDryRun,
+  workspaceExportPatch,
   workspaceFetchCommits,
   workspaceFetchShallow,
   workspaceList,
@@ -51,6 +53,7 @@ import {
   workspaceStatus,
   workspaceSucceed,
   workspaceTrustProject,
+  workspaceTtlAndWait,
 } from "./git-worktrees-workspace-case-support.ts";
 
 type CaseContext = Parameters<GuideCase["run"]>[0];
@@ -346,6 +349,22 @@ export const cases: readonly GuideCase[] = [
     run: seededWorktrees,
   },
   {
+    id: "workspace-budget-and-dry-run",
+    reason:
+      "workspace:budget shows and configures installation capacity outside any Git repo, and workspace:create --dry-run quotes placement without reading .lando.ts or writing workspace state.",
+    tags: ["workspace", "git"],
+    layer: "scenario",
+    run: workspaceBudgetAndDryRun,
+  },
+  {
+    id: "workspace-ttl-and-wait",
+    reason:
+      "workspace:create and workspace:start accept --ttl and --wait, reconciling an expired workspace while waiting in the foreground.",
+    tags: ["workspace", "git"],
+    layer: "scenario",
+    run: workspaceTtlAndWait,
+  },
+  {
     id: "workspace-create-source-dirty",
     reason: "A workspace starts from a commit, so an untracked file is refused before anything is stored.",
     tags: ["workspace", "git"],
@@ -563,6 +582,15 @@ export const cases: readonly GuideCase[] = [
     tags: ["workspace", "git"],
     layer: "scenario",
     run: workspaceStartRedirected,
+  },
+  {
+    id: "workspace-export-patch",
+    reason:
+      "Only a stopped workspace can export a tracked patch. The receipt identifies omitted files and the patch applies to the project base.",
+    tags: ["workspace", "git"],
+    layer: "scenario",
+    platforms: ["linux"],
+    run: workspaceExportPatch,
   },
   {
     id: "workspace-fetch-commits",

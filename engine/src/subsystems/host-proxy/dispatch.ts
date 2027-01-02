@@ -4,6 +4,7 @@ import { PostHostProxyCallEvent, PreHostProxyCallEvent } from "@lando/sdk/events
 import type { AppRef, HostProxyResponse, HostProxyRunLandoRequest } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
 import { Cause, Clock, DateTime, Effect, Exit, Option } from "effect";
+import { requireUnmanagedHostOpen } from "../../services/host-opener.ts";
 import { type HostProxyMountInfo, remapContainerCwd } from "./cwd-remap.ts";
 import type { HostProxyOpenExecutor, HostProxyOpenRequest } from "./open-target.ts";
 import { filterHostProxyEnv } from "./shim.ts";
@@ -90,6 +91,7 @@ export const dispatchHostOpen = Effect.fn("HostProxy.dispatchOpen")(function* <R
     readonly executor: HostProxyOpenExecutor<R>;
   },
 ) {
+  yield* requireUnmanagedHostOpen;
   const events = yield* EventService;
   const redaction = yield* RedactionService;
   const target = request._tag === "openUrl" ? request.url : request.path;

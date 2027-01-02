@@ -320,3 +320,24 @@ test("replaying settled workspace power requests does not query status", () =>
     // The replay still reads receipt details (URLs); it never queries status.
     expect(fixture.observeCalls() - sinceStart).toBe(1);
   }));
+
+test.each(["missing", "replaced"])("start and stop refuse a %s workspace folder", (problem) =>
+  withLocalFixture({ services, routes: false }, async (fixture) => {
+    const local = await Effect.runPromise(fixture.provide(open(fixture)));
+    const workspace = fixture.workspaceName;
+    const { receipt } = await Effect.runPromise(
+      fixture.provide(local.create({ name: workspace, ...smallClaim })),
+    );
+    const folder = receipt.workspace?.directory;
+    if (folder === undefined) throw new Error("The workspace has no folder.");
+    await rename(folder, `${folder}-moved`);
+    if (problem === "replaced") await mkdir(folder);
+    for (const method of ["stop", "start"] as const) {
+      const error = await Effect.runPromise(Effect.flip(fixture.provide(local[method]({ workspace }))));
+      expect(error).toMatchObject({
+        message: expect.stringContaining(`folder is ${problem}`),
+        remediation: expect.stringContaining(`lando workspace:remove ${workspace}`),
+      });
+    }
+  }),
+);

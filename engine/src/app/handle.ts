@@ -5,6 +5,7 @@ import type {
   AppRemoteRemoveOptions,
   AppRemoteSetupOptions,
   AppRemoteTestOptions,
+  AppSelector,
   DestroyAppOptions,
   ExecAppOptions,
   InfoAppOptions,
@@ -22,22 +23,28 @@ import type {
   StartAppOptions,
   StopAppOptions,
   ToolingOptions,
+  WorktreesApi,
 } from "@lando/sdk/app";
+import type { AppResolveError } from "@lando/sdk/errors";
+import { AbsolutePath } from "@lando/sdk/schema";
 import { createPayloadRedactor } from "@lando/sdk/secrets";
 import type { BuildOrchestrator, RouterService, ShellRunner } from "@lando/sdk/services";
-import { type EnvironmentValueResolver, EventService, Renderer } from "@lando/sdk/services";
+import { type EnvironmentValueResolver, EventService, Renderer, RuntimeCwd } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import type { Context, Scope } from "effect";
-import { Effect, Stream } from "effect";
+import { Context, Effect, Layer, Scope, Stream, type Tracer } from "effect";
+import { authorizeService } from "../execution/admission.ts";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import type { StartManagedScope } from "../operations/start-file-sync.ts";
 import { requestedStopServices } from "../operations/stop-selection.ts";
-import { provideRuntime, provideRuntimeStream } from "../runtime/observability.ts";
+import { provideRuntime, provideRuntimeStream, runtimeServiceContext } from "../runtime/observability.ts";
 import { withOperationScope } from "../runtime/operation-scope.ts";
-import { type AppLifecycle, withStagedScope } from "./lifecycle.ts";
+import { type AppLifecycle, makeAppLifecycle, withStagedScope } from "./lifecycle.ts";
 import type { AppOperations } from "./operations.ts";
 import { confirmRemoteSyncWithInteraction } from "./remote-confirmation.ts";
 import { makeRemoteSnapshot } from "./remote-snapshot.ts";
+import { resolveAppTarget } from "./resolve.ts";
+
+export { makeAppGraph } from "./bootstrap.ts";
 
 export type AppHandleRuntimeServices =
   | EnvironmentValueResolver
@@ -71,7 +78,7 @@ export const makeAppHandle = (
             onStopped: lifecycle.replaceCurrent(scope),
             resume: {
               scope: resumeScope,
-              beforeStart: current === undefined ? lifecycle.replaceCurrent(resumeScope) : Effect.void,
+              beforeStart: current === undefined ? lifecycle.activate(resumeScope) : Effect.void,
             },
           }),
         );
@@ -93,14 +100,26 @@ export const makeAppHandle = (
       }
       if (options?.detached === true) {
         return yield* ops
-          .startApp(options, target, undefined, { beforeStart: lifecycle.closeCurrent })
+          .startApp(options, target, undefined, { beforeStart: lifecycle.closeManaged })
           .pipe(provide);
       }
-      return yield* withStagedScope(lifecycle, (scope) =>
-        ops
-          .startApp(options, target, { scope }, { beforeStart: lifecycle.replaceCurrent(scope) })
-          .pipe(provide),
-      );
+      return yield* withStagedScope(lifecycle, (scope) => {
+        const activate = lifecycle.activate(scope);
+        return ops
+          .startApp(
+            options,
+            target,
+            {
+              scope,
+              resume: {
+                scope: current ?? scope,
+                beforeStart: current === undefined ? activate : Effect.void,
+              },
+            },
+            { beforeStart: options?.reconcile === true ? lifecycle.replaceCurrent(scope) : activate },
+          )
+          .pipe(provide);
+      });
     }, lifecycle.serialize),
     // A selected stop leaves the managed scope open: running siblings still hold its workers and sessions.
     stop: (options?: StopAppOptions) =>
@@ -109,7 +128,7 @@ export const makeAppHandle = (
           .stopApp(
             options,
             target,
-            requestedStopServices(options) === undefined ? lifecycle.closeCurrent : undefined,
+            requestedStopServices(options) === undefined ? lifecycle.closeManaged : undefined,
           )
           .pipe(provide),
       ),
@@ -129,7 +148,7 @@ export const makeAppHandle = (
           Effect.gen(function* () {
             const current = yield* lifecycle.current;
             const staged = current ?? (yield* lifecycle.stageFresh);
-            if (current === undefined) yield* lifecycle.replaceCurrent(staged);
+            if (current === undefined) yield* lifecycle.activate(staged);
             return staged;
           }),
         );
@@ -138,10 +157,11 @@ export const makeAppHandle = (
       return yield* withReplacement((managed) => ops.rebuildApp(options, target, managed).pipe(provide));
     }, lifecycle.serialize),
     destroy: (options?: DestroyAppOptions) =>
-      lifecycle.serialize(ops.destroyApp(options, target, lifecycle.closeCurrent).pipe(provide)),
+      lifecycle.serialize(ops.destroyApp(options, target, lifecycle.destroyScope).pipe(provide)),
     info: Effect.fn("App.info")((options?: InfoAppOptions) => ops.infoApp(options, target).pipe(provide)),
     exec: (options: ExecAppOptions) =>
-      ops.execApp(options, target).pipe(
+      authorizeService({ kind: "handle", handle, target }).pipe(
+        Effect.andThen(() => ops.execApp(options, target)),
         Effect.tap((result) =>
           !result.stderr
             ? Effect.void
@@ -205,7 +225,7 @@ export const makeAppHandle = (
           return yield* ops.resetAppStorage(options, target, { scope: current }).pipe(provide);
         return yield* withStagedScope(lifecycle, (scope) =>
           Effect.gen(function* () {
-            const beforeStart = yield* Effect.cached(lifecycle.replaceCurrent(scope));
+            const beforeStart = yield* Effect.cached(lifecycle.activate(scope));
             return yield* ops
               .resetAppStorage(options, target, { scope, resume: { scope, beforeStart } }, { beforeStart })
               .pipe(provide);
@@ -227,5 +247,79 @@ export const makeAppHandle = (
         ),
     },
   } satisfies Omit<App, symbol>;
-  return implementation as typeof implementation & App;
+  const handle: App = implementation as typeof implementation & App;
+  return handle;
 };
+
+/**
+ * Captures reusable services for the app handle. The runtime scope owns its
+ * managed lifecycle, and scoped methods receive their scope from the caller.
+ */
+const buildAppHandle = Effect.fnUntraced(function* (
+  target: ResolvedAppTarget,
+): Effect.fn.Return<App, never, AppHandleRuntimeServices | Scope.Scope> {
+  const runtime = runtimeServiceContext(
+    Context.omit(Scope.Scope)(yield* Effect.context<AppHandleRuntimeServices>()),
+  );
+  const runtimeScope = yield* Effect.scope;
+  const handleScope = yield* Scope.fork(runtimeScope, "sequential");
+  const lifecycle = yield* makeAppLifecycle(handleScope);
+  const { appOperations } = yield* Effect.promise(() => import("./operations.ts"));
+  return makeAppHandle(target, runtime, appOperations, lifecycle);
+});
+
+/**
+ * Resolves an app from an optional `AppSelector` and returns a stable, branded
+ * `App` handle bound to the current runtime. The resolved plan, root, and
+ * Landofile are captured once; handle methods reuse them instead of
+ * re-discovering from the host's working directory. Selector precedence is
+ * `id > landofile > root > cwd`.
+ * Storage list and prune revalidate the selected source before acting. Other
+ * file edits, including app agentEnv.enabled:false, require re-resolution with the
+ * original selector (and an updated shape for object selectors). Exec, deep
+ * info, and tooling reuse the captured object even when agentEnv is omitted.
+ * Global ConfigService policy and the process emergency veto remain live at
+ * invocation time under their existing semantics; provider status stays live.
+ */
+export const resolveApp = Effect.fn("LandoRuntime.resolveApp")(function* (
+  selector?: AppSelector,
+): Effect.fn.Return<App, AppResolveError, AppHandleRuntimeServices | RuntimeCwd | Scope.Scope> {
+  return yield* buildAppHandle(yield* resolveAppTarget(selector));
+});
+
+export const bindRun = <Services>(context: Context.Context<Services>) => {
+  const services = Context.omit(Scope.Scope)(context);
+  return Effect.fn("LandoRuntime.run")(<A, E, R>(program: Effect.Effect<A, E, R>) =>
+    provideRuntime(program, services),
+  );
+};
+
+export const bindApp = (
+  context: Context.Context<AppHandleRuntimeServices | RuntimeCwd>,
+  runtimeScope: Scope.Scope,
+  defaultTarget?: ResolvedAppTarget,
+) => {
+  const capturedCwd = AbsolutePath.make(Context.get(context, RuntimeCwd));
+  return Effect.fn("LandoRuntime.app")((selector?: AppSelector): Effect.Effect<App, AppResolveError> => {
+    const program =
+      selector === undefined && defaultTarget !== undefined
+        ? buildAppHandle(defaultTarget)
+        : resolveApp(selector ?? { cwd: capturedCwd });
+    return provideRuntime(Effect.provideService(program, Scope.Scope, runtimeScope), context);
+  });
+};
+
+/** Build the installation-held graph once. Only App resolution borrows the opening scope. */
+export const openRetainedApp = Effect.fnUntraced(function* <Services, E>(
+  held: Layer.Layer<Services | AppHandleRuntimeServices | RuntimeCwd, E>,
+  bindWorktrees: (
+    context: Context.Context<Exclude<Services, Tracer.ParentSpan> | AppHandleRuntimeServices | RuntimeCwd>,
+  ) => WorktreesApi,
+) {
+  const context = runtimeServiceContext(yield* Layer.build(held));
+  return {
+    run: bindRun(context),
+    app: bindApp(context, yield* Effect.scope),
+    worktrees: bindWorktrees(context),
+  };
+});

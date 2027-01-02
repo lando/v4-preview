@@ -206,11 +206,19 @@ const configSelector = {
 };
 const configVerbs = {
   set: {
-    args: { ...configKey, value: Args.string({ description: "Value to set.", required: true }) },
+    args: {
+      ...configKey,
+      value: Args.string({ description: "Value to set; omit when using --value-file.", required: false }),
+    },
     flags: {
       type: Flags.string({
         description: "Value type for set; inferred from the config schema when omitted.",
         options: CONFIG_VALUE_TYPES,
+      }),
+      "value-file": Flags.string({
+        description:
+          "Read a nonempty set value from this file instead of the value argument; - reads stdin. Relative paths start in the invocation directory.",
+        allowEmpty: true,
       }),
       ...configDryRun,
     },
@@ -227,7 +235,24 @@ const localAppConfigFlag = Flags.boolean({
 });
 const appConfigVerbs = {
   ...configVerbs,
-  set: { ...configVerbs.set, flags: { ...configVerbs.set.flags, local: localAppConfigFlag } },
+  set: {
+    args: {
+      ...configVerbs.set.args,
+      key: Args.string({
+        description: "Dot-path key. Omit both arguments with --from-file.",
+        required: false,
+      }),
+    },
+    flags: {
+      ...configVerbs.set.flags,
+      "from-file": Flags.string({
+        description:
+          "Apply a YAML or JSON mapping of selectors to values in one write. Use - for stdin. Omit the key, value, --type and --value-file.",
+        allowEmpty: true,
+      }),
+      local: localAppConfigFlag,
+    },
+  },
   unset: { ...configVerbs.unset, flags: { ...configVerbs.unset.flags, local: localAppConfigFlag } },
 };
 
@@ -284,7 +309,7 @@ const configUmbrella = (verbs: ConfigVerbs) => ({
         : "Key selector for get/set/unset/describe.",
       required: false,
     }),
-    value: Args.string({ description: "Value for set.", required: false }),
+    value: Args.string({ description: "Value for set; omit when using --value-file.", required: false }),
   },
   flags: Object.fromEntries(Object.values(verbs).flatMap((verb) => Object.entries(verb.flags ?? {}))),
 });
@@ -462,7 +487,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "app:config:set",
     namespace: "app",
-    summary: "Set a value in the app's Landofile.",
+    summary: "Set a value or apply a mapping in the app's Landofile.",
     bootstrap: "plugins",
     topLevelAlias: false,
     ...appConfigVerbs.set,
@@ -1223,6 +1248,26 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
   },
   {
+    id: "apps:workspace:budget",
+    namespace: "apps",
+    summary: "Show, set, or reset the local workspace CPU and memory budget.",
+    bootstrap: "minimal",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    flags: {
+      cpus: Flags.string({
+        description: "CPU budget, as a positive decimal with at most three places.",
+      }),
+      memory: Flags.string({
+        description: "Memory budget, as a whole number of MiB or GiB (at least 256MiB).",
+      }),
+      reset: Flags.boolean({
+        description: "Clear the configured budget and return to detected host defaults.",
+      }),
+    },
+  },
+  {
     id: "apps:workspace:list",
     namespace: "apps",
     summary: "List workspaces in this project with their live runtime state.",
@@ -1257,7 +1302,45 @@ const RAW_BUILT_IN_COMMAND_META = [
       memory: Flags.string({
         description: "Memory to claim, as a whole number of MiB or GiB (at least 256MiB).",
       }),
+      ttl: Flags.string({
+        description: "Auto-expiry duration while running, using s, m, h, or d (for example 2h).",
+      }),
+      wait: Flags.string({
+        description: "Time to wait for capacity before giving up, using s, m, h, or d (default 0, max 10m).",
+      }),
+      "dry-run": Flags.boolean({
+        description: "Check local placement and headroom without writing state or reading project config.",
+        default: false,
+      }),
       request: Flags.string({ description: "Retry a stored create request by its request ID." }),
+    },
+  },
+  {
+    id: "apps:workspace:export",
+    embeddingExempt: {
+      reason: "Workspace export publishes a patch to a local file chosen by the caller.",
+      remediation: "Run workspace export directly from the project folder using the native CLI.",
+    },
+    namespace: "apps",
+    summary: "Export tracked changes from a stopped local workspace on Linux.",
+    bootstrap: "minimal",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    args: {
+      workspace: Args.string({
+        description: "Workspace name in this project or workspace ID.",
+        required: true,
+      }),
+    },
+    flags: {
+      output: Flags.string({
+        description: "New patch file on a Linux filesystem that supports anonymous temporary files.",
+        required: true,
+      }),
+      "max-size": Flags.string({
+        description: "Maximum patch size in MiB. Default 8MiB, max 32MiB.",
+      }),
     },
   },
   {
@@ -1316,6 +1399,12 @@ const RAW_BUILT_IN_COMMAND_META = [
       }),
     },
     flags: {
+      ttl: Flags.string({
+        description: "Auto-expiry duration while running, using s, m, h, or d (for example 2h).",
+      }),
+      wait: Flags.string({
+        description: "Time to wait for capacity before giving up, using s, m, h, or d (default 0, max 10m).",
+      }),
       request: Flags.string({ description: "Retry a stored start request by its request ID." }),
     },
   },
@@ -2263,6 +2352,29 @@ const RAW_BUILT_IN_COMMAND_META = [
         description:
           "Your shell, or posix for the syntax sh, bash, zsh, and ksh share. Defaults to PowerShell on Windows and to the syntax of your $SHELL on other platforms.",
       }),
+    },
+  },
+  {
+    id: "meta:snapshots:forget",
+    destructive: "when-needed",
+    namespace: "meta",
+    summary:
+      "Forget one standalone managed snapshot record in this app without checking or deleting its image.",
+    bootstrap: "minimal",
+    embeddingExempt: {
+      reason: "Releasing snapshot protection requires a separate native CLI invocation.",
+      remediation:
+        "Review the record with `lando snapshots:forget ID --store STORE --dry-run` from its app folder.",
+    },
+    topLevelAlias: "snapshots:forget",
+    aliases: ["snapshots:forget"],
+    args: { id: Args.string({ description: "Exact snapshot ID, never a label.", required: true }) },
+    flags: {
+      store: Flags.string({ description: "Exact snapshot store name.", required: true }),
+      "dry-run": Flags.boolean({
+        description: "Preview the record and image protection that would be released.",
+      }),
+      yes: yesFlag("Release this record's protection without prompting. The image may remain."),
     },
   },
   {

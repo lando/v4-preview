@@ -49,12 +49,18 @@ const interaction = (interactive: boolean): InteractionServiceShape => ({
 
 const argvOf = (spawn: ProcessSpawnOptions) => [spawn.cmd, ...spawn.args].join(" ");
 const isRefresh = (spawn: ProcessSpawnOptions) => spawn.args.join(" ") === "-n -v";
+const isPasswordlessProbe = (spawn: ProcessSpawnOptions) => spawn.args.join(" ") === "-n /usr/bin/true";
 
 /**
  * Scripted sudo: `ticket` says whether `sudo -n -v` finds a ticket; a terminal `sudo -v` grants
  * one when `password` is right (and caching is allowed); `sudo -k` forgets it.
  */
-const fakeSudo = (state: { ticket: boolean; password?: boolean; caching?: boolean }) => {
+const fakeSudo = (state: {
+  ticket: boolean;
+  password?: boolean;
+  caching?: boolean;
+  passwordless?: boolean;
+}) => {
   const order: string[] = [];
   const spawns: ProcessSpawnOptions[] = [];
   const runner: Context.Service.Shape<typeof ProcessRunner> = ProcessRunner.of({
@@ -64,6 +70,7 @@ const fakeSudo = (state: { ticket: boolean; password?: boolean; caching?: boolea
         order.push(argvOf(spawn));
         const args = spawn.args.join(" ");
         if (isRefresh(spawn)) return { ...ok(), exitCode: state.ticket ? 0 : 1 };
+        if (isPasswordlessProbe(spawn)) return { ...ok(), exitCode: state.passwordless ? 0 : 1 };
         if (args === "-v" || args === "-A -v") {
           if (state.password === false) return { ...ok(), exitCode: 1 };
           state.ticket = state.caching !== false;
@@ -145,6 +152,7 @@ describe("PrivilegeService.credentialStatus", () => {
       "askpass",
     ],
     ["a valid ticket", host(), { ticket: true }, false, "cached"],
+    ["passwordless access without a ticket", host(), { ticket: false, passwordless: true }, false, "cached"],
     ["a terminal run without a ticket", host(), { ticket: false }, true, "will-prompt"],
     ["a run that cannot ask", host(), { ticket: false }, false, "required"],
   ] as const)("reports %s without prompting", async (_name, candidate, ticket, interactive, expected) => {
@@ -159,6 +167,72 @@ describe("PrivilegeService.credentialStatus", () => {
 });
 
 describe("PrivilegeService sessions", () => {
+  const askpassHost = host({ env: { SUDO_ASKPASS: "/opt/askpass" }, isExecutableFile: () => true });
+
+  test.each([
+    ["a run that cannot ask", false],
+    ["an interactive run", true],
+  ] as const)(
+    "%s uses passwordless access without prompting or forgetting a ticket",
+    async (_name, interactive) => {
+      const sudo = fakeSudo({ ticket: false, passwordless: true, password: false });
+      const service = makePrivilegeService(sudo.runner, { host: host() });
+
+      const result = await Effect.runPromise(inRun(service.elevate(["/usr/bin/id"]), interactive));
+
+      expect(result.exitCode).toBe(0);
+      expect(sudo.order).toContain(`${SUDO} -n -- /usr/bin/id`);
+      expect(sudo.order).not.toContain(`${SUDO} -v`);
+      expect(sudo.order).not.toContain(`${SUDO} -k`);
+    },
+  );
+
+  test("SUDO_ASKPASS is not asked at open when commands need no password, and a ticket a command makes is forgotten", async () => {
+    // Given passwordless access that does not cover the command, so askpass authorizes it.
+    const sudo = fakeSudo({ ticket: false, passwordless: true });
+    const runner = ProcessRunner.of({
+      ...sudo.runner,
+      run: (spawn) =>
+        sudo.runner.run(spawn).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              if (spawn.args.includes("/usr/bin/id")) sudo.state.ticket = true;
+            }),
+          ),
+        ),
+    });
+    const service = makePrivilegeService(runner, { host: askpassHost });
+
+    const result = await Effect.runPromise(service.elevate(["/usr/bin/id"]));
+
+    expect(result.exitCode).toBe(0);
+    expect(sudo.order).not.toContain(`${SUDO} -A -v`);
+    expect(sudo.state.ticket).toBe(false);
+  });
+
+  test("preserves sudo's refusal when a command is not covered by the passwordless rule", async () => {
+    const sudo = fakeSudo({ ticket: false, passwordless: true, password: false });
+    const stderr = "sudo: a password is required\n";
+    const commands: string[] = [];
+    const runner = ProcessRunner.of({
+      ...sudo.runner,
+      run: (spawn) => {
+        if (!spawn.args.includes("/usr/bin/id")) return sudo.runner.run(spawn);
+        return Effect.sync(() => {
+          commands.push(argvOf(spawn));
+          return { exitCode: 1, stdout: "", stderr };
+        });
+      },
+    });
+    const service = makePrivilegeService(runner, { host: host() });
+
+    expect(await Effect.runPromise(inRun(service.elevate(["/usr/bin/id"]), true))).toMatchObject({
+      exitCode: 1,
+      stderr,
+    });
+    expect(commands).toEqual([`${SUDO} -n -- /usr/bin/id`]);
+  });
+
   test("a run that cannot ask and has no ticket fails before any command runs", async () => {
     const sudo = fakeSudo({ ticket: false });
     const service = makePrivilegeService(sudo.runner, { host: host() });
@@ -171,7 +245,7 @@ describe("PrivilegeService sessions", () => {
     expect(failure).toBeInstanceOf(PrivilegeCredentialsRequiredError);
     expect(failure?.remediation).toContain("sudo -v");
     expect(failure?.remediation).toContain("SUDO_ASKPASS");
-    expect(sudo.order).toEqual([`${SUDO} -n -v`]);
+    expect(sudo.order).toEqual([`${SUDO} -n -v`, `${SUDO} -n /usr/bin/true`]);
   });
 
   test("a user's own ticket is reused without the terminal and is never forgotten", async () => {
@@ -222,6 +296,7 @@ describe("PrivilegeService sessions", () => {
 
     expect(order).toEqual([
       `${SUDO} -n -v`,
+      `${SUDO} -n /usr/bin/true`,
       "announce: Lando needs administrator access to install uidmap. sudo asks for your password next.",
       "suspend",
       `${SUDO} -v`,
@@ -247,7 +322,7 @@ describe("PrivilegeService sessions", () => {
     );
 
     expect(failureOf(exit)).toBeInstanceOf(PrivilegeCredentialsRequiredError);
-    expect(sudo.order).toEqual([`${SUDO} -n -v`]);
+    expect(sudo.order).toEqual([`${SUDO} -n -v`, `${SUDO} -n /usr/bin/true`]);
   });
 
   test("a refused password is an authorization failure carrying sudo's exit code", async () => {
@@ -291,6 +366,7 @@ describe("PrivilegeService sessions", () => {
     expect(Exit.isSuccess(asked.exit)).toBe(true);
     expect(asked.order.slice(1)).toEqual([
       `${SUDO} -n -v`,
+      `${SUDO} -n /usr/bin/true`,
       "announce: Lando needs administrator access to install uidmap. sudo asks for your password next.",
       "suspend",
       `${SUDO} -v`,
@@ -344,8 +420,14 @@ describe("PrivilegeService sessions", () => {
 
     await Effect.runPromise(service.elevate(["/bin/true"]));
 
-    expect(sudo.order).toEqual([`${SUDO} -n -v`, `${SUDO} -A -v`, `${SUDO} -A -- /bin/true`, `${SUDO} -k`]);
-    expect(sudo.spawns.slice(1, 3).map((spawn) => spawn.env)).toEqual([
+    expect(sudo.order).toEqual([
+      `${SUDO} -n -v`,
+      `${SUDO} -n /usr/bin/true`,
+      `${SUDO} -A -v`,
+      `${SUDO} -A -- /bin/true`,
+      `${SUDO} -k`,
+    ]);
+    expect(sudo.spawns.slice(2, 4).map((spawn) => spawn.env)).toEqual([
       { SUDO_ASKPASS: "/opt/askpass" },
       { SUDO_ASKPASS: "/opt/askpass" },
     ]);
@@ -423,6 +505,36 @@ describe("PrivilegeService sessions", () => {
 });
 
 describe("PrivilegeService keep-alive", () => {
+  test("refreshes a ticket discovered mid-session but does not keep polling passwordless access", async () => {
+    const state = { ticket: false, passwordless: true };
+    const sudo = fakeSudo(state);
+    const service = makePrivilegeService(sudo.runner, { host: host(), keepAliveIntervalMs: 60_000 });
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const session = yield* service.openSession("install uidmap");
+          const afterOpening = sudo.spawns.length;
+          yield* TestClock.adjust("120 seconds");
+          expect(sudo.spawns).toHaveLength(afterOpening);
+
+          state.ticket = true;
+          yield* session.elevate(["/usr/bin/id"]);
+          yield* TestClock.adjust("60 seconds");
+          expect(sudo.spawns.at(-1)?.timeoutMs).toBe(15_000);
+
+          state.ticket = false;
+          yield* TestClock.adjust("60 seconds");
+          const afterExpiry = sudo.spawns.length;
+          expect(sudo.spawns.at(-1)?.args).toEqual(["-n", "/usr/bin/true"]);
+          yield* TestClock.adjust("120 seconds");
+          expect(sudo.spawns).toHaveLength(afterExpiry);
+          expect((yield* session.elevate(["/usr/bin/id"])).exitCode).toBe(0);
+        }),
+      ).pipe(Effect.provide(TestClock.layer())),
+    );
+  });
+
   test("an open session refreshes its ticket every interval until a refresh fails", async () => {
     const state = { ticket: true };
     const sudo = fakeSudo(state);
@@ -523,7 +635,7 @@ describe("PrivilegeService interruption", () => {
     let sudoReturned = false;
     const runner = ProcessRunner.of({
       run: (spawn) =>
-        isRefresh(spawn) || spawn.args.join(" ") === "-k"
+        isRefresh(spawn) || isPasswordlessProbe(spawn) || spawn.args.join(" ") === "-k"
           ? Effect.succeed({ exitCode: 1, stdout: "", stderr: "" })
           : Deferred.succeed(started, undefined).pipe(
               Effect.andThen(Deferred.await(answered)),
@@ -557,17 +669,29 @@ describe("PrivilegeService interruption", () => {
     expect(failureOf(exit)).toBeUndefined();
   });
 
-  test("sudo ending by SIGINT at the prompt is an interruption even before Lando sees the signal", async () => {
-    const runner = ProcessRunner.of({
-      run: (spawn) => Effect.succeed({ ...ok(), exitCode: isRefresh(spawn) ? 1 : 130 }),
-      stream: () => Effect.die("unused") as never,
-      streamWithExit: () => Effect.die("unused") as never,
-    });
-    const service = makePrivilegeService(runner, { host: host() });
+  test.each([
+    ["the access check", isRefresh],
+    ["the prompt", (spawn: ProcessSpawnOptions) => spawn.args.join(" ") === "-v"],
+  ] as const)(
+    "sudo ending by SIGINT at %s is an interruption even before Lando sees the signal",
+    async (_name, interrupted) => {
+      const ran: string[] = [];
+      const runner = ProcessRunner.of({
+        run: (spawn) =>
+          Effect.sync(() => {
+            ran.push(argvOf(spawn));
+            return { ...ok(), exitCode: interrupted(spawn) ? 130 : 1 };
+          }),
+        stream: () => Effect.die("unused") as never,
+        streamWithExit: () => Effect.die("unused") as never,
+      });
+      const service = makePrivilegeService(runner, { host: host() });
 
-    const exit = await Effect.runPromiseExit(inRun(Effect.scoped(service.openSession("x")), true));
+      const exit = await Effect.runPromiseExit(inRun(service.elevate(["/usr/bin/id"]), true));
 
-    expect(Exit.hasInterrupts(exit)).toBe(true);
-    expect(failureOf(exit)).toBeUndefined();
-  });
+      expect(Exit.hasInterrupts(exit)).toBe(true);
+      expect(failureOf(exit)).toBeUndefined();
+      expect(ran.some((line) => line.includes("/usr/bin/id"))).toBe(false);
+    },
+  );
 });

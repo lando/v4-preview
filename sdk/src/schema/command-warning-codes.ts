@@ -131,9 +131,8 @@ export const COMMAND_WARNING_CODES = {
     owner: "@lando/engine",
   },
   LANDO_CA_TRUST_INCOMPLETE: {
-    summary:
-      "Setup attempted to install CA trust, but a host trust store is not confirmed to trust the local CA.",
-    remediation: "Follow the store-specific advice to install or verify the local CA in that store.",
+    summary: "Lando could not establish or verify local CA trust in one or more host trust stores.",
+    remediation: "Run lando setup or follow the store-specific advice to install or verify CA trust.",
     context: {
       store: "Trust store identifier.",
       location: "Location of the store, when known.",
@@ -1088,11 +1087,24 @@ export const COMMAND_WARNING_CODES = {
     context: { workspace: "Workspace name." },
     owner: "@lando/engine",
   },
+  LANDO_WORKSPACE_LFS_POINTERS: {
+    summary:
+      "A newly created workspace contains unexpanded Git LFS pointer files because inert checkout disables filters.",
+    remediation: "Run `git lfs pull` inside the workspace folder to download the LFS objects.",
+    context: { workspace: "Workspace name.", count: "Number of unexpanded Git LFS pointer files." },
+    owner: "@lando/engine",
+  },
   LANDO_WORKSPACE_NOT_INSPECTED: {
     summary:
       "Lando fetched a stopped workspace's commits but could not check its folder for changes that are not committed.",
     remediation: "Run `git status` in the workspace folder to see what is wrong with it.",
     context: { workspace: "Workspace name." },
+    owner: "@lando/engine",
+  },
+  LANDO_WORKSPACE_UNINITIALIZED_SUBMODULES: {
+    summary: "A newly created workspace contains unpopulated Git submodules.",
+    remediation: "Run `git submodule update --init --recursive` inside the workspace folder.",
+    context: { workspace: "Workspace name.", count: "Number of unpopulated Git submodules." },
     owner: "@lando/engine",
   },
   LANDO_WORKER_NOT_STOPPED: {

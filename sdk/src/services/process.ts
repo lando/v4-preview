@@ -1,5 +1,7 @@
 import { Context, type Effect, type Scope, type Stream } from "effect";
 import type {
+  ExecutionPolicyError,
+  ExecutionSessionClosedError,
   PrivilegeError,
   ProcessExecError,
   ProcessTimeoutError,
@@ -148,18 +150,21 @@ export class ShellRunner extends Context.Service<
     readonly exec: (
       command: string,
       options?: ShellCommandOptions,
-    ) => Effect.Effect<ProcessResult, ShellExecError>;
+    ) => Effect.Effect<ProcessResult, ShellExecError | ExecutionPolicyError | ExecutionSessionClosedError>;
     readonly run: (
       command: string,
       options?: ShellCommandOptions,
-    ) => Effect.Effect<ProcessResult, ShellExecError>;
+    ) => Effect.Effect<ProcessResult, ShellExecError | ExecutionPolicyError | ExecutionSessionClosedError>;
     readonly runScript: (
       path: string,
       options?: ShellScriptOptions,
-    ) => Effect.Effect<ProcessResult, ShellExecError>;
+    ) => Effect.Effect<ProcessResult, ShellExecError | ExecutionPolicyError | ExecutionSessionClosedError>;
     readonly interactive: (
       spec: ShellInteractiveSpec,
-    ) => Effect.Effect<ShellInteractiveResult, ShellExecError>;
+    ) => Effect.Effect<
+      ShellInteractiveResult,
+      ShellExecError | ExecutionPolicyError | ExecutionSessionClosedError
+    >;
   }
 >()("@lando/core/ShellRunner") {}
 
@@ -170,9 +175,9 @@ export interface PrivilegeElevateOptions {
 
 /**
  * Administrator access obtained once for a scope. `transport` says how: `direct` runs as root,
- * `askpass` uses `SUDO_ASKPASS`, `cached` reuses a ticket the user already had, `prompted` holds
- * the ticket sudo granted when it asked in this run, and `uncached` means sudoers keeps no ticket,
- * so every command asks again on the terminal.
+ * `askpass` uses `SUDO_ASKPASS`, `cached` uses a pre-existing ticket or passwordless access,
+ * `prompted` holds the ticket sudo granted when it asked in this run, and `uncached` means
+ * sudoers keeps no ticket, so every command asks again on the terminal.
  */
 export interface PrivilegeSession {
   readonly transport: "direct" | "askpass" | "cached" | "prompted" | "uncached";

@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { resolve } from "node:path";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { withAppDiscovery } from "@lando/landofile/operation-discovery";
 import { deriveToolInputSchema } from "@lando/mcp/registry";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { InteractionService, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
@@ -15,20 +18,59 @@ import { makeTestInteractionService } from "../../src/testing/interaction";
 
 describe("lifecycle confirmation boundary", () => {
   const confirmationRoot = resolve("missing-confirmation-app");
+  const askDestroy = async (cwd: string, flags: Record<string, unknown>, interactive: boolean) => {
+    const interaction = makeTestInteractionService({ answers: { confirm: "false" } });
+    const result = await Effect.runPromise(
+      withAppDiscovery(cwd, runDestroyCommand({ flags })).pipe(
+        Effect.provide(
+          makeLandoRuntime({ bootstrap: "app", cwd, telemetry: false }).pipe(
+            Layer.merge(
+              Layer.succeed(
+                InteractionService,
+                InteractionService.of({
+                  ...interaction.service,
+                  isInteractive: Effect.succeed(interactive),
+                }),
+              ),
+            ),
+            Layer.merge(
+              Layer.succeed(
+                RuntimeProviderRegistry,
+                makeTestRuntimeProviderRegistry({
+                  list: Effect.die("Unexpected provider list"),
+                  select: () => Effect.die("Unexpected provider selection"),
+                  resolveTeardownEvidence: () => Effect.die("Unexpected teardown resolution"),
+                }),
+              ),
+            ),
+          ),
+        ),
+        Effect.result,
+      ),
+    );
+    if (result._tag !== "Failure") throw new TypeError("expected refused confirmation");
+    expect(result.failure).toMatchObject({
+      _tag: "CommandConfirmationError",
+      reason: interactive ? "declined" : "non-interactive",
+    });
+    expect(interaction.transcript()).toHaveLength(interactive ? 1 : 0);
+    return { message: interaction.transcript()[0]?.message, failure: result.failure };
+  };
+
   test.each([
     {
       flags: {},
-      target: "this app",
+      target: undefined,
       risk: /Delete:.*databases.*\n.*Keep:.*saved snapshots.*\n.*--keep-data/u,
     },
     {
       flags: { volumes: true },
-      target: "this app",
+      target: undefined,
       risk: /Delete:.*databases.*\nKeep: (?!.*leftover).*saved snapshots/u,
     },
     {
       flags: { purge: true },
-      target: "this app",
+      target: undefined,
       risk: /Delete:.*databases.*saved snapshots.*leftover snapshot files.*SQLite recovery files.*\nKeep:/u,
     },
     {
@@ -44,42 +86,45 @@ describe("lifecycle confirmation boundary", () => {
   ])(
     "destroy confirmation names its target and the data at risk before engine access: $flags",
     async ({ flags, target, risk }) => {
-      const interaction = makeTestInteractionService({ answers: { confirm: "false" } });
-      const result = await Effect.runPromise(
-        runDestroyCommand({ flags }).pipe(
-          Effect.provide(
-            makeLandoRuntime({ bootstrap: "app", telemetry: false }).pipe(
-              Layer.merge(
-                Layer.succeed(
-                  InteractionService,
-                  InteractionService.of({
-                    ...interaction.service,
-                    isInteractive: Effect.succeed(true),
-                  }),
-                ),
-              ),
-              Layer.merge(
-                Layer.succeed(
-                  RuntimeProviderRegistry,
-                  makeTestRuntimeProviderRegistry({
-                    list: Effect.die("Unexpected provider list"),
-                    select: () => Effect.die("Unexpected provider selection"),
-                    resolveTeardownEvidence: () => Effect.die("Unexpected teardown resolution"),
-                  }),
-                ),
-              ),
-            ),
-          ),
-          Effect.result,
-        ),
-      );
-      if (result._tag !== "Failure") throw new TypeError("expected declined confirmation");
-      expect(result.failure).toMatchObject({ _tag: "CommandConfirmationError", reason: "declined" });
-      expect(interaction.transcript()).toHaveLength(1);
-      expect(interaction.transcript()[0]?.message).toContain(target);
-      expect(interaction.transcript()[0]?.message).toMatch(risk);
+      const cwd = await realpath(await mkdtemp(join(tmpdir(), "destroy-no-landofile-")));
+      try {
+        await writeFile(join(cwd, ".lando.stop"), "");
+        const { message } = await askDestroy(cwd, flags, true);
+        expect(message).toContain(target ?? `the app at ${cwd}`);
+        expect(message).toMatch(risk);
+      } finally {
+        await rm(cwd, { recursive: true, force: true });
+      }
     },
   );
+
+  test.each([
+    { file: ".lando.local.yml", content: "name: bakery", label: " (project name bakery)" },
+    { file: ".lando.local.yml", content: "name: [", label: "" },
+    { file: ".lando.local.yml", content: 'name: "{{ env.SHOP }}"', label: "" },
+    {
+      file: ".lando.local.ts",
+      content: 'await Bun.write(import.meta.dir + "/evaluated", "yes")',
+      label: "",
+    },
+  ])("destroy identifies the enclosing app before approval ($content)", async ({ file, content, label }) => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "destroy-confirm-")));
+    try {
+      const cwd = join(root, "src");
+      await mkdir(cwd);
+      await writeFile(join(root, ".lando.yml"), "name: original");
+      await writeFile(join(root, file), content);
+      const action = `Destroy the app at ${root}${label} on provider lando`;
+      const flags = { provider: "lando" };
+      expect((await askDestroy(cwd, flags, true)).message).toEndWith(`${action}?`);
+      expect((await askDestroy(cwd, flags, false)).failure).toMatchObject({
+        steps: [`${action}.`, expect.any(String), expect.any(String)],
+      });
+      expect(await Bun.file(join(root, "evaluated")).exists()).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 
   for (const { spec, run } of [
     { spec: destroySpec, run: runDestroyCommand },

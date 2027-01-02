@@ -3,6 +3,7 @@ import { encodeCommandResult, identityRedactor, taggedErrorJson } from "@lando/s
 import {
   ComposeKeyRejectedError,
   ConfigExpressionError,
+  DownloadFetchError,
   GlobalAppError,
   GlobalAutoStartError,
   HealthcheckTargetUnsupportedError,
@@ -10,6 +11,7 @@ import {
   LandofileLoadError,
   LandofileParseError,
   ManagedFileTransactionError,
+  ProviderUnavailableError,
   landofileLoadFailures,
 } from "@lando/sdk/errors";
 import { CommandResultEnvelope, TaggedErrorJson } from "@lando/sdk/schema";
@@ -315,3 +317,82 @@ test.each(["readiness", "healthcheck"] as const)(
     ]);
   },
 );
+
+test("hoists finite non-negative retryAfterMs from a wrapped tagged cause into TaggedErrorJson", () => {
+  const fetchError = new DownloadFetchError({
+    message: "Couldn't download artifact.bin from https://artifacts.test: HTTP 429.",
+    urlOrigin: "https://artifacts.test",
+    reason: "http-status",
+    status: 429,
+    retryAfterMs: 3_600_000,
+    attempts: 1,
+    remediation: "The origin asked Lando to wait 1 hour before retrying; wait at least that long.",
+  });
+  const outer = new ProviderUnavailableError({
+    providerId: "lando",
+    operation: "setup",
+    message: fetchError.message,
+    cause: fetchError,
+    remediation: `${fetchError.remediation} Then run \`lando setup\`.`,
+  });
+
+  const line = Effect.runSync(
+    encodeCommandResult({
+      command: "meta:setup",
+      resultSchema: Schema.Void,
+      outcome: { _tag: "failure", error: outer, additionalErrors: [] },
+      redactor: identityRedactor,
+    }),
+  );
+  const envelope = Schema.decodeUnknownSync(CommandResultEnvelope)(JSON.parse(line));
+  expect(envelope.ok).toBe(false);
+  expect(envelope.error).toMatchObject({
+    _tag: "ProviderUnavailableError",
+    retryAfterMs: 3_600_000,
+    cause: {
+      _tag: "DownloadFetchError",
+      retryAfterMs: 3_600_000,
+    },
+  });
+});
+
+test("keeps outer retryAfterMs precedence and ignores invalid or accessor retryAfterMs values", () => {
+  const outerWins = taggedErrorJson({
+    _tag: "Outer",
+    message: "Failed.",
+    remediation: "Wait.",
+    retryAfterMs: 0,
+    cause: { _tag: "Inner", message: "Inner.", retryAfterMs: 30_000 },
+  });
+  expect(outerWins.retryAfterMs).toBe(0);
+
+  for (const invalid of [-1, Number.NaN, Number.POSITIVE_INFINITY, "30000"]) {
+    expect(
+      Schema.decodeUnknownResult(TaggedErrorJson)({
+        _tag: "Outer",
+        message: "Failed.",
+        remediation: "Wait.",
+        retryAfterMs: invalid,
+      })._tag,
+    ).toBe("Failure");
+    const projected = taggedErrorJson({
+      _tag: "Outer",
+      message: "Failed.",
+      remediation: "Wait.",
+      retryAfterMs: invalid,
+    });
+    expect(projected).not.toHaveProperty("retryAfterMs");
+    expect(Schema.is(TaggedErrorJson)(projected)).toBe(true);
+  }
+
+  let getterCalls = 0;
+  const withGetter = { _tag: "Outer", message: "Failed.", remediation: "Wait." };
+  Object.defineProperty(withGetter, "retryAfterMs", {
+    get: () => {
+      getterCalls += 1;
+      return 10_000;
+    },
+  });
+  expect(taggedErrorJson(withGetter)).not.toHaveProperty("retryAfterMs");
+  expect(getterCalls).toBe(0);
+});

@@ -90,6 +90,15 @@ export const seededWorktrees: GuideCase["run"] = (context) =>
     });
     yield* succeed(context, shop, ["start"]);
     yield* psql(shop, "CREATE TABLE products (id int); INSERT INTO products VALUES (1), (2), (3);");
+    yield* succeed(context, shop, ["stop"]);
+    expect(yield* refuse(context, shop, ["worktree:create", ...request])).toMatchObject({
+      reason: "source-database-not-running",
+      remediation: expect.stringContaining("lando start"),
+    });
+    expect((yield* list(context, shop)).get(`${name}-live`)).toMatchObject({
+      provisioning: { phase: "staged" },
+    });
+    yield* succeed(context, shop, ["start"]);
     yield* succeed(context, shop, ["checkpoint:create", "--label", "baseline"]);
     yield* psql(shop, "INSERT INTO products VALUES (4);");
 

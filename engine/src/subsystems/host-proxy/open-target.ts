@@ -1,9 +1,14 @@
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, posix, relative, resolve } from "node:path";
-import { HostProxyOpenUrlSchemeError } from "@lando/sdk/errors";
+import { type ExecutionPolicyError, HostProxyOpenUrlSchemeError } from "@lando/sdk/errors";
 import type { HostProxyRequest } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
-import { type HostProxyOpenerError, openHostTarget, revealHostPath } from "../../services/host-opener.ts";
+import {
+  type HostProxyOpenerError,
+  openHostTarget,
+  requireUnmanagedHostOpen,
+  revealHostPath,
+} from "../../services/host-opener.ts";
 import type { HostProxyMountInfo } from "./cwd-remap.ts";
 
 export type HostProxyOpenRequest = Extract<HostProxyRequest, { readonly _tag: "openUrl" | "openPath" }>;
@@ -20,7 +25,7 @@ export type HostProxyOpenError = HostProxyOpenUrlSchemeError | HostProxyOpenPath
 export type HostProxyOpenExecutor<R = never> = (
   request: HostProxyOpenRequest,
   mount: HostProxyMountInfo,
-) => Effect.Effect<void, HostProxyOpenError, R>;
+) => Effect.Effect<void, HostProxyOpenError | ExecutionPolicyError, R>;
 
 export const DEFAULT_OPEN_SCHEMES = [
   "http",
@@ -60,6 +65,7 @@ export const openHostProxyTarget = Effect.fn("HostProxy.openTarget")(function* (
   mount: HostProxyMountInfo,
   allowedSchemes: readonly string[] = [],
 ) {
+  yield* requireUnmanagedHostOpen;
   switch (request._tag) {
     case "openUrl": {
       const url = yield* Effect.try({

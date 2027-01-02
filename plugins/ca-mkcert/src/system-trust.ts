@@ -122,7 +122,7 @@ export const makeSystemTrust = ({ processRunner, platform, linuxBundles }: Syste
     name,
     state: "unknown",
     reason: "inspection-failed",
-    detail,
+    detail: `Lando could not read the system trust store: ${detail}`,
     remediation: INSTALL_TRUST_REMEDIATION,
   });
 

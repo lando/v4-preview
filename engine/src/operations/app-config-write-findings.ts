@@ -23,6 +23,7 @@ interface SavedAppConfig {
   readonly changedPaths: readonly string[];
   /** Issues this command already reported. */
   readonly reported: readonly ValidationIssue[];
+  readonly redactValue?: boolean | undefined;
 }
 
 const findingKey = ({ path, message }: Pick<ValidationIssue, "path" | "message">) =>
@@ -49,24 +50,25 @@ const isSavedGitFinding = (file: string, finding: ConfigLintViolation) => {
 };
 
 const findingsWarning = (
-  file: string,
+  { file, redactValue }: SavedAppConfig,
   severity: "error" | "warning",
   findings: readonly ConfigLintViolation[],
 ) => {
   const total = findings.length;
   const count = `${total} ${severity}${total === 1 ? "" : "s"}`;
   const includesSavedGitFinding = findings.some((finding) => isSavedGitFinding(file, finding));
+  const remediation =
+    total > LISTED_FINDINGS
+      ? `Showing ${LISTED_FINDINGS} of ${total}. Run \`lando app:config:lint\` to see them all.`
+      : "Run `lando app:config:lint` to check again.";
   return {
     code: "LANDO_CONFIG_LINT_FINDINGS" as const,
     message:
       severity === "error"
         ? `Saved, but the app's configuration has ${count}. Until you fix ${total === 1 ? "it" : "them"}, the app won't start or the affected tasks won't run.`
         : `Saved. Config lint has ${count} about ${includesSavedGitFinding ? "the saved configuration" : "what you changed"}.`,
-    issues: findings.slice(0, LISTED_FINDINGS).map(toIssue),
-    remediation:
-      total > LISTED_FINDINGS
-        ? `Showing ${LISTED_FINDINGS} of ${total}. Run \`lando app:config:lint\` to see them all.`
-        : "Run `lando app:config:lint` to check again.",
+    ...(redactValue ? {} : { issues: findings.slice(0, LISTED_FINDINGS).map(toIssue) }),
+    remediation: redactValue ? "Run `lando app:config:lint` to see the findings." : remediation,
     context: { file, severity, total: String(total) },
   };
 };
@@ -102,7 +104,7 @@ export const warnSavedConfigFindings = Effect.fnUntraced(function* (saved: Saved
     .filter((finding) => finding.severity === "warning" && (savedGit(finding) || atChange(finding)))
     .toSorted((a, b) => Number(savedGit(b)) - Number(savedGit(a)));
   yield* publishCommandWarnings([
-    ...(errors.length === 0 ? [] : [findingsWarning(saved.file, "error", errors)]),
-    ...(warnings.length === 0 ? [] : [findingsWarning(saved.file, "warning", warnings)]),
+    ...(errors.length === 0 ? [] : [findingsWarning(saved, "error", errors)]),
+    ...(warnings.length === 0 ? [] : [findingsWarning(saved, "warning", warnings)]),
   ]);
 });

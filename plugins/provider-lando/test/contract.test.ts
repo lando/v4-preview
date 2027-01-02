@@ -33,7 +33,7 @@ import {
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { sha256Hex } from "@lando/sdk/digest";
 import { ProviderUnavailableError, ServiceCopyError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, PortablePath, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, PortablePath, ServiceName, type VolumeSnapshotRef } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import {
   runProviderContract,
@@ -45,6 +45,7 @@ import {
 import { Cause, Effect, Exit, Option, Schema, Stream } from "effect";
 import { IntelMacUnsupportedError } from "../src/host-support.ts";
 import { decodeNetworkCreate } from "./network-fixture.ts";
+import { podmanMarkerResponse } from "./provider-fixture.ts";
 import { makeProviderLayer as makeContractProviderLayer } from "./support/contract-provider-layer.ts";
 import { contractTest } from "./support/contract-timeout.ts";
 
@@ -239,6 +240,9 @@ const makeFakeApi = (
       Effect.sync((): EngineHttpResponse => {
         calls.push(request);
 
+        if (request.method === "GET" && request.path === "/volumes/lando-storage-identity-v1") {
+          return podmanMarkerResponse();
+        }
         if (request.method === "GET" && request.path.startsWith("/libpod/volumes/json?")) {
           return { status: 200, body: JSON.stringify([...reclaimableVolumes.values()]) };
         }
@@ -479,6 +483,9 @@ const makeFakeApiWithHooks = () => {
     request: (request) =>
       Effect.sync((): EngineHttpResponse => {
         calls.push(request);
+        if (request.method === "GET" && request.path === "/volumes/lando-storage-identity-v1") {
+          return podmanMarkerResponse();
+        }
         if (request.method === "GET" && request.path.startsWith("/containers/json?")) {
           return { status: 200, body: "[]" };
         }
@@ -633,6 +640,7 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
       readonly body: unknown;
       stdout: Uint8Array;
       exitCode: number;
+      readonly started: Pick<PromiseWithResolvers<void>, "promise" | "resolve">;
       readonly stdinDone?: { readonly promise: Promise<void>; readonly resolve: () => void };
     }
   >();
@@ -654,6 +662,9 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
     request: (request) =>
       Effect.promise(async (): Promise<EngineHttpResponse> => {
         calls.push(request);
+        if (request.method === "GET" && request.path === "/volumes/lando-storage-identity-v1") {
+          return podmanMarkerResponse();
+        }
         if (request.path === "/info" && request.method === "GET") return engineInfoResponse();
         if (request.path === "/libpod/images/json?all=true" && request.method === "GET")
           return {
@@ -691,6 +702,7 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
             body: request.body,
             stdout: new Uint8Array(),
             exitCode: 0,
+            started: Promise.withResolvers<void>(),
             ...(stdinDone === undefined ? {} : { stdinDone }),
           });
           return { status: 201, body: JSON.stringify({ Id: `${name}-id` }) };
@@ -715,6 +727,7 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
                   image: body?.Image,
                 });
           if (container !== undefined && helperStdout !== undefined) container.stdout = helperStdout;
+          container?.started.resolve();
           return { status: 204, body: "" };
         }
         if (request.path.startsWith("/containers/") && request.path.endsWith("/wait")) {
@@ -886,6 +899,7 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
               });
             }
             container?.stdinDone?.resolve();
+            await container?.started.promise;
             return Stream.make(attachBytesFrame(1, container?.stdout ?? new Uint8Array()));
           }),
         );
@@ -1084,6 +1098,7 @@ describe("provider-lando RuntimeProvider contract", () => {
 
   test("runs the provider data-plane contract through the managed Podman API", async () => {
     const fake = makeDataPlaneFakeApi();
+    const probes: { ref: VolumeSnapshotRef; outcome: string }[] = [];
     await Effect.runPromise(
       runProviderDataPlaneContract({
         providerName: "lando",
@@ -1094,8 +1109,24 @@ describe("provider-lando RuntimeProvider contract", () => {
                 sanitizeAppliedPlan: stripHostProxyRunLando,
                 platform: "linux",
                 podmanApi: fake.api,
+                providerSocketPath: "/test/managed.sock",
               }),
             ),
+            Effect.map((provider) => {
+              const inspect = provider.inspectVolumeSnapshot;
+              if (!inspect) throw new Error("Missing managed snapshot inspector");
+              return RuntimeProvider.of({
+                ...provider,
+                inspectVolumeSnapshot: (ref) =>
+                  inspect.call(provider, ref).pipe(
+                    Effect.onExit((exit) =>
+                      Effect.sync(() => {
+                        probes.push({ ref, outcome: Exit.isSuccess(exit) ? exit.value.status : "refused" });
+                      }),
+                    ),
+                  ),
+              });
+            }),
           ),
         observations: {
           usedNativeVolumeSnapshot: () =>
@@ -1107,6 +1138,23 @@ describe("provider-lando RuntimeProvider contract", () => {
         },
       }),
     );
+    const original = probes[0]?.ref;
+    if (!original?.engine) throw new Error("Missing bound snapshot inspection");
+    const results = probes.map(({ ref, outcome }) => {
+      if (outcome !== "refused") return outcome;
+      if (ref.engine?.fingerprint !== original.engine?.fingerprint) return "foreign engine";
+      if (ref.digest !== original.digest) return "stale digest";
+      if (ref.sizeBytes !== original.sizeBytes) return "stale size";
+      return "unexpected refusal";
+    });
+    expect(results).toEqual([
+      "present",
+      "foreign engine",
+      "stale digest",
+      "stale size",
+      "absent",
+      "foreign engine",
+    ]);
   });
 
   test("emits ServiceCopyError for copyToService failures", async () => {

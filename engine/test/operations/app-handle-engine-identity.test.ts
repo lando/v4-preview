@@ -8,13 +8,13 @@ import {
   appIdentityKey,
   appliedPlanRecord,
 } from "@lando/sdk/schema";
-import type { RuntimeProviderShape } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
+import { RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
+import { TestRuntimeProvider, makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, type Layer, Result, Stream } from "effect";
 import { destroyAppForTarget } from "../../src/operations/destroy.ts";
 import { execApp } from "../../src/operations/exec.ts";
 import { infoApp } from "../../src/operations/info.ts";
-import { logsAppForTarget } from "../../src/operations/logs.ts";
+import { followLogsForPlan, logsAppForTarget } from "../../src/operations/logs.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startAppForTarget } from "../../src/operations/start.ts";
@@ -153,4 +153,21 @@ describe("App handle operations judge the applied record, not the desired plan",
       dispose(harness);
     }
   });
+});
+
+test("refuses to follow a recorded empty app without verified engine storage", async () => {
+  const recorded = appliedPlanRecord({ ...plan, services: {} });
+  const provider: RuntimeProviderShape = {
+    ...testProvider(),
+    readEngineIdentity: Effect.succeed(undefined),
+    ensureReady: Effect.die("logs must not start the runtime"),
+    list: () => Effect.die("logs must not list containers on unverified storage"),
+  };
+  const registry = makeTestRuntimeProviderRegistry({ select: () => Effect.succeed(provider) });
+
+  const result = await Effect.runPromise(
+    followLogsForPlan(recorded).pipe(Effect.provideService(RuntimeProviderRegistry, registry), Effect.result),
+  );
+
+  expect(Result.isFailure(result) && result.failure).toBeInstanceOf(AppPlacementError);
 });

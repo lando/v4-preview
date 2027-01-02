@@ -16,6 +16,7 @@ import { runProbeDetailed } from "@lando/sdk/probe";
 import type { DatabaseConnection, VolumeCreationFact } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
 import { Clock, DateTime, Duration, Effect, Option, Result, absurd } from "effect";
+import { isAdmissionError } from "../execution/admission.ts";
 import type { CredentialClock } from "../operations/database-convergence/credential-clock.ts";
 import {
   type CredentialMutationEvidence,
@@ -112,16 +113,16 @@ export const boundCredentialAttempt = Effect.fnUntraced(function* <E, R>(input: 
       }
       return Effect.failCause(
         mapDefectCause(
-          mapFailureCause(
-            cause,
-            () =>
-              new ProviderInternalError({
-                providerId: input.providerId,
-                operation: "database-credential-convergence",
-                message: "The database credential operation failed unexpectedly.",
-                remediation:
-                  "Inspect the database for partial changes, then retry the same command with the same selection.",
-              }),
+          mapFailureCause(cause, (error) =>
+            isAdmissionError(error)
+              ? error
+              : new ProviderInternalError({
+                  providerId: input.providerId,
+                  operation: "database-credential-convergence",
+                  message: "The database credential operation failed unexpectedly.",
+                  remediation:
+                    "Inspect the database for partial changes, then retry the same command with the same selection.",
+                }),
           ),
           () => "The database credential operation failed unexpectedly.",
         ),

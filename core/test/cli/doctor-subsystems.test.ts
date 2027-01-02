@@ -605,7 +605,7 @@ describe("certificate-authority check findings", () => {
     name: "NSS database",
     state: "unknown",
     reason: "inspection-failed",
-    remediation: "Install certutil.",
+    detail: "Lando could not read the database: database is locked.",
   } as const;
 
   test("passes with the trust stores as typed details when every store trusts the root", async () => {
@@ -648,7 +648,11 @@ describe("certificate-authority check findings", () => {
                 description: `Homebrew CA bundle at ${BREW_PATH} does not trust the local CA: The bundle does not include the local CA. Run \`lando setup\` without \`--skip-install-ca\`.`,
                 command: "lando setup",
               }
-            : { kind: "manual", description: "NSS database does not trust the local CA. Install certutil." },
+            : {
+                kind: "manual",
+                description:
+                  "NSS database may not trust the local CA: Lando could not read the database: database is locked.",
+              },
         ),
     );
   });
@@ -663,11 +667,34 @@ describe("certificate-authority check findings", () => {
 
     expect(certs?.context.certsReason).toBe("untrusted");
     expect(certs?.context.certsTrusted).toBe("false");
-    expect(certs?.solutions.map(({ description }) => description.split(" does not trust")[0])).toEqual([
+    expect(certs?.solutions.map(({ description }) => description)).toEqual([
       expect.stringContaining("Browsers will warn"),
-      `Homebrew CA bundle at ${BREW_PATH}`,
-      "NSS database",
+      expect.stringContaining(`Homebrew CA bundle at ${BREW_PATH} does not trust the local CA`),
+      expect.stringContaining("NSS database may not trust the local CA"),
     ]);
+  });
+
+  test("describes older-browser uncertainty without rendering profile controls or changing JSON rows", async () => {
+    const row = {
+      id: "nss",
+      name: "Firefox (`Work\nProfile)",
+      location: "/home/u/.mozilla/firefox/work\u202e",
+      state: "unknown",
+      reason: "older-browsers",
+      detail: "Newer browsers trust the local CA here.",
+    } as const;
+    const certs = await certsFinding({
+      _tag: "selected",
+      id: "mkcert",
+      trusted: true,
+      trustStores: [SYSTEM, row],
+    });
+
+    expect(certs?.context.certsReason).toBe("store-unknown");
+    expect(certs?.details).toEqual({ trustStores: [SYSTEM, row] });
+    expect(certs?.solutions[0]?.description).toBe(
+      "Firefox (?Work\\u000aProfile) at /home/u/.mozilla/firefox/work\\u202e may not trust the local CA: Newer browsers trust the local CA here.",
+    );
   });
 
   test("offers `lando setup` as the command only for a remediation that is a plain rerun", async () => {

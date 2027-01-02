@@ -1,32 +1,56 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import * as BunProcessRunner from "@lando/engine/services/process-runner";
+import type {
+  WorkspaceGitCapability,
+  WorkspaceLifecycleCapability,
+} from "@lando/engine/workspaces/capabilities";
+import { workspaceClient } from "@lando/engine/workspaces/client";
+import { type WorkspaceIntent, intentDigest } from "@lando/engine/workspaces/intent";
 import type {
   RemovedWorkspaceDetails,
+  WorkspaceBudgetResult,
   WorkspaceDetails,
   WorkspaceFetchDetails,
 } from "@lando/engine/workspaces/local";
+import { makeWorkspaceTarget } from "@lando/engine/workspaces/target";
+import { makeInertGitHost } from "@lando/git/inert-git";
+import { createWorkspaceRepository } from "@lando/git/workspace-repository";
+import { pinGitWorktree } from "@lando/git/worktree-pin";
+import { makeLandoPaths } from "@lando/paths";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { stripAnsi } from "@lando/renderer/console-layout";
 import { formatRailDocument } from "@lando/renderer/ui";
-import { CommandInputValidationError, ProxyError } from "@lando/sdk/errors";
+import {
+  CommandInputValidationError,
+  ProxyError,
+  WorkspaceRemoveRefusedError,
+  WorkspaceUncertainError,
+} from "@lando/sdk/errors";
 import type {
   WorkspaceFetch,
+  WorkspacePlacement,
   WorkspaceReceipt,
   WorkspaceRemoveResult,
   WorkspaceStatus,
 } from "@lando/sdk/schema";
-import { RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
+import { PathsService, ProcessRunner, RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { formatPlainUiDocument } from "@lando/sdk/ui";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { layerAt } from "@lando/state-store/service";
 import { Context, Effect, Layer, Option } from "effect";
 import { formatBugReport } from "../../src/cli/bug-report.ts";
 import { BUILT_IN_COMMAND_META } from "../../src/cli/built-in-command-meta.ts";
 import { eventCommandsOf } from "../../src/cli/built-in-event-commands.ts";
 import { buildCommandCatalog } from "../../src/cli/command-catalog.ts";
 import {
+  workspaceBudgetOptionsFromInput,
   workspaceCreateOptionsFromInput,
+  workspaceExportOptionsFromInput,
   workspaceListSpec,
+  workspaceStartOptionsFromInput,
   workspaceStatusSpec,
 } from "../../src/cli/command-specs/apps-workspace.ts";
 import {
@@ -36,9 +60,15 @@ import {
   renderPlainWorkspaceStatusResult,
 } from "../../src/cli/commands/apps-workspace.ts";
 import {
+  buildWorkspaceBudgetDocument,
+  renderPlainWorkspaceBudgetResult,
+} from "../../src/cli/commands/apps-workspace-budget.ts";
+import {
   buildWorkspaceMutationDocument,
+  buildWorkspacePlacementDocument,
   formatWorkspaceMutationError,
   renderPlainWorkspaceMutationResult,
+  renderPlainWorkspacePlacementResult,
 } from "../../src/cli/commands/apps-workspace-create.ts";
 import {
   buildWorkspaceFetchDocument,
@@ -85,12 +115,50 @@ const status = (
 describe("workspace command surface", () => {
   test("event steps refuse every workspace command id", () => {
     const refused = eventCommandsOf(BUILT_IN_COMMAND_META).refused;
-    for (const id of ["apps:workspace:fetch", "apps:workspace:list", "apps:workspace:status"])
+    expect(refused.get("apps:workspace:export")).toMatchObject({
+      commandId: "apps:workspace:export",
+      message: expect.stringContaining("cannot run through an embedded command event"),
+      remediation: expect.stringContaining("native CLI"),
+    });
+    for (const id of [
+      "apps:workspace:budget",
+      "apps:workspace:fetch",
+      "apps:workspace:list",
+      "apps:workspace:status",
+    ])
       expect(refused.get(id), id).toMatchObject({
         message: "A Landofile event step cannot run a workspace command.",
         // Some of these commands need a name, so a bare command line here would fail when pasted.
         remediation: expect.not.stringContaining("lando "),
       });
+  });
+
+  test("workspace export requires a file and bounds the maximum patch size", async () => {
+    const parsed = (flags: Record<string, string>) =>
+      workspaceExportOptionsFromInput({ args: { workspace: "fix-cart" }, flags });
+    const output = "project.patch";
+    expect(await Effect.runPromise(parsed({ output }))).toEqual({
+      workspace: "fix-cart",
+      output,
+      maxBytes: 8 * 1024 ** 2,
+    });
+    expect(await Effect.runPromise(parsed({ output, "max-size": "32MiB" }))).toMatchObject({
+      maxBytes: 32 * 1024 ** 2,
+    });
+    expect(await Effect.runPromise(Effect.flip(parsed({})))).toMatchObject({
+      field: "output",
+      reason: "required",
+    });
+    expect(await Effect.runPromise(Effect.flip(parsed({ output: "-" })))).toMatchObject({
+      field: "output",
+      reason: "invalid",
+    });
+    for (const size of ["0MiB", "1KiB", "1B", "33MiB", "1.5MiB", "999999999999999999B"]) {
+      expect(await Effect.runPromise(Effect.flip(parsed({ output, "max-size": size })))).toMatchObject({
+        field: "max-size",
+        reason: "invalid",
+      });
+    }
   });
 
   test("completion offers no workspace command", () => {
@@ -209,6 +277,58 @@ describe("workspace human rendering", () => {
     ).not.toContain("Checked");
   });
 
+  test("status renders Resources row with enforcement mode for active claims", () => {
+    const GiB = 1024 ** 3;
+    const enforced = status({
+      workspace: {
+        state: "running",
+        claim: { cpus: 2, memoryBytes: 4 * GiB, enforcement: "per-container" },
+      },
+    });
+    expect(renderPlainWorkspaceStatusResult(enforced)).toContain(
+      "  Resources 2 CPUs, 4 GiB (per-container limits)",
+    );
+    expect(stripAnsi(formatRailDocument(buildWorkspaceStatusDocument(enforced), { columns: 80 }))).toContain(
+      "2 CPUs, 4 GiB (per-container limits)",
+    );
+
+    const unsupported = status({
+      workspace: {
+        state: "running",
+        claim: {
+          cpus: 1,
+          memoryBytes: 512 * 1024 ** 2,
+          enforcement: "advisory",
+          enforcementReason: "provider-unsupported",
+        },
+      },
+    });
+    expect(renderPlainWorkspaceStatusResult(unsupported)).toContain(
+      "  Resources 1 CPU, 512 MiB (advisory; provider does not enforce container limits)",
+    );
+
+    const advisory = status({
+      workspace: {
+        state: "running",
+        claim: {
+          cpus: 0.5,
+          memoryBytes: 256 * 1024 ** 2,
+          enforcement: "advisory",
+          enforcementReason: "not-applied",
+        },
+      },
+    });
+    expect(renderPlainWorkspaceStatusResult(advisory)).toContain("  Resources 0.5 CPUs, 256 MiB (advisory)");
+
+    const pending = status({
+      workspace: {
+        state: "starting",
+        claim: { cpus: 1, memoryBytes: GiB, enforcement: "pending" },
+      },
+    });
+    expect(renderPlainWorkspaceStatusResult(pending)).toContain("  Resources 1 CPU, 1 GiB (pending)");
+  });
+
   test("an approval-required status names only the start command in a terminal", () => {
     const value = status({
       workspace: { state: "stopped", reason: "approval-required" },
@@ -282,7 +402,7 @@ describe("workspace:create input and rendering", () => {
     expect(await parseCreate({ name: "fix-cart" }, { cpus: raw })).toMatchObject({ cpus });
   });
 
-  test.each(["0", "1.2345", ".5", "1.", "-1", "two", "1e2"])(
+  test.each(["0", "1.2345", ".5", "1.", "-1", "two", "1e2", "9999999999"])(
     "refuses --cpus %s with an input error naming the flag",
     async (raw) => {
       const error = await parseFailure({ name: "fix-cart" }, { cpus: raw });
@@ -318,11 +438,182 @@ describe("workspace:create input and rendering", () => {
     });
   });
 
-  test.each(["ref", "cpus", "memory"])("refuses --%s with --request", async (field) => {
+  test.each(["ref", "cpus", "memory", "ttl", "wait"])("refuses --%s with --request", async (field) => {
     const error = await parseFailure({}, { request: "req_1", [field]: "1" });
     expect(error).toMatchObject({ field, kind: "flag", reason: "conflict" });
     expect(error.message).toContain(`--${field}`);
     expect(error.message).toContain("--request");
+  });
+
+  test("refuses --dry-run with --request or --wait and validates --ttl and --wait on create and start", async () => {
+    const dryConflict = await parseFailure({}, { request: "req_1", "dry-run": true });
+    expect(dryConflict).toMatchObject({ field: "dry-run", kind: "flag", reason: "conflict" });
+
+    const dryWaitConflict = await parseFailure({ name: "fix-cart" }, { wait: "30s", "dry-run": true });
+    expect(dryWaitConflict).toMatchObject({ field: "wait", kind: "flag", reason: "conflict" });
+
+    expect(await parseCreate({ name: "fix-cart" }, { ttl: "2h", "dry-run": true })).toEqual({
+      name: "fix-cart",
+      ttlMs: 2 * 60 * 60 * 1000,
+      dryRun: true,
+    });
+    expect(await parseCreate({ name: "fix-cart" }, { ttl: "2h", wait: "30s" })).toEqual({
+      name: "fix-cart",
+      ttlMs: 2 * 60 * 60 * 1000,
+      waitMs: 30_000,
+    });
+    expect(await parseCreate({ name: "fix-cart" }, { ttl: "1d", wait: "0" })).toEqual({
+      name: "fix-cart",
+      ttlMs: 86_400_000,
+      waitMs: 0,
+    });
+    expect(await parseCreate({ name: "fix-cart" }, { wait: "10m" })).toMatchObject({
+      waitMs: 600_000,
+    });
+    for (const badTtl of ["0", "0s", "5w", "1.5h", "-5m", "999999999999d"]) {
+      expect(await parseFailure({ name: "fix-cart" }, { ttl: badTtl })).toMatchObject({
+        field: "ttl",
+        reason: "invalid",
+      });
+    }
+    for (const badWait of ["11m", "601s", "1h", "-1s", "abc"]) {
+      expect(await parseFailure({ name: "fix-cart" }, { wait: badWait })).toMatchObject({
+        field: "wait",
+        reason: "invalid",
+      });
+    }
+
+    const parseStart = (args: Record<string, unknown> = {}, flags: Record<string, unknown> = {}) =>
+      Effect.runPromise(workspaceStartOptionsFromInput({ args, flags }));
+    const parseStartFail = (args: Record<string, unknown> = {}, flags: Record<string, unknown> = {}) =>
+      Effect.runPromise(Effect.flip(workspaceStartOptionsFromInput({ args, flags })));
+
+    expect(await parseStart({ workspace: "fix-cart" }, { ttl: "45m", wait: "2m" })).toEqual({
+      workspace: "fix-cart",
+      ttlMs: 45 * 60_000,
+      waitMs: 120_000,
+    });
+    expect(await parseStart({}, { request: "req_1" })).toEqual({ requestId: "req_1" });
+    expect(await parseStartFail({}, { request: "req_1", ttl: "10m" })).toMatchObject({
+      field: "ttl",
+      reason: "conflict",
+    });
+    expect(await parseStartFail({}, { request: "req_1", wait: "10s" })).toMatchObject({
+      field: "wait",
+      reason: "conflict",
+    });
+    expect(await parseStartFail({ workspace: "fix-cart" }, { wait: "15m" })).toMatchObject({
+      field: "wait",
+      reason: "invalid",
+    });
+  });
+
+  test("renders Expires on status and create, and uninitialized submodule/LFS advice only on create", () => {
+    const expiresAt = "2026-12-29T12:00:00.000Z";
+    expect(renderPlainWorkspaceStatusResult(status({ workspace: { expiresAt, expired: true } }))).toContain(
+      `  Expires   ${expiresAt} (expired)`,
+    );
+
+    const view = {
+      receipt: receipt({ expiresAt }),
+      details: details({
+        databases: [],
+        uninitialized: { submodules: ["vendor/lib"], lfsFiles: ["assets/hero.bin"] },
+      }),
+      projectRoot: "/home/me/code/shop",
+    };
+    const plain = renderPlainWorkspaceMutationResult(view);
+    expect(plain).toContain(`  Expires   ${expiresAt}`);
+    expect(plain).toContain("git submodule update --init --recursive");
+    expect(plain).toContain("git lfs pull");
+    const boxed = stripAnsi(formatRailDocument(buildWorkspaceMutationDocument(view), { columns: 80 }));
+    expect(boxed).toContain("git submodule update --init --recursive");
+    expect(boxed).toContain("git lfs pull");
+
+    const started = renderPlainWorkspaceMutationResult({
+      ...view,
+      receipt: { ...view.receipt, method: "start" },
+    });
+    expect(started).not.toContain("git submodule update");
+    expect(started).not.toContain("git lfs pull");
+  });
+
+  test("renders WorkspacePlacement for fits, budget-unknown, denied, and unreachable candidates", () => {
+    const placement: WorkspacePlacement = {
+      mode: "local",
+      chosen: "local",
+      candidates: [
+        {
+          machine: "local",
+          verdict: "fits-after-reconcile",
+          reason: "fits",
+          budget: { cpus: 4, memoryBytes: 8 * 1024 ** 3 },
+          claimed: { cpus: 4, memoryBytes: 8 * 1024 ** 3 },
+          reclaimable: { cpus: 2, memoryBytes: 4 * 1024 ** 3 },
+          requested: { cpus: 1, memoryBytes: 2 * 1024 ** 3 },
+          headroom: {
+            detectedCpus: 8,
+            detectedMemoryBytes: 16 * 1024 ** 3,
+            availableMemoryBytes: 6 * 1024 ** 3,
+            effectiveAvailableMemoryBytes: 4 * 1024 ** 3,
+            loadAverage1m: 1.25,
+          },
+        },
+        {
+          machine: "over-host",
+          verdict: "refused",
+          reason: "over-budget",
+          budget: { cpus: 2, memoryBytes: 4 * 1024 ** 3 },
+          claimed: { cpus: 2, memoryBytes: 4 * 1024 ** 3 },
+          reclaimable: { cpus: 0, memoryBytes: 0 },
+          requested: { cpus: 1, memoryBytes: 2 * 1024 ** 3 },
+        },
+        {
+          machine: "pressure-host",
+          verdict: "refused",
+          reason: "host-pressure",
+          budget: { cpus: 4, memoryBytes: 8 * 1024 ** 3 },
+          claimed: { cpus: 0, memoryBytes: 0 },
+          reclaimable: { cpus: 0, memoryBytes: 0 },
+          requested: { cpus: 1, memoryBytes: 2 * 1024 ** 3 },
+          headroom: { availableMemoryBytes: 512 * 1024 ** 2 },
+        },
+        {
+          machine: "unknown-host",
+          verdict: "refused",
+          reason: "budget-unknown",
+          claimed: { cpus: 0, memoryBytes: 0 },
+          headroom: { detectedCpus: 4 },
+        },
+        {
+          machine: "denied-peer",
+          verdict: "refused",
+          reason: "revoked",
+        },
+        {
+          machine: "offline-peer",
+          verdict: "unreachable",
+          reason: "unreachable",
+        },
+      ],
+    };
+    const plain = renderPlainWorkspacePlacementResult(placement);
+    expect(plain).toContain("Dry run: nothing was written and no project configuration was read.");
+    expect(plain).toContain("fits-after-reconcile");
+    expect(plain).toContain("Fits after reclaiming expired or stopped workspace claims.");
+    expect(plain).toContain("Exceeds the workspace budget (over-budget).");
+    expect(plain).toContain("Not enough available host memory (host-pressure).");
+    expect(plain).toContain("Host budget could not be determined (budget-unknown).");
+    expect(plain).toContain("lando workspace:budget --cpus <n> --memory <size>");
+    expect(plain).toContain("Reclaimable");
+    expect(plain).toContain("Effective");
+    expect(plain).toContain("Load (1m)");
+    expect(plain).toContain("Refused (revoked).");
+    expect(plain).toContain("Machine did not answer (unreachable).");
+    const boxed = stripAnsi(formatRailDocument(buildWorkspacePlacementDocument(placement), { columns: 80 }));
+    expect(boxed).toContain("Machine local");
+    expect(boxed).toContain("Machine over-host");
+    expect(boxed).toContain("Machine denied-peer");
   });
 
   test("renders a running workspace with no claim or trust line and names the seed command", () => {
@@ -837,4 +1128,519 @@ describe("workspace:remove rendering", () => {
       "Lando could not count the snapshots",
     );
   });
+});
+
+describe("workspace:budget, --dry-run, and CLI recovery", () => {
+  const cli = resolve(import.meta.dirname, "../../bin/lando.ts");
+  const runCli = async (cwd: string, dataRoot: string, args: readonly string[]) => {
+    const child = Bun.spawn([process.execPath, cli, ...args], {
+      cwd,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      env: {
+        ...process.env,
+        PATH: process.env.PATH ?? "",
+        LANDO_USER_DATA_ROOT: dataRoot,
+        LANDO_USER_CACHE_ROOT: join(dataRoot, "..", "cache"),
+        LANDO_USER_CONF_ROOT: join(dataRoot, "..", "conf"),
+        LANDO_SYSTEM_PLUGIN_ROOT: join(dataRoot, "..", "plugins"),
+      },
+    });
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    return { stdout, stderr, exitCode };
+  };
+
+  const runGit = (cwd: string, ...args: readonly string[]) => {
+    const run = Bun.spawnSync(["git", ...args], {
+      cwd,
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "Lando Test",
+        GIT_AUTHOR_EMAIL: "test@lando.dev",
+        GIT_COMMITTER_NAME: "Lando Test",
+        GIT_COMMITTER_EMAIL: "test@lando.dev",
+      },
+    });
+    expect(run.exitCode, new TextDecoder().decode(run.stderr)).toBe(0);
+    return new TextDecoder().decode(run.stdout).trim();
+  };
+
+  test("workspace:budget validates flags including --reset and renders default, unknown, expired, and overcommitted states", async () => {
+    expect(await Effect.runPromise(workspaceBudgetOptionsFromInput({ flags: {} }))).toEqual({});
+    expect(await Effect.runPromise(workspaceBudgetOptionsFromInput({ flags: { reset: true } }))).toEqual({
+      reset: true,
+    });
+    expect(
+      await Effect.runPromise(workspaceBudgetOptionsFromInput({ flags: { cpus: "2.5", memory: "4GiB" } })),
+    ).toEqual({ cpus: 2.5, memoryBytes: 4 * 1024 ** 3 });
+    expect(
+      await Effect.runPromise(
+        Effect.flip(workspaceBudgetOptionsFromInput({ flags: { reset: true, cpus: "2" } })),
+      ),
+    ).toMatchObject({ target: "apps:workspace:budget", field: "cpus", reason: "conflict" });
+    expect(
+      await Effect.runPromise(
+        Effect.flip(workspaceBudgetOptionsFromInput({ flags: { reset: true, memory: "1GiB" } })),
+      ),
+    ).toMatchObject({ target: "apps:workspace:budget", field: "memory", reason: "conflict" });
+    expect(
+      await Effect.runPromise(Effect.flip(workspaceBudgetOptionsFromInput({ flags: { cpus: "0" } }))),
+    ).toMatchObject({ target: "apps:workspace:budget", field: "cpus", reason: "invalid" });
+    expect(
+      await Effect.runPromise(Effect.flip(workspaceBudgetOptionsFromInput({ flags: { memory: "128MiB" } }))),
+    ).toMatchObject({ target: "apps:workspace:budget", field: "memory", reason: "invalid" });
+
+    const unknown: WorkspaceBudgetResult = {
+      source: "unknown",
+      claimed: { cpus: 0, memoryBytes: 0 },
+      overcommitted: false,
+      headroom: { detectedCpus: 4 },
+    };
+    const unknownText = renderPlainWorkspaceBudgetResult(unknown);
+    expect(unknownText).toContain("Budget     unknown");
+    expect(unknownText).toContain("lando workspace:budget --cpus <n> --memory <size>");
+
+    const overcommitted: WorkspaceBudgetResult = {
+      source: "configured",
+      budget: { cpus: 1, memoryBytes: 512 * 1024 ** 2 },
+      claimed: { cpus: 2, memoryBytes: 1024 ** 3 },
+      expiredClaimed: { cpus: 1, memoryBytes: 512 * 1024 ** 2 },
+      overcommitted: true,
+      headroom: {
+        detectedCpus: 8,
+        detectedMemoryBytes: 16 * 1024 ** 3,
+        availableMemoryBytes: 8 * 1024 ** 3,
+        effectiveAvailableMemoryBytes: 6 * 1024 ** 3,
+        loadAverage1m: 0.5,
+      },
+    };
+    const overText = renderPlainWorkspaceBudgetResult(overcommitted);
+    expect(overText).toContain("Expired    1 CPU, 512 MiB (reclaimable on next create/start)");
+    expect(overText).toContain("Status     overcommitted");
+    expect(overText).toContain("reclaimed on the next create or start");
+    expect(overText).toContain("Effective  6 GiB");
+    expect(overText).toContain("Load (1m)  0.50");
+    expect(
+      stripAnsi(formatRailDocument(buildWorkspaceBudgetDocument(overcommitted), { columns: 80 })),
+    ).toContain("Host headroom");
+  });
+
+  test("workspace:budget runs outside any Git repo without writing target.json, persists updates, and resets to default", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "lando-workspace-budget-cli-")));
+    const dataRoot = join(root, "data");
+    try {
+      const shown = await runCli(root, dataRoot, ["workspace:budget", "--format", "json"]);
+      expect(shown.exitCode, shown.stdout + shown.stderr).toBe(0);
+      const shownEnvelope = JSON.parse(shown.stdout) as {
+        readonly ok: boolean;
+        readonly result: WorkspaceBudgetResult;
+      };
+      expect(shownEnvelope.ok).toBe(true);
+      expect(shownEnvelope.result.source).toBe("default");
+      await expect(access(join(dataRoot, "workspaces", "target.json"))).rejects.toThrow();
+
+      const updated = await runCli(root, dataRoot, [
+        "workspace:budget",
+        "--cpus",
+        "2",
+        "--memory",
+        "4GiB",
+        "--format",
+        "json",
+      ]);
+      expect(updated.exitCode, updated.stdout + updated.stderr).toBe(0);
+      expect(JSON.parse(updated.stdout)).toMatchObject({
+        ok: true,
+        result: {
+          source: "configured",
+          budget: { cpus: 2, memoryBytes: 4 * 1024 ** 3 },
+        },
+      });
+
+      const reset = await runCli(root, dataRoot, ["workspace:budget", "--reset", "--format", "json"]);
+      expect(reset.exitCode, reset.stdout + reset.stderr).toBe(0);
+      expect(JSON.parse(reset.stdout)).toMatchObject({
+        ok: true,
+        result: {
+          source: "default",
+        },
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("workspace:create --dry-run writes nothing to userDataRoot, skips .lando.ts, and refuses --trust-project", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "lando-workspace-dryrun-cli-")));
+    const repo = join(root, "shop");
+    const dataRoot = join(root, "data");
+    try {
+      await mkdir(repo, { recursive: true });
+      runGit(repo, "init", "-q", "--initial-branch=main");
+      await writeFile(join(repo, ".lando.ts"), "throw new Error('dry-run evaluated .lando.ts');\n");
+      runGit(repo, "add", ".lando.ts");
+      runGit(repo, "commit", "-qm", "init");
+
+      const preview = await runCli(repo, dataRoot, [
+        "workspace:create",
+        "demo",
+        "--cpus",
+        "0.25",
+        "--memory",
+        "256MiB",
+        "--dry-run",
+        "--format",
+        "json",
+      ]);
+      expect(preview.exitCode, preview.stdout + preview.stderr).toBe(0);
+      expect(JSON.parse(preview.stdout)).toMatchObject({
+        ok: true,
+        result: {
+          mode: "local",
+          chosen: "local",
+          candidates: [
+            {
+              machine: "local",
+              verdict: "fits",
+              requested: { cpus: 0.25, memoryBytes: 256 * 1024 ** 2 },
+            },
+          ],
+        },
+      });
+      // Nothing under LANDO_USER_DATA_ROOT was created (not target.json, client.json, staging, or locks).
+      await expect(access(dataRoot)).rejects.toThrow();
+
+      const conflict = await runCli(repo, dataRoot, [
+        "workspace:create",
+        "demo",
+        "--dry-run",
+        "--trust-project",
+        "--format",
+        "json",
+      ]);
+      expect(conflict.exitCode, conflict.stdout + conflict.stderr).toBe(2);
+      expect(JSON.parse(conflict.stdout)).toMatchObject({
+        ok: false,
+        error: { _tag: "CommandInputValidationError", field: "trust-project" },
+      });
+      await expect(access(dataRoot)).rejects.toThrow();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("CLI recovery preserves pendingRequests order, inspects older removal via --request, rejects foreign request, and runs destroy once", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "lando-workspace-recovery-cli-")));
+    const repo = join(root, "shop");
+    const dataRoot = join(root, "data");
+    const stagingDir = join(root, "staging");
+    try {
+      await mkdir(repo, { recursive: true });
+      await mkdir(stagingDir, { recursive: true });
+      runGit(repo, "init", "-q", "--initial-branch=main");
+      await writeFile(
+        join(repo, ".lando.yml"),
+        "name: shop\nrouter:\n  enabled: false\nservices:\n  web:\n    type: nginx\n",
+      );
+      runGit(repo, "add", ".lando.yml");
+      runGit(repo, "commit", "-qm", "init");
+      const headCommit = runGit(repo, "rev-parse", "HEAD");
+
+      const paths = makeLandoPaths({
+        userDataRoot: dataRoot,
+        userCacheRoot: join(dataRoot, "..", "cache"),
+        userConfRoot: join(dataRoot, "..", "conf"),
+        systemPluginRoot: join(dataRoot, "..", "plugins"),
+      });
+      const storeLayer = Layer.mergeAll(
+        layerAt(paths.roots),
+        Layer.succeed(PathsService, paths),
+        PrivateFileAccessService.layer,
+        BunProcessRunner.layer,
+      );
+
+      // Seed two workspaces, stop ws-one, lose a remove reply after destroy, lose a newer stop's stale refusal,
+      // and leave a pending stop on ws-two.
+      let destroyRuns = 0;
+      const { wsOneId, wsOneFolder, removeRequestId, stopRequestId, foreignRequestId } =
+        await Effect.runPromise(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const gitHost = yield* makeInertGitHost({
+                runner: yield* ProcessRunner,
+                environment: {
+                  PATH: process.env.PATH ?? "",
+                  HOME: process.env.HOME ?? root,
+                  XDG_CONFIG_HOME: join(root, "xdg"),
+                },
+                stagingDirectory: stagingDir,
+                privateFileAccess: yield* PrivateFileAccessService,
+              });
+              const client = yield* workspaceClient(repo);
+              const repoPin = yield* pinGitWorktree(gitHost, repo);
+              const folders = new Map<string, string>();
+              const git: WorkspaceGitCapability = {
+                repository: () => Effect.succeed(repoPin),
+                probeSource: () => Effect.succeed({ objects: "present" } as const),
+                quarantine: () => Effect.die("unused"),
+                head: () => Effect.succeed(headCommit),
+              };
+              const running = new Set<string>();
+              const lifecycle: WorkspaceLifecycleCapability = {
+                perform: (command) => {
+                  if (command.entry.step === "checkout") {
+                    const folder = join(
+                      `${repo}.workspaces`,
+                      `${command.workspace.name}-${command.workspace.id.replace(/^ws_/u, "").slice(0, 8)}`,
+                    );
+                    folders.set(command.workspace.id, folder);
+                    return Effect.promise(() => mkdir(`${repo}.workspaces`, { recursive: true })).pipe(
+                      Effect.andThen(
+                        createWorkspaceRepository({
+                          host: gitHost,
+                          source: repoPin,
+                          path: folder,
+                          token: command.workspace.id,
+                          branch: command.workspace.name,
+                          commit: headCommit,
+                        }),
+                      ),
+                      Effect.map((checkout) => ({ step: "checkout", checkout }) as const),
+                    );
+                  }
+                  if (command.entry.step === "activate") {
+                    running.add(command.workspace.id);
+                    return Effect.succeed({
+                      step: "activate",
+                      activation: {
+                        enforcement: "advisory",
+                        enforcementReason: "provider-unsupported",
+                        trust: "none-required",
+                        services: ["web"],
+                      },
+                    } as const);
+                  }
+                  if (command.entry.step === "stop") {
+                    running.delete(command.workspace.id);
+                    return Effect.succeed({ step: "stop" } as const);
+                  }
+                  if (command.entry.step === "destroy") {
+                    destroyRuns += 1;
+                    return Effect.succeed({ step: "destroy" } as const);
+                  }
+                  if (command.entry.step === "prune") {
+                    return Effect.fail(
+                      new WorkspaceRemoveRefusedError({
+                        reason: "changed",
+                        message: "The checkout changed after destroy.",
+                        remediation: "Check status.",
+                      }),
+                    );
+                  }
+                  return Effect.die(`unexpected step ${command.entry.step}`);
+                },
+                evidence: (command) =>
+                  command.entry.step === "destroy"
+                    ? Effect.succeed({ outcome: "complete", completed: { step: "destroy" } } as const)
+                    : Effect.succeed({ outcome: "not-applied" } as const),
+                resolveMaintenanceStop: () => Effect.succeed({ outcome: "unknown" } as const),
+                authorizeStart: () => Effect.succeed({ trust: "none-required" } as const),
+                observe: (ws) =>
+                  Effect.succeed(
+                    running.has(ws.id)
+                      ? ({ runtime: "running" } as const)
+                      : ({ runtime: "stopped", drained: true } as const),
+                  ),
+                guardRemoval: () => Effect.succeed({ _tag: "Inspected", inspectionDigest: "ok" } as const),
+                authorizeUse: () => Effect.die("unused"),
+              };
+              const target = yield* makeWorkspaceTarget({
+                git,
+                lifecycle,
+                sampleHeadroom: Effect.succeed({
+                  detectedCpus: 8,
+                  detectedMemoryBytes: 16 * 1024 ** 3,
+                  availableMemoryBytes: 8 * 1024 ** 3,
+                }),
+              });
+              const origin = { origin: "native", surface: "cli", repositoryRoot: repo } as const;
+              const dispatch = (
+                intent: WorkspaceIntent,
+                _binding: unknown,
+                meta: { readonly resume: boolean },
+              ) => target.mutate({ origin, intent, digest: intentDigest(intent), resume: meta.resume });
+
+              const createdOne = yield* client.mutate(
+                {
+                  method: "create",
+                  name: "one",
+                  commit: headCommit,
+                  noTransfer: true,
+                  maxTransferBytes: 32 * 1024 ** 2,
+                  cpus: 0.125,
+                  memoryBytes: 256 * 1024 ** 2,
+                },
+                dispatch,
+              );
+              const createdTwo = yield* client.mutate(
+                {
+                  method: "create",
+                  name: "two",
+                  commit: headCommit,
+                  noTransfer: true,
+                  maxTransferBytes: 32 * 1024 ** 2,
+                  cpus: 0.125,
+                  memoryBytes: 256 * 1024 ** 2,
+                },
+                dispatch,
+              );
+              yield* client.mutate({ method: "stop", workspace: createdOne.workspaceId }, dispatch);
+
+              const lost = () =>
+                Effect.fail(
+                  new WorkspaceUncertainError({
+                    reason: "response-lost",
+                    message: "The reply was lost.",
+                    remediation: "Check status.",
+                  }),
+                );
+
+              const lostRemove = yield* Effect.flip(
+                client.mutate({ method: "remove", workspace: createdOne.workspaceId }, (intent, b, meta) =>
+                  dispatch(intent, b, meta).pipe(
+                    Effect.catchTag("WorkspaceRemoveRefusedError", () => lost()),
+                  ),
+                ),
+              );
+              const lostStop = yield* Effect.flip(
+                client.mutate({ method: "stop", workspace: createdOne.workspaceId }, (intent, b, meta) =>
+                  dispatch(intent, b, meta).pipe(Effect.catchTag("WorkspaceRequestError", () => lost())),
+                ),
+              );
+              const lostForeign = yield* Effect.flip(
+                client.mutate({ method: "stop", workspace: createdTwo.workspaceId }, () => lost()),
+              );
+              const wsOneFolder = folders.get(createdOne.workspaceId);
+              if (
+                wsOneFolder === undefined ||
+                !(lostRemove instanceof WorkspaceUncertainError) ||
+                lostRemove.context === undefined ||
+                !(lostStop instanceof WorkspaceUncertainError) ||
+                lostStop.context === undefined ||
+                !(lostForeign instanceof WorkspaceUncertainError) ||
+                lostForeign.context === undefined
+              )
+                throw new Error("Expected lost responses.");
+              return {
+                wsOneId: createdOne.workspaceId,
+                wsOneFolder,
+                removeRequestId: lostRemove.context.receipt.requestId,
+                stopRequestId: lostStop.context.receipt.requestId,
+                foreignRequestId: lostForeign.context.receipt.requestId,
+              };
+            }),
+          ).pipe(Effect.provide(storeLayer)),
+        );
+      expect(destroyRuns).toBe(1);
+
+      // 1. CLI list preserves pendingRequests in original reservation order.
+      const listed = await runCli(repo, dataRoot, ["workspace:list", "--format", "json"]);
+      expect(listed.exitCode, listed.stdout + listed.stderr).toBe(0);
+      const rows = (
+        JSON.parse(listed.stdout) as {
+          readonly result: {
+            readonly workspaces: readonly {
+              readonly name: string;
+              readonly pendingRequests: readonly { readonly requestId: string; readonly method: string }[];
+            }[];
+          };
+        }
+      ).result.workspaces;
+      expect(rows.find((r) => r.name === "one")?.pendingRequests).toEqual([
+        { requestId: removeRequestId, method: "remove" },
+        { requestId: stopRequestId, method: "stop" },
+      ]);
+
+      // 2. CLI status rejects a request ID belonging to another workspace as unknown-request.
+      const foreignStatus = await runCli(repo, dataRoot, [
+        "workspace:status",
+        "one",
+        "--request",
+        foreignRequestId,
+        "--format",
+        "json",
+      ]);
+      expect(foreignStatus.exitCode, foreignStatus.stdout + foreignStatus.stderr).toBe(1);
+      expect(JSON.parse(foreignStatus.stdout)).toMatchObject({
+        ok: false,
+        error: { _tag: "WorkspaceRequestError", reason: "unknown-request" },
+      });
+
+      // 3. CLI status --request inspects the older removal by its listed ID and offers resume.
+      const olderStatus = await runCli(repo, dataRoot, [
+        "workspace:status",
+        "one",
+        "--request",
+        removeRequestId,
+        "--format",
+        "json",
+      ]);
+      expect(olderStatus.exitCode, olderStatus.stdout + olderStatus.stderr).toBe(0);
+      const inspected = (JSON.parse(olderStatus.stdout) as { readonly result: WorkspaceStatus }).result;
+      expect(inspected).toMatchObject({
+        pending: {
+          requestId: removeRequestId,
+          method: "remove",
+          delivery: "unfinished",
+          completed: ["destroy"],
+        },
+      });
+      const resumeAction = inspected.next.find((action) => action.kind === "resume");
+      expect(resumeAction).toMatchObject({
+        kind: "resume",
+        id: "apps:workspace:remove",
+        flags: { request: removeRequestId },
+      });
+
+      // 4. Resuming only that older removal completes prune without destroying again.
+      const resumed = await runCli(repo, dataRoot, [
+        "workspace:remove",
+        "--request",
+        removeRequestId,
+        "--yes",
+        "--format",
+        "json",
+      ]);
+      expect(resumed.exitCode, resumed.stdout + resumed.stderr).toBe(0);
+      expect(JSON.parse(resumed.stdout)).toMatchObject({
+        ok: true,
+        result: {
+          workspaceId: wsOneId,
+          receipt: {
+            requestId: removeRequestId,
+            delivery: "settled",
+            completed: ["destroy", "prune"],
+          },
+        },
+      });
+      expect(destroyRuns).toBe(1);
+      await expect(access(wsOneFolder)).rejects.toThrow();
+      const afterList = await runCli(repo, dataRoot, ["workspace:list", "--format", "json"]);
+      expect(afterList.exitCode, afterList.stdout + afterList.stderr).toBe(0);
+      expect(
+        (
+          JSON.parse(afterList.stdout) as {
+            readonly result: { readonly workspaces: readonly { readonly name: string }[] };
+          }
+        ).result.workspaces.map((w) => w.name),
+      ).toEqual(["two"]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

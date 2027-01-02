@@ -4,6 +4,7 @@ import type { VolumeRemovalOutcome } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import type { ProviderError } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { type VolumeReservationRuntime, requireAppVolume } from "./app-volume-reservation.ts";
 import type { ProviderErrorContext } from "./engine-api.ts";
 import {
   type VolumeHolder,
@@ -32,6 +33,7 @@ export type VolumeRemovalRequest = (
 ) => Effect.Effect<{ readonly status: number; readonly body: string }, ProviderError>;
 
 export type VolumeRemovalRuntime = {
+  readonly reservation?: VolumeReservationRuntime;
   readonly request: VolumeRemovalRequest;
   readonly providerId: string;
   readonly redactor: Redactor;
@@ -118,6 +120,7 @@ export const removeExactVolume = Effect.fnUntraced(function* (
   target: VolumeRemovalTarget,
 ): Effect.fn.Return<ExactVolumeRemoval, ProviderError> {
   const { name } = target;
+  yield* requireAppVolume(runtime.reservation ?? { ...runtime, api: runtime }, "removeVolume", name);
   const initial = yield* target.recheck;
   if (initial === "absent") return { outcome: "absent" } as const;
   if (initial === "differs") return { outcome: "changed" } as const;

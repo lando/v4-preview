@@ -1,5 +1,5 @@
 import { realpath } from "node:fs/promises";
-import { enginePlacementMismatch } from "@lando/sdk/engine-placement";
+import { observeEnginePlacement } from "@lando/sdk/engine-placement";
 import { SERVICE_COPY_CONTAINER_IDENTITY_CHANGED } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -247,7 +247,7 @@ export const observeSchedules = Effect.fn("Schedule.observe")(function* (input: 
   if (Result.isFailure(selected))
     return unobserved(unavailable(selected.failure.message, selected.failure.remediation));
   const provider = selected.success;
-  const mismatch = enginePlacementMismatch({ provider, kind: "user", records: [plan] });
+  const mismatch = yield* observeEnginePlacement({ provider, kind: "user", records: [plan] });
   if (mismatch !== undefined) return unobserved(unavailable(mismatch.message, mismatch.remediation));
   const observed = yield* Effect.forEach(
     sidecars,

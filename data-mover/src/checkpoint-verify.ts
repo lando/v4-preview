@@ -23,7 +23,7 @@ import {
   type RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { type SelectNative, nativeEvidence, planNativeProbe } from "./checkpoint-native.ts";
 import {
   checkpointEntry,
@@ -35,7 +35,7 @@ import { recoveryJournal } from "./recovery-journal.ts";
 import { verifyRecoveryIntent } from "./recovery-native.ts";
 import {
   type SnapshotPersistence,
-  type SnapshotSidecar,
+  SnapshotSidecar,
   findSnapshotInfo,
   hasCheckpointReceipt,
   openSnapshot,
@@ -74,6 +74,7 @@ const recordingProvider = (prepare?: PrepareRecordingProvider) =>
     return { provider, prepare: prepare?.(provider) ?? Effect.void };
   });
 const selectRecording = recordingProvider();
+const sameSidecar = Schema.toEquivalence(SnapshotSidecar);
 
 /** Run under the app lock, before retiring any manifest. Removal still rechecks the recorded ref. */
 export const preflightSnapshotRemovals = Effect.fn("DataMover.preflightSnapshotRemovals")(function* (
@@ -132,7 +133,12 @@ export const preflightSnapshotRemovals = Effect.fn("DataMover.preflightSnapshotR
             (!purge && (!removal.retired || !stored.checkpointRefs?.includes(removal.checkpoint.id))) ||
             (yield* liveCheckpointRefs(access, stored)).length > 0
           )
-            return yield* fail("Cannot match the deletion receipt to this retired checkpoint.");
+            return yield* new DataTransferError({
+              operation: "inspectVolumeSnapshot",
+              message: `Cannot verify the deletion receipt or checkpoint references for snapshot ${info.id}.`,
+              remediation:
+                "Keep the snapshot record and review its checkpoint references. Reconnecting cannot repair a mismatched receipt or release a live reference.",
+            });
           // A purge retires the owner's journals before unlinking sidecars. A retry
           // can have no checkpoint roots left, but cannot skip a pending retirement.
           if (purge && !removal.checkpointRoots.includes(stored.owner.appRoot)) {
@@ -144,16 +150,20 @@ export const preflightSnapshotRemovals = Effect.fn("DataMover.preflightSnapshotR
           return;
         }
         const observed = yield* nativeEvidence(info, native, select).pipe(mapFailures(fail));
-        if (!observed) {
-          if (!purge && removal.retired && !native.engine && native.provider !== "lando")
-            return yield* new DataTransferError({
-              operation: "inspectVolumeSnapshot",
-              message: `No confirmed deletion of snapshot ${info.id} on ${native.provider}.`,
-              remediation:
-                "Reconnect the original provider and retry with the original image listed. An empty listing cannot confirm an interrupted deletion.",
-            });
-          return yield* fail("No matching native snapshot evidence.");
-        }
+        if (
+          !purge &&
+          removal.retired &&
+          !native.engine &&
+          native.provider !== "lando" &&
+          observed?.status !== "present"
+        )
+          return yield* new DataTransferError({
+            operation: "inspectVolumeSnapshot",
+            message: `Deletion of snapshot ${info.id} on ${native.provider} is unconfirmed. Checkpoint ${removal.checkpoint.id} removal is pending.`,
+            remediation:
+              "An empty listing cannot confirm deletion. There is no recorded engine to verify absence. Keep the record and retry only if the original provider can verify the exact image is present.",
+          });
+        if (!observed) return yield* fail("No matching native snapshot evidence.");
         if (observed.status === "absent") {
           if (!native.engine || (!purge && !removal.retired))
             return yield* fail("The native snapshot is missing.");
@@ -168,11 +178,19 @@ export const preflightSnapshotRemovals = Effect.fn("DataMover.preflightSnapshotR
           }
           return;
         }
+        // Exact inspection on a non-marker provider can bind a present artifact before deletion.
+        // Persist the engine under the member lock so a retry can verify absence there.
         if (stored && !native.engine && observed.engine) {
           const bucket = yield* openSnapshot(access, handle);
-          const bound = { ...info, native: { ...native, engine: observed.engine } };
+          const bound = { ...stored, native: { ...native, engine: observed.engine } };
+          yield* bucket
+            .mutate((current) =>
+              current !== null && sameSidecar(current, stored)
+                ? Effect.succeed({ _tag: "Set", value: bound, result: undefined } as const)
+                : Effect.fail(stateFailure("verify-sidecar", info.id)),
+            )
+            .pipe(mapFailures((cause) => stateFailure("bind-snapshot", cause)));
           verified.set(key(handle), bound);
-          yield* bucket.set(bound).pipe(mapFailures((cause) => stateFailure("bind-snapshot", cause)));
         }
       }),
     );
@@ -254,7 +272,9 @@ export const admitMemberOn = Effect.fn("DataMover.admitMemberOn")(function* <E, 
     return yield* fail("Member sidecar does not pin this checkpoint.");
   if (info.native !== undefined) {
     const mismatch = () => fail("Native artifact does not match its sidecar.");
-    const probe = yield* planNativeProbe(info, info.native, select);
+    const probe = yield* mapFailures(planNativeProbe(info, info.native, select), (cause) =>
+      cause instanceof VolumeOperationError ? fail(cause) : cause,
+    );
     if (!probe) return yield* mismatch();
     const verify = Effect.gen(function* () {
       const observed = yield* probe;

@@ -12,10 +12,14 @@ import { LANDOFILE_YAML_POLICY, PLAIN_YAML_POLICY, type YamlReadPolicy } from "@
 import { Effect, Result } from "effect";
 import { preexistingConfigIssuesWarning } from "../config/config-warnings.ts";
 import { captureCommandWarnings } from "../services/command-warnings.ts";
+import {
+  type ReplacementDiagnostics,
+  ReplacementPolicyDiagnostics,
+} from "../services/landofile-replacement-diagnostics.ts";
 import { republishCommandWarnings } from "../services/republish-command-warnings.ts";
 import type { ConfigSchemaName } from "./key-schema.ts";
 import type { ConfigWriteAdvice } from "./write-advice.ts";
-import { blockingIssues, originalIssueSelector } from "./write-issues";
+import { originalIssueSelector, partitionWriteIssues } from "./write-issues";
 
 export interface DocumentSyntax<E, R> {
   readonly policy: YamlReadPolicy;
@@ -81,25 +85,40 @@ export const validateWrite = Effect.fnUntraced(function* <
     readonly original: Revision;
     readonly candidate: Revision;
     readonly paths: readonly ValidationIssuePath[];
+    readonly redactDiagnostics?: ReplacementDiagnostics | undefined;
+    readonly indexedWarningSelectors?: boolean;
   },
   baseline?: readonly ValidationIssue[],
 ) {
-  const evaluated = yield* captureCommandWarnings(validateRevision(document, change.candidate, "candidate"));
+  const { redactDiagnostics } = change;
+  const evaluate = (revision: Revision, role: "candidate" | "baseline") => {
+    const validation = validateRevision(document, revision, role);
+    return captureCommandWarnings(
+      redactDiagnostics === undefined
+        ? validation
+        : validation.pipe(Effect.provideService(ReplacementPolicyDiagnostics, redactDiagnostics)),
+    );
+  };
+  const evaluated = yield* evaluate(change.candidate, "candidate");
   const decoded = evaluated.value;
-  const remainingIssues = Result.isFailure(decoded) ? decoded.failure : [];
+  const issues = Result.isFailure(decoded) ? decoded.failure : [];
   let existing = baseline;
   if (Result.isFailure(decoded) && existing === undefined) {
-    const { value } = yield* captureCommandWarnings(validateRevision(document, change.original, "baseline"));
+    const { value } = yield* evaluate(change.original, "baseline");
     existing = Result.isFailure(value) ? value.failure : [];
   }
-  const blocking = blockingIssues(remainingIssues, existing ?? [], change.paths);
+  const { blocking, remaining } = partitionWriteIssues(issues, existing ?? [], {
+    paths: change.paths,
+    indexedSelectors: change.indexedWarningSelectors === true,
+  });
   const stored = (issue: ValidationIssue) =>
     originalIssueSelector(issue, change.original.tree, document.file);
   return {
     decoded,
-    remainingIssues: document.dryRun ? remainingIssues.map(stored) : remainingIssues,
+    remainingIssues: document.dryRun ? remaining.map(stored) : remaining,
     baseline: existing,
     blocking: blocking.map(stored),
+    indexedWarningSelectors: change.indexedWarningSelectors,
     warnings: evaluated.warnings,
     omitted: evaluated.omitted,
   };
@@ -119,6 +138,7 @@ export const persistMutation = Effect.fnUntraced(function* <
     readonly shouldWrite: boolean;
     readonly decoded: D;
     readonly remainingIssues?: readonly ValidationIssue[];
+    readonly indexedWarningSelectors?: boolean | undefined;
     readonly warnings?: readonly CommandWarning[];
     /** What the winning evaluation's own bound dropped, added to the invocation's count. */
     readonly omitted: number;
@@ -131,7 +151,13 @@ export const persistMutation = Effect.fnUntraced(function* <
     [
       ...(mutation.warnings ?? []),
       ...(mutation.remainingIssues?.length
-        ? [preexistingConfigIssuesWarning(input.file, mutation.remainingIssues)]
+        ? [
+            preexistingConfigIssuesWarning(
+              input.file,
+              mutation.remainingIssues,
+              mutation.indexedWarningSelectors,
+            ),
+          ]
         : []),
     ],
     { omitted: mutation.omitted },

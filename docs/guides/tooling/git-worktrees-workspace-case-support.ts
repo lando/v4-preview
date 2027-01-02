@@ -1,7 +1,14 @@
 import { expect } from "bun:test";
 import { exists, mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { WorkspaceFetch, WorkspaceReceipt, WorkspaceRemoveResult, WorkspaceStatus } from "@lando/sdk/schema";
+import {
+  WorkspaceExport,
+  WorkspaceFetch,
+  WorkspacePlacement,
+  WorkspaceReceipt,
+  WorkspaceRemoveResult,
+  WorkspaceStatus,
+} from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 import { git, gitEnv, lando, repository, succeed, write } from "./git-worktrees-case-support.ts";
@@ -247,10 +254,12 @@ export const workspaceStartRedirected: GuideCase["run"] = (context) =>
     });
     const { error } = yield* workspaceRefuse(context, folder, ["workspace:start", "spike"]);
     expect(error).toMatchObject({
-      _tag: "GitRepositoryError",
+      _tag: "WorkspaceSourceError",
       reason: "git-redirected",
-      context: { receipt: { workspace: { state: "stopped", directory: folder } } },
+      remediation: expect.stringContaining("lando workspace:remove spike"),
     });
+    const status = yield* workspaceStatus(context, shop, "spike");
+    expect(status.workspace).toMatchObject({ state: "stopped", directory: folder });
   });
 
 const fetchableWorkspace = Effect.fnUntraced(function* (context: Context) {
@@ -264,6 +273,31 @@ const fetchableWorkspace = Effect.fnUntraced(function* (context: Context) {
   if (folder === undefined) throw new Error("Workspace checkout was not published.");
   return { shop, folder };
 });
+
+export const workspaceExportPatch: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const { shop, folder } = yield* fetchableWorkspace(context);
+    const args = ["workspace:export", "spike", "--output", "spike.patch"];
+    expect((yield* workspaceRefuse(context, shop, args)).error.reason).toBe("not-stopped");
+    yield* workspaceReceipt(context, shop, ["workspace:stop", "spike"]);
+    yield* write(join(folder, "cart.txt"), "fixed\n");
+    git(context, folder, "add", "cart.txt");
+    yield* write(join(folder, "notes.txt"), "not tracked\n");
+    yield* write(join(shop, ".gitignore"), "spike.patch\n");
+    const receipt = Schema.decodeUnknownSync(WorkspaceExport)(yield* workspaceSucceed(context, shop, args));
+    const patch = Bun.file(join(shop, "spike.patch"));
+    const saved = yield* Effect.promise(() => patch.bytes());
+    expect(receipt).toMatchObject({
+      bytes: saved.byteLength,
+      sha256: new Bun.CryptoHasher("sha256").update(saved).digest("hex"),
+      baseCommit: git(context, shop, "rev-parse", "HEAD"),
+      complete: false,
+      omitted: [{ path: "notes.txt", reason: "untracked" }],
+    });
+    git(context, shop, "apply", "--check", "spike.patch");
+    expect((yield* workspaceRefuse(context, shop, args)).error.reason).toBe("output-exists");
+    expect(yield* Effect.promise(() => patch.bytes())).toEqual(saved);
+  });
 
 export const workspaceFetchCommits: GuideCase["run"] = (context) =>
   Effect.gen(function* () {
@@ -395,7 +429,13 @@ export const workspaceRemoveWithoutFolder: GuideCase["run"] = (context) =>
   Effect.gen(function* () {
     const { shop, folder } = yield* fetchableWorkspace(context);
     yield* Effect.promise(() => rm(folder, { recursive: true }));
+    const missing = yield* workspaceStatus(context, shop, "spike");
+    expect(missing.workspace?.reason).toContain("folder is missing");
+    expect(missing.workspace?.reason).toContain("lando workspace:remove spike");
     yield* write(join(folder, "theirs.txt"), "\n");
+    const replaced = yield* workspaceList(context, shop);
+    expect(replaced.workspaces[0]?.reason).toContain("folder is replaced");
+    expect(replaced.workspaces[0]?.reason).toContain("lando workspace:remove spike");
     const run = yield* lando(context, shop, ["workspace:remove", "spike", "--yes"]);
     expect(run.exitCode, run.stdout + run.stderr).toBe(0);
     expect(JSON.parse(run.stdout)).toMatchObject({
@@ -417,4 +457,144 @@ export const workspaceRemoveWithoutFolder: GuideCase["run"] = (context) =>
     expect(person.exitCode, person.stderr).toBe(0);
     expect(person.stdout).toContain("Removed workspace spike.");
     expect(person.stdout + person.stderr).toContain("so it was left alone.");
+  });
+
+export const workspaceBudgetAndDryRun: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    // workspace:budget works outside any Git repository and does not create target.json on show.
+    const shown = yield* workspaceSucceed(context, context.testDir, ["workspace:budget"]);
+    expect(shown).toMatchObject({
+      source: "default",
+      claimed: { cpus: 0, memoryBytes: 0 },
+      overcommitted: false,
+    });
+    const set = yield* workspaceSucceed(context, context.testDir, [
+      "workspace:budget",
+      "--cpus",
+      "1",
+      "--memory",
+      "512MiB",
+    ]);
+    expect(set).toMatchObject({
+      source: "configured",
+      budget: { cpus: 1, memoryBytes: 512 * 1024 ** 2 },
+    });
+
+    // --dry-run quotes placement without reading or evaluating .lando.ts and refuses --trust-project.
+    const shop = yield* repository(context, "shop", {
+      landofile: unroutedWorkspaceApp,
+      files: { ".lando.ts": "throw new Error('dry-run evaluated .lando.ts');\n" },
+    });
+    const placement = Schema.decodeUnknownSync(WorkspacePlacement)(
+      yield* workspaceSucceed(context, shop, [
+        "workspace:create",
+        "preview",
+        "--cpus",
+        "0.5",
+        "--memory",
+        "256MiB",
+        "--dry-run",
+      ]),
+    );
+    expect(placement).toMatchObject({
+      mode: "local",
+      chosen: "local",
+      candidates: [
+        {
+          machine: "local",
+          verdict: "fits",
+          budget: { cpus: 1, memoryBytes: 512 * 1024 ** 2 },
+          requested: { cpus: 0.5, memoryBytes: 256 * 1024 ** 2 },
+        },
+      ],
+    });
+    expect((yield* workspaceList(context, shop)).workspaces).toEqual([]);
+
+    const conflict = yield* workspaceRefuse(
+      context,
+      shop,
+      ["workspace:create", "preview", "--dry-run", "--trust-project"],
+      2,
+    );
+    expect(conflict.error).toMatchObject({
+      _tag: "CommandInputValidationError",
+      field: "trust-project",
+    });
+
+    const waitConflict = yield* workspaceRefuse(
+      context,
+      shop,
+      ["workspace:create", "preview", "--dry-run", "--wait", "10s"],
+      2,
+    );
+    expect(waitConflict.error).toMatchObject({
+      _tag: "CommandInputValidationError",
+      field: "wait",
+    });
+
+    const reset = yield* workspaceSucceed(context, context.testDir, ["workspace:budget", "--reset"]);
+    expect(reset).toMatchObject({
+      source: "default",
+    });
+  });
+
+export const workspaceTtlAndWait: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    yield* workspaceSucceed(context, context.testDir, [
+      "workspace:budget",
+      "--cpus",
+      "0.25",
+      "--memory",
+      "256MiB",
+    ]);
+    const shop = yield* repository(context, "shop", { landofile: unroutedWorkspaceApp });
+    // Create first without a TTL so --wait 0 deterministically hits over-budget even on slow CI runners.
+    const first = yield* workspaceReceipt(context, shop, [
+      "workspace:create",
+      "first",
+      "--cpus",
+      "0.25",
+      "--memory",
+      "256MiB",
+    ]);
+    expect(first.workspace?.state).toBe("running");
+
+    // --wait 0 makes one attempt and refuses over-budget immediately.
+    const immediate = yield* workspaceRefuse(context, shop, [
+      "workspace:create",
+      "second",
+      "--cpus",
+      "0.25",
+      "--memory",
+      "256MiB",
+      "--wait",
+      "0",
+    ]);
+    expect(immediate.error).toMatchObject({
+      _tag: "WorkspaceAdmissionError",
+      reason: "over-budget",
+    });
+
+    // Attach a short TTL via idempotent start, then wait for first to expire and reconcile.
+    const timed = yield* workspaceReceipt(context, shop, ["workspace:start", "first", "--ttl", "3s"]);
+    expect(timed.workspace?.expiresAt).toBeDefined();
+
+    const second = yield* workspaceReceipt(context, shop, [
+      "workspace:create",
+      "second",
+      "--cpus",
+      "0.25",
+      "--memory",
+      "256MiB",
+      "--wait",
+      "30s",
+    ]);
+    expect(second.workspace).toMatchObject({ name: "second", state: "running" });
+    expect((yield* workspaceStatus(context, shop, "first")).workspace?.state).toBe("stopped");
+
+    // Stopping second frees capacity for start --ttl on first.
+    yield* workspaceReceipt(context, shop, ["workspace:stop", "second"]);
+    const restarted = yield* workspaceReceipt(context, shop, ["workspace:start", "first", "--ttl", "1h"]);
+    expect(restarted.workspace?.state).toBe("running");
+    expect(restarted.workspace?.expiresAt).toBeDefined();
   });

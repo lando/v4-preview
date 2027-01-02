@@ -1,8 +1,36 @@
 import { expect, test } from "bun:test";
+import { volumeCreationLabels } from "@lando/container-runtime/data-plane";
+import { VOLUME_INSTANCE_LABEL } from "@lando/container-runtime/labels";
+import { containerOwnershipLabels } from "@lando/container-runtime/native-ownership";
+import { podmanVolumeCreationLabels } from "@lando/container-runtime/podman/bring-up";
 import { VolumeOperationError } from "@lando/sdk/errors";
-import { ProviderId } from "@lando/sdk/schema";
-import { Deferred, Effect } from "effect";
+import { parseLandofile } from "@lando/sdk/landofile";
+import {
+  AbsolutePath,
+  LANDO_DATA_ROOT_LABEL,
+  LandofileShape,
+  ProviderId,
+  type ServicePlan,
+  planAppIdentity,
+} from "@lando/sdk/schema";
+import type { ServiceRuntimeInfo } from "@lando/sdk/services";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Deferred, Effect, Schema } from "effect";
+import { mergeComposeExtension } from "../../src/planner/extensions.ts";
+import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { fixture, runScanner, scratchId, service, volume } from "./scanner-fixture.ts";
+
+const nativePlan = (provider: string) =>
+  makeAppPlanFixture({
+    id: volume.ref.app,
+    root: volume.identity.ownerRoot,
+    provider: ProviderId.make(provider),
+    identity: {
+      ...planAppIdentity({ root: volume.identity.ownerRoot }),
+      dataRoot: AbsolutePath.make(volume.labels[LANDO_DATA_ROOT_LABEL]),
+    },
+    extensions: { [SCRATCH_EXTENSION_KEY]: { id: scratchId } },
+  });
 
 test.each([
   { shared: true, expected: ["docker"] },
@@ -21,6 +49,7 @@ test.each([
     ? dockerVolume
     : {
         ...dockerVolume,
+        labels: { ...dockerVolume.labels, "dev.lando.provider": "podman" },
         identity: {
           ...dockerVolume.identity,
           coordinationKey: JSON.stringify([
@@ -59,10 +88,147 @@ test.each([
     scanner.pruneScratch(scratchId).pipe(Effect.result),
   );
 
-  // Then: one deletion through the retained observing adapter per physical identity, without hiding errors.
+  // Then: one deletion through the owning adapter per physical identity, without hiding errors.
   expect(result._tag).toBe("Success");
   expect(removals).toEqual([...expected]);
 });
+
+test.each(["docker", "podman"] as const)(
+  "uses the native volume selector to choose the owning adapter without exclusions (%s)",
+  async (owner) => {
+    const produce = owner === "docker" ? volumeCreationLabels : podmanVolumeCreationLabels;
+    const labels = produce(nativePlan(owner), { name: volume.ref.store, scope: "app", kind: "data" });
+    const generation = labels[VOLUME_INSTANCE_LABEL];
+    if (generation === undefined) throw new Error("Native volume labels have no generation.");
+    const observed = { ...volume, labels, identity: { ...volume.identity, generation } };
+    const owners = [owner === "docker" ? "podman" : "docker", owner].map((id) =>
+      fixture({ id, list: () => Effect.succeed([]), listVolumes: () => Effect.succeed([observed]) }),
+    );
+
+    await runScanner(
+      owners.map(({ provider }) => provider),
+      (scanner) => scanner.pruneScratch(scratchId),
+    );
+
+    expect(owners.map(({ removedVolumes }) => removedVolumes)).toEqual([
+      [],
+      [{ ref: observed.ref, generation }],
+    ]);
+  },
+);
+
+test.each([false, true])(
+  "service containers with native labels are retained only under ambiguous provider placement (excluded=%s)",
+  async (excluded) => {
+    const plan = nativePlan("podman");
+    const observed = {
+      ...service,
+      appRoot: plan.root,
+      // This ID names the listing adapter, not the provider that created the container.
+      providerId: ProviderId.make("docker"),
+      labels: containerOwnershipLabels(plan, service.service),
+    };
+    const f = fixture({ id: "docker", list: () => Effect.succeed([observed]) });
+
+    await runScanner([f.provider], (scanner) =>
+      Effect.flatMap(
+        scanner.prepareScratch(scratchId, true, {
+          recordOnlyProviders: new Set(excluded ? [plan.provider] : []),
+        }),
+        ({ stop }) => stop,
+      ),
+    );
+
+    expect(f.removedServices).toEqual(excluded ? [] : [observed]);
+  },
+);
+
+test.each(["foreign-label", "unlabeled", "foreign-observer", "owned"] as const)(
+  "rechecks scratch container provider evidence before removing it (%s)",
+  async (evidence) => {
+    const docker = ProviderId.make("docker");
+    const podman = ProviderId.make("podman");
+    const local = {
+      ...service,
+      providerId: docker,
+      labels: { ...service.labels, "dev.lando.provider": docker },
+    };
+    let fresh: ServiceRuntimeInfo = local;
+    const f = fixture({
+      id: docker,
+      list: () => Effect.sync(() => [fresh]),
+    });
+
+    const removed = await runScanner([f.provider], (scanner) =>
+      Effect.gen(function* () {
+        const prepared = yield* scanner.prepareScratch(scratchId, true);
+        fresh = {
+          ...local,
+          providerId: evidence === "foreign-observer" ? podman : docker,
+          labels:
+            evidence === "unlabeled"
+              ? service.labels
+              : { ...service.labels, "dev.lando.provider": evidence === "foreign-label" ? podman : docker },
+        };
+        return yield* prepared.stop;
+      }),
+    );
+
+    const eligible = evidence === "owned" || evidence === "unlabeled";
+    expect(removed).toBe(eligible);
+    expect(f.removedServices).toEqual(eligible ? [fresh] : []);
+  },
+);
+
+test.each([false, true])(
+  "an authored legacy provider label does not authorize an alias when its owner is excluded (%s)",
+  async (excluded) => {
+    const plan = nativePlan("podman");
+    const docker = ProviderId.make("docker");
+    const yaml = await Effect.runPromise(
+      parseLandofile({
+        file: `${plan.root}/.lando.yml`,
+        cwd: plan.root,
+        content:
+          "name: demo\nservices:\n  app:\n    image: alpine\n    labels:\n      dev.lando.provider: docker\n",
+      }),
+    );
+    const config = Schema.decodeUnknownSync(LandofileShape)(yaml).services?.[service.service];
+    if (config === undefined) throw new Error("Missing authored service.");
+    const draft: Pick<ServicePlan, "extensions"> = { extensions: {} };
+    const { extensions } = mergeComposeExtension(draft, config);
+    const { labels } = Schema.decodeUnknownSync(
+      Schema.Struct({ labels: Schema.Record(Schema.String, Schema.String) }),
+    )(extensions.compose);
+    // Old creates forwarded this authored map before adding the standard scratch labels.
+    const observed = {
+      ...service,
+      appRoot: plan.root,
+      providerId: docker,
+      labels: {
+        ...labels,
+        ...containerOwnershipLabels(plan, service.service),
+      },
+    };
+    expect(observed.labels).toMatchObject({ "dev.lando.provider": docker });
+    const f = fixture({ id: docker, list: () => Effect.succeed([observed]) });
+
+    const result = await runScanner([f.provider], (scanner) =>
+      Effect.gen(function* () {
+        const prepared = yield* scanner.prepareScratch(scratchId, true, {
+          recordOnlyProviders: new Set(excluded ? [plan.provider] : []),
+        });
+        yield* prepared.stop;
+        return yield* prepared.destroy;
+      }),
+    );
+
+    expect(f.removedServices).toEqual(excluded ? [] : [observed]);
+    expect(result.skipped).toEqual(
+      excluded ? [expect.objectContaining({ kind: "container", resource: observed.containerId })] : [],
+    );
+  },
+);
 
 test("keeps different observed generations eligible for provider validation", async () => {
   // Given

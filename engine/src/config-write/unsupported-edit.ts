@@ -14,6 +14,7 @@ export type UnsupportedEditReason =
   | "sparse-index"
   | "anchor-in-subtree"
   | "unrepresentable-value"
+  | "document-too-large"
   | "round-trip-mismatch";
 
 export interface UnsupportedEdit {
@@ -24,6 +25,12 @@ export interface UnsupportedEdit {
   readonly suggestion?: (advice: ConfigWriteAdvice) => string;
   readonly definitionPath?: ValidationIssuePath;
 }
+
+export const documentTooLarge = (limit: number): UnsupportedEdit => ({
+  reason: "document-too-large",
+  path: [],
+  message: `The YAML used for this edit exceeds the ${limit}-byte document limit.`,
+});
 
 export const unsupported = (
   reason: UnsupportedEditReason,

@@ -1,11 +1,47 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { SecretStoreUnavailableError } from "@lando/sdk/errors";
-import type { ServicePlan } from "@lando/sdk/schema";
-import { makeServicePlanFixture } from "@lando/sdk/test";
-import { Effect } from "effect";
+import { AbsolutePath, AppId, type ServicePlan } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Result } from "effect";
 import { CREATE_CONFIG_LABEL, retainCreateArtifactIdentity } from "../src/create-fingerprint.ts";
+import { dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
+import { PROVIDER_LABEL, SCRATCH_ID_LABEL } from "../src/labels.ts";
+import { lowerServiceCreate } from "../src/service-create-lowering.ts";
+import { buildServiceCreateRequest } from "../src/service-create-request.ts";
 import { ctx, fakeEngine, service, withService } from "./fixtures/environment-values.ts";
 import { bringUp, commonContainerLabels } from "./support/service-creation.ts";
+
+describe.each([dockerLifecycleDialect, libpodLifecycleDialect])("$engine native create", (dialect) => {
+  test.each([
+    { kind: "scratch", authored: undefined, expected: "docker" },
+    { kind: "scratch", authored: "other-provider", expected: "docker" },
+    { kind: "ordinary", authored: undefined, expected: undefined },
+    { kind: "ordinary", authored: "other-provider", expected: "other-provider" },
+  ])("attributes $kind containers with authored provider $authored", ({ kind, authored, expected }) => {
+    const scratch = kind === "scratch";
+    const id = AppId.make(scratch ? "scratch-demo-a1b2c3" : "demo");
+    const web = makeServicePlanFixture({
+      ...service,
+      extensions: authored === undefined ? {} : { compose: { labels: { [PROVIDER_LABEL]: authored } } },
+    });
+    const plan = makeExecutableAppPlanFixture({
+      id,
+      name: id,
+      slug: id,
+      root: AbsolutePath.make(`/tmp/${id}`),
+      provider: web.provider,
+      services: { [web.name]: web },
+      extensions: scratch ? { "@lando/core/scratch": { id } } : {},
+    });
+
+    const lowered = Result.getOrThrow(lowerServiceCreate(plan, web, dialect, { stage: "prepared" }));
+    const { body } = Result.getOrThrow(buildServiceCreateRequest(plan, web, lowered, { name: `${id}_web` }));
+
+    if (scratch) expect(body.Labels).toHaveProperty([SCRATCH_ID_LABEL], id);
+    if (expected === undefined) expect(body.Labels).not.toHaveProperty([PROVIDER_LABEL]);
+    else expect(body.Labels).toHaveProperty([PROVIDER_LABEL], expected);
+  });
+});
 
 test.each([
   "literal-${secret:TOKEN}",

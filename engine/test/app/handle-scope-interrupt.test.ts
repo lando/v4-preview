@@ -103,26 +103,42 @@ test("a defect in the second restart fork discards the first scope before the ha
   );
 });
 
-test("an interrupted selected rebuild leaves its new scope owned by the handle", async () => {
-  const ops: AppOperations = {
-    ...appOperations,
-    rebuildApp: () => Effect.never,
-  };
-  await Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { lifecycle, firstForked, release, staged, closed } = yield* gatedLifecycle(
-          yield* Effect.scope,
-        );
-        const handle = handleWith(lifecycle, ops);
-        const fiber = yield* Effect.forkChild(handle.rebuild({ services: [ServiceName.make("web")] }));
-        yield* interruptAtGate(fiber, firstForked, release);
-        expect(staged).toHaveLength(1);
-        expect(yield* lifecycle.current).toBe(staged[0]);
-        expect(closed).toHaveLength(0);
-        yield* lifecycle.closeCurrent;
-        expect(closed).toEqual(staged);
-      }),
-    ),
-  );
-});
+test.each(["empty", "held"] as const)(
+  "an interrupted selected rebuild leaves its new scope owned by the handle (%s)",
+  async (initial) => {
+    const ops: AppOperations = {
+      ...appOperations,
+      rebuildApp: () => Effect.never,
+    };
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const owner = yield* Effect.scope;
+          const { lifecycle, firstForked, release, staged, closed } = yield* gatedLifecycle(owner);
+          let previousClosed = 0;
+          if (initial === "held") {
+            const previous = yield* Scope.fork(owner, "sequential");
+            yield* Scope.addFinalizer(
+              previous,
+              Effect.sync(() => {
+                previousClosed += 1;
+              }),
+            );
+            yield* lifecycle.replaceCurrent(previous);
+            yield* lifecycle.destroyScope.retain;
+          }
+          const handle = handleWith(lifecycle, ops);
+          const fiber = yield* Effect.forkChild(handle.rebuild({ services: [ServiceName.make("web")] }));
+          yield* interruptAtGate(fiber, firstForked, release);
+          expect(staged).toHaveLength(1);
+          expect(yield* lifecycle.current).toBe(staged[0]);
+          expect(closed).toHaveLength(0);
+          expect(previousClosed).toBe(0);
+          yield* lifecycle.closeManaged;
+          expect(closed).toEqual(staged);
+          expect(previousClosed).toBe(initial === "held" ? 1 : 0);
+        }),
+      ),
+    );
+  },
+);

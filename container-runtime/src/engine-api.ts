@@ -41,6 +41,8 @@ export interface EngineHttpRequest {
    * one the daemon advertises; other engines ignore it.
    */
   readonly minimumApiVersions?: ReadonlyArray<DockerFeatureApiVersion>;
+  /** A fresh storage proof authorizes only one dispatch, even if Docker learns a new API version. */
+  readonly retryApiVersion?: false;
   readonly headers?: Readonly<Record<string, string>>;
   readonly signal?: AbortSignal;
   readonly stdin?: AsyncIterable<Uint8Array>;

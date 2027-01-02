@@ -435,3 +435,25 @@ test("list leaves client and target bytes alone while status saves its observati
       expect(yield* Effect.promise(() => Bun.file(clientFile).text())).not.toBe(clientBefore);
     }),
   ));
+
+test.each(["missing", "replaced"])("list and status explain a %s workspace folder", (problem) =>
+  withLocalRoot((fixture) =>
+    Effect.gen(function* () {
+      const project = yield* setupProject(fixture.root);
+      const seeded = yield* seedRow(project, fixture.root, "one", { state: "stopped" });
+      const bucket = yield* seedTargets([seeded.target]);
+      if (problem === "replaced") yield* Effect.promise(() => mkdir(join(fixture.root, "tree-one")));
+      const before = yield* Effect.promise(() => Bun.file(bucket.path).text());
+      const factory = factoryFor(makeTestRuntimeProviderRegistry(), []);
+      const listed = yield* readList(project, factory);
+      const reason = expect.stringContaining(`folder is ${problem}. Run \`lando workspace:remove one\``);
+      expect(listed.value.workspaces[0]?.reason).toEqual(reason);
+      expect(yield* Effect.promise(() => Bun.file(bucket.path).text())).toBe(before);
+      const reads = yield* openLocalWorkspaceReads(project);
+      const status = yield* reads
+        .status("one")
+        .pipe(Effect.provide(factory), Effect.provide(Events.layerRuntime));
+      expect(status.workspace?.reason).toEqual(reason);
+    }),
+  ),
+);

@@ -1,38 +1,20 @@
-import { AppConfigSetEffective, AppConfigUnsetEffective } from "@lando/engine/operations/app-config-result";
+import {
+  type AppConfigResult,
+  AppConfigSetEffective,
+  AppConfigUnsetEffective,
+} from "@lando/engine/operations/app-config-result";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
-import { type UiDiffEntry, type UiKvItem, uiCallout, uiVerdict } from "@lando/sdk/ui";
+import { type UiDiffEntry, uiCallout, uiVerdict } from "@lando/sdk/ui";
 import { Schema } from "effect";
 import type { ResultDocument } from "../diagnostic-report";
 import { type UiDocumentResult, uiDocumentResult } from "../renderer-boundary";
-import { resultPanel, resultValue } from "./config-text";
-
-const displayValue = (value: unknown): string => {
-  const kind =
-    value === null
-      ? "null"
-      : Array.isArray(value)
-        ? "list"
-        : typeof value === "object"
-          ? "map"
-          : typeof value === "string"
-            ? "text"
-            : typeof value;
-  const text = JSON.stringify(value) ?? String(value);
-  const escaped = Array.from(text, (char) => {
-    const code = char.charCodeAt(0);
-    return code <= 31 || (code >= 127 && code <= 159) || code === 0x2028 || code === 0x2029
-      ? `\\u${code.toString(16).padStart(4, "0")}`
-      : char;
-  }).join("");
-  return `${escaped.length > 160 ? `${escaped.slice(0, 157)}...` : escaped} (${kind})`;
-};
+import { resultPanel } from "./config-text";
 
 export interface ConfigWriteRenderInput {
   readonly file: string;
   readonly subcommand?: string | undefined;
   readonly key?: string | undefined;
-  readonly value?: unknown;
   readonly changed?: boolean | undefined;
   readonly affectedPaths?: readonly string[] | undefined;
   readonly dryRun?: boolean | undefined;
@@ -45,23 +27,15 @@ const writeFacts = (input: ConfigWriteRenderInput) => {
   const dryRun = input.dryRun === true;
   const paths = input.affectedPaths ?? [];
   const additionalPaths = paths.filter((path) => path !== key);
+  const includesSelection = paths.includes(key ?? "");
+  const pathLabel = includesSelection ? "Also changes" : "Changed paths";
+  const pathText = additionalPaths.join(", ");
   const pathSummary =
-    paths.length > 1
-      ? `\n${paths.includes(key ?? "") ? "Also changes" : "Changed paths:"} ${additionalPaths.join(", ")}.`
-      : "";
-  const extraPathKv: UiKvItem[] =
-    paths.length > 1
-      ? [
-          {
-            label: paths.includes(key ?? "") ? "Also changes" : "Changed paths",
-            value: additionalPaths.join(", "),
-          },
-        ]
-      : [];
+    additionalPaths.length === 0 ? "" : `\n${pathLabel}${includesSelection ? "" : ":"} ${pathText}.`;
   const dryRunCallout = dryRun
     ? uiCallout("Dry run — no changes were written.", { tone: "warn", title: "Preview" })
     : undefined;
-  return { file, key, dryRun, additionalPaths, pathSummary, extraPathKv, dryRunCallout };
+  return { file, key, dryRun, additionalPaths, pathLabel, pathText, pathSummary, dryRunCallout };
 };
 
 const isEffective = Schema.is(Schema.Union([AppConfigSetEffective, AppConfigUnsetEffective]));
@@ -86,10 +60,10 @@ const effectiveNote = (result: unknown, preview: boolean): string | undefined =>
 };
 
 const composeKeyResult = (input: ConfigWriteRenderInput, result: unknown): UiDocumentResult => {
-  const { file, key, dryRun, additionalPaths, pathSummary, extraPathKv, dryRunCallout } = writeFacts(input);
+  const { file, key, dryRun, additionalPaths, pathLabel, pathText, pathSummary, dryRunCallout } =
+    writeFacts(input);
   const unset = input.subcommand === "unset";
   const noChange = unset ? input.changed !== true : input.changed === false;
-  const value = unset ? undefined : displayValue(resultValue(result));
   const note = effectiveNote(result, dryRun);
   const diff: UiDiffEntry[] =
     key === undefined
@@ -98,10 +72,12 @@ const composeKeyResult = (input: ConfigWriteRenderInput, result: unknown): UiDoc
           {
             kind: noChange ? "unchanged" : unset ? "remove" : "change",
             path: key,
-            ...(value === undefined ? {} : { after: value }),
           },
           ...additionalPaths.map((path) => ({ kind: "change" as const, path })),
         ];
+  const kv = [{ label: "File", value: file }];
+  if (unset && key === undefined && additionalPaths.length > 0)
+    kv.push({ label: pathLabel, value: pathText });
   return uiDocumentResult(
     uiVerdict({
       title: noChange
@@ -114,12 +90,12 @@ const composeKeyResult = (input: ConfigWriteRenderInput, result: unknown): UiDoc
       ...(unset && noChange ? { subtitle: "not present" } : {}),
       ...(dryRunCallout !== undefined && !noChange ? { callout: dryRunCallout } : {}),
       diff,
-      kv: [{ label: "File", value: file }, ...(unset && diff.length === 0 ? extraPathKv : [])],
+      kv,
       notes: note ? [note] : [],
     }),
     () => {
-      const unchanged = unset ? "was not present" : `is already set to ${value}`;
-      const action = unset ? `unset ${key}` : `set ${key} = ${value}`;
+      const unchanged = unset ? "was not present" : "was already set as requested";
+      const action = `${unset ? "unset" : "set"} ${key}`;
       const summary = noChange
         ? `${file}: ${key} ${unchanged} (no change).`
         : `${file}: ${dryRun ? `would ${action} (dry run)` : action}.${pathSummary}`;
@@ -128,7 +104,26 @@ const composeKeyResult = (input: ConfigWriteRenderInput, result: unknown): UiDoc
   );
 };
 
-/** The value and any effective source come from the same masked result as JSON. */
+export const presentConfigBatch = (input: Extract<AppConfigResult, { subcommand: "set" }>) =>
+  resultPanel((_result, redact) => {
+    const file = redact(input.filePath);
+    const entries = input.affectedPaths.map(redact);
+    const { changed, dryRun } = input;
+    return uiDocumentResult(
+      uiVerdict({
+        title: !changed ? "Config unchanged" : dryRun ? "Config preview (dry run)" : "Config updated",
+        tone: changed ? "ok" : "info",
+        kv: [{ label: "File", value: file }],
+        diff: entries.map((path) => ({ kind: "change" as const, path })),
+      }),
+      () =>
+        !changed
+          ? `${file}: no changes.`
+          : `${file}: ${dryRun ? "would change" : "changed"} ${entries.join(", ")}${dryRun ? " (dry run)" : ""}.`,
+    );
+  });
+
+/** Any effective source comes from the same masked result as JSON. */
 export const presentConfigWriteResult = (
   input: ConfigWriteRenderInput,
 ): UiDocumentResult | ResultDocument | undefined => {

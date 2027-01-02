@@ -1,3 +1,5 @@
+import { activePodmanStorageIdentity } from "@lando/container-runtime/provider-assembly";
+import { isPodmanStorageIdentity } from "@lando/sdk/engine-placement";
 import { FileSyncStartError } from "@lando/sdk/errors";
 import type { AppPlanBase, AppRef, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
@@ -32,6 +34,17 @@ export const prepareAcceleratedStart = Effect.fnUntraced(function* (
         engineId,
         message: "The selected provider cannot prepare accelerated targets.",
         remediation: "Restore the recorded provider or use ordinary bind mounts for a new app.",
+      }),
+    );
+  if (
+    (provider.readEngineIdentity !== undefined || isPodmanStorageIdentity(provider.engineIdentity)) &&
+    (yield* activePodmanStorageIdentity(provider.id)) === undefined
+  )
+    return yield* Effect.fail(
+      new FileSyncStartError({
+        engineId,
+        message: "Accelerated start requires a verified Podman storage binding.",
+        remediation: "Restore verifiable access to the original storage and retry.",
       }),
     );
   const pendingStart = yield* beginOrResumeAcceleratedStart(plan, execution.app, execution.services);

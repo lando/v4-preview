@@ -16,7 +16,11 @@ describe("provider-docker isAvailable", () => {
     const provider = await Effect.runPromise(
       RuntimeProvider.pipe(
         Effect.provide(
-          makeProviderLayer({ platform: "linux", env: {}, dockerApi: { info: Effect.succeed({}) } }),
+          makeProviderLayer({
+            platform: "linux",
+            env: {},
+            dockerApi: { info: Effect.succeed({ ID: "fixture-docker" }) },
+          }),
         ),
       ),
     );
@@ -55,7 +59,7 @@ describe("provider-docker isAvailable", () => {
             dockerApi: {
               info: Effect.suspend(() => {
                 infoCalls += 1;
-                return infoCalls === 1 ? Effect.succeed({}) : Effect.fail(versionError);
+                return infoCalls === 1 ? Effect.succeed({ ID: "fixture-docker" }) : Effect.fail(versionError);
               }),
             },
           }),
@@ -80,7 +84,9 @@ describe("provider-docker isAvailable", () => {
       remediation: "Restart Docker.",
     });
     let infoCalls = 0;
-    const info = Effect.suspend(() => (infoCalls++ === 0 ? Effect.succeed({}) : Effect.fail(silent)));
+    const info = Effect.suspend(() =>
+      infoCalls++ === 0 ? Effect.succeed({ ID: "fixture-docker" }) : Effect.fail(silent),
+    );
     const provider = await Effect.runPromise(
       RuntimeProvider.pipe(
         Effect.provide(makeProviderLayer({ platform: "linux", env: {}, dockerApi: { info } })),

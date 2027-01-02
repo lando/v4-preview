@@ -59,18 +59,33 @@ const withDescription = (node: SchemaNode, description: string | undefined): Sch
   return node.allOf === undefined ? { ...node, description } : node;
 };
 
-export const describeJsonSchemaPath = (
+type ConfigKeyLookupFailure = {
+  /** The deepest path that resolved; `validKeys` are its children. */
+  readonly parent: ValidationIssuePath;
+  readonly validKeys: readonly string[];
+  readonly suggestion?: string;
+};
+
+type DescribeProjection<A> = (
+  description: ConfigKeyDescription,
+  kinds: ReturnType<typeof schemaSummary>["kinds"],
+) => A;
+
+/** The projection sees kinds discovered at the selected key, not at its children or by validating values. */
+export function describeJsonSchemaPath<A>(
   document: JsonSchema.JsonSchema,
   path: ValidationIssuePath,
-): Result.Result<
-  ConfigKeyDescription,
-  {
-    /** The deepest path that resolved; `validKeys` are its children. */
-    readonly parent: ValidationIssuePath;
-    readonly validKeys: readonly string[];
-    readonly suggestion?: string;
-  }
-> => {
+  project: DescribeProjection<A>,
+): Result.Result<A, ConfigKeyLookupFailure>;
+export function describeJsonSchemaPath(
+  document: JsonSchema.JsonSchema,
+  path: ValidationIssuePath,
+): Result.Result<ConfigKeyDescription, ConfigKeyLookupFailure>;
+export function describeJsonSchemaPath<A>(
+  document: JsonSchema.JsonSchema,
+  path: ValidationIssuePath,
+  project?: DescribeProjection<A>,
+): Result.Result<A | ConfigKeyDescription, ConfigKeyLookupFailure> {
   let node = conjoin(conjuncts(document, document));
   for (const [index, segment] of path.entries()) {
     const child = schemaChild(document, node, segment);
@@ -94,18 +109,20 @@ export const describeJsonSchemaPath = (
     const childDescription = primaryDescription(document, child);
     return {
       key: formatValidationIssuePath([...path, name]),
-      summary: schemaSummary(document, child),
+      summary: schemaSummary(document, child).text,
       ...(childDescription === undefined ? {} : { description: childDescription }),
     };
   });
-  return Result.succeed({
+  const summary = schemaSummary(document, node);
+  const described: ConfigKeyDescription = {
     key,
-    summary: schemaSummary(document, node),
+    summary: summary.text,
     ...(description === undefined ? {} : { description }),
     ...(typeof defaultValue === "object"
       ? { default: Schema.decodeUnknownSync(Schema.Json)(defaultValue.default) }
       : {}),
     ...(keys.length === 0 ? {} : { keys }),
     schema: projectKeySchema(document, withDescription(conjoin(parts), description)),
-  });
-};
+  };
+  return Result.succeed(project === undefined ? described : project(described, summary.kinds));
+}

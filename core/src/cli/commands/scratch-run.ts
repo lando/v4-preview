@@ -11,11 +11,11 @@ import { resolveScopedHostEnv } from "@lando/engine/services/host-execution-cont
 import { RedactionService } from "@lando/redaction/service";
 import { isStdioRendererIO } from "@lando/renderer/io";
 import { writeDiagnosticLine } from "@lando/renderer/output";
+import type { ScratchAcquireError } from "@lando/sdk/app";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
-  type AppPlacementError,
-  type DebuggerHostUnavailableError,
-  type LandofileVersionConstraintError,
+  ExecutionPolicyError,
+  ExecutionSessionClosedError,
   ScratchAppError,
   type ScratchAppNotFoundError,
   ScratchRunTargetError,
@@ -63,15 +63,10 @@ export const ScratchRunResultSchema = Schema.Struct({
 });
 
 export type ScratchRunError =
-  | import("@lando/sdk/errors").RouteUrlBindingError
+  | ScratchAcquireError
   | ProviderError
-  | AppPlacementError
-  | ScratchSourceUnresolvedError
-  | ScratchAppError
   | ScratchAppNotFoundError
-  | ScratchRunTargetError
-  | DebuggerHostUnavailableError
-  | LandofileVersionConstraintError;
+  | ScratchRunTargetError;
 
 export type ScratchRunServices =
   | import("@lando/sdk/services").EnvironmentValueResolver
@@ -212,17 +207,18 @@ export const scratchRun = Effect.fn("ScratchRun.run")(function* (
         },
         sink,
       ).pipe(
-        mapFailures(
-          (cause) =>
-            new ScratchAppError({
-              message: `Unable to complete the command in scratch app ${handle.id}.`,
-              operation: "run",
-              cause,
-              remediation:
-                cause instanceof UnobservedServiceExit
-                  ? cause.remediation
-                  : "Fix the command failure inside the scratch app, then rerun `lando run -- <command>`.",
-            }),
+        mapFailures((cause) =>
+          cause instanceof ExecutionPolicyError || cause instanceof ExecutionSessionClosedError
+            ? cause
+            : new ScratchAppError({
+                message: `Unable to complete the command in scratch app ${handle.id}.`,
+                operation: "run",
+                cause,
+                remediation:
+                  cause instanceof UnobservedServiceExit
+                    ? cause.remediation
+                    : "Fix the command failure inside the scratch app, then rerun `lando run -- <command>`.",
+              }),
         ),
       );
       const result = yield* options.hostIo === "cli" &&

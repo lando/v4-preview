@@ -97,7 +97,7 @@ describe("makePluginCapabilityIndex", () => {
     }
   });
 
-  test("indexes certificate authority contribution layers", () => {
+  test("indexes certificate authority contribution factories", () => {
     const result = makePluginCapabilityIndex([mkcertPlugin]);
 
     expect(Result.isSuccess(result)).toBe(true);
@@ -109,8 +109,8 @@ describe("makePluginCapabilityIndex", () => {
   });
 
   test("returns a typed mismatch when certificate authority ids disagree", () => {
-    const caLayer = mkcertPlugin.certificateAuthorities?.get("mkcert");
-    if (caLayer === undefined) throw new Error("mkcert descriptor has no certificate authority layer.");
+    const ca = mkcertPlugin.certificateAuthorities?.get("mkcert");
+    if (ca === undefined) throw new Error("mkcert descriptor has no certificate authority factory.");
     const module: LandoPluginModule = {
       name: "@lando/ca-mismatch",
       manifest: Schema.decodeSync(PluginManifest)({
@@ -121,7 +121,7 @@ describe("makePluginCapabilityIndex", () => {
           certificateAuthorities: [{ id: "declared-ca", module: "./src/ca.ts" }],
         },
       }),
-      certificateAuthorities: new Map([["provided-ca", caLayer]]),
+      certificateAuthorities: new Map([["provided-ca", ca]]),
     };
 
     const result = makePluginCapabilityIndex([module]);
@@ -137,8 +137,8 @@ describe("makePluginCapabilityIndex", () => {
   });
 
   test("returns a typed mismatch for duplicate certificate authority ids", () => {
-    const caLayer = mkcertPlugin.certificateAuthorities?.get("mkcert");
-    if (caLayer === undefined) throw new Error("mkcert descriptor has no certificate authority layer.");
+    const ca = mkcertPlugin.certificateAuthorities?.get("mkcert");
+    if (ca === undefined) throw new Error("mkcert descriptor has no certificate authority factory.");
     const makeModule = (name: string): LandoPluginModule => ({
       name,
       manifest: Schema.decodeSync(PluginManifest)({
@@ -147,7 +147,7 @@ describe("makePluginCapabilityIndex", () => {
         api: 4,
         contributes: { certificateAuthorities: [{ id: "shared-ca", module: "./src/ca.ts" }] },
       }),
-      certificateAuthorities: new Map([["shared-ca", caLayer]]),
+      certificateAuthorities: new Map([["shared-ca", ca]]),
     });
 
     const result = makePluginCapabilityIndex([makeModule("@lando/ca-first"), makeModule("@lando/ca-second")]);

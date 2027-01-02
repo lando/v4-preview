@@ -41,7 +41,10 @@ export const classifyStorageHolders = Effect.fnUntraced(function* (
       realization.identity?.dataRoot !== undefined &&
       matches.some(({ labels }) => labels?.[LANDO_DATA_ROOT_LABEL] === undefined) &&
       registry.resourceOwnership
-        ? adoptionReceiptsFromSummary(yield* registry.resourceOwnership(plan.provider, plan.root))
+        ? yield* adoptionReceiptsFromSummary(
+            yield* registry.resourceOwnership(plan.provider, plan.root),
+            provider,
+          )
         : [];
     for (const observed of matches) {
       const id = observed.containerId;

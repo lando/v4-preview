@@ -173,6 +173,7 @@
     "./operations/service-readiness": "./src/operations/service-readiness.ts",
     "./operations/setup-provider-switch": "./src/operations/setup-provider-switch.ts",
     "./operations/share": "./src/operations/share.ts",
+    "./operations/snapshot-forget": "./src/operations/snapshot-forget.ts",
     "./operations/snapshot-gc": "./src/operations/snapshot-gc.ts",
     "./operations/source-cache-gc": "./src/operations/source-cache-gc.ts",
     "./operations/start": "./src/operations/start.ts",
@@ -369,6 +370,7 @@
     "./testing/container-helper": "./src/testing/container-helper.ts",
     "./testing/downloader": "./src/testing/downloader.ts",
     "./testing/environment-value-resolver": "./src/testing/environment-value-resolver.ts",
+    "./testing/execution-bootstrap": "./src/testing/execution-bootstrap.ts",
     "./testing/global-lifecycle": "./src/testing/global-lifecycle.ts",
     "./testing/global-teardown": "./src/testing/global-teardown.ts",
     "./testing/live-provider-socket": "./src/testing/live-provider-socket.ts",
@@ -403,12 +405,12 @@
     "@sigstore/verify": "4.1.5",
     "effect": "catalog:",
     "jsonc-parser": "3.3.1",
-    "semver": "^7.8.6"
+    "semver": "^7.8.6",
+    "yaml": "2.9.1"
   },
   "devDependencies": {
     "@lando/service-lando": "workspace:*",
-    "@types/semver": "^7.8.0",
-    "yaml": "2.9.1"
+    "@types/semver": "^7.8.0"
   },
   "scripts": {
     "build": "tsc -b",

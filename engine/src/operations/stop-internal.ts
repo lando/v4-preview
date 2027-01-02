@@ -1,5 +1,6 @@
 import { mergeAppliedPlan } from "@lando/container-runtime/plan";
 import type { StopAppError as SdkStopAppError, StopAppResult } from "@lando/sdk/app";
+import { isPodmanStorageIdentity } from "@lando/sdk/engine-placement";
 import { type EventError, FileSyncStopError } from "@lando/sdk/errors";
 import {
   MessageInfoEvent,
@@ -44,6 +45,12 @@ import { publishAndRunAppEvent, publishAndRunPostAppEvent, runAppInitEvents } fr
 import { hasStopFileSyncCoverage, readyFileSyncTargets, terminateFileSyncSessions } from "./file-sync.ts";
 import { acquireFileSyncEngine } from "./file-sync-acquire.ts";
 import { fileSyncBundle } from "./file-sync-bundle.ts";
+import {
+  retainsIdleFileSyncHistory,
+  usesFileSyncStorageMarker,
+  verifyFileSyncStorage,
+  withFileSyncStorage,
+} from "./file-sync-storage.ts";
 import { type PreparedLandofileEventPlan, resolveLandofileEventPlan } from "./landofile-events.ts";
 import { mergeShutdownObservations } from "./shutdown-observations.ts";
 import { idleStopEventPlan, stopIdleApp } from "./stop-idle.ts";
@@ -72,6 +79,7 @@ interface StopPlanBase {
   readonly maybeFileSync: Option.Option<FileSyncEngineShape>;
   readonly fileSyncAvailable: boolean;
   readonly sessions: ReadonlyArray<FileSyncSessionInfo>;
+  readonly syncStorage?: Effect.Success<ReturnType<typeof verifyFileSyncStorage>>;
   /**
    * With an unfinished start, the journal is judged against the desired plan, but applied
    * services the desired plan no longer names may still run, so teardown covers both.
@@ -87,6 +95,7 @@ export type StopPlan =
       readonly kind: "running";
       readonly absentServices: ReadonlySet<string>;
       readonly retainedWriters?: AppPlanBase;
+      readonly skipPlannedStop?: true;
     });
 
 /** Resolve applied or teardown evidence through one mapping for stop and its preflight. */
@@ -112,6 +121,20 @@ export const inspectStopFileSync = Effect.fnUntraced(function* (
     provider.inspectAppliedFileSync === undefined || runtimeState === "idle"
       ? yield* fileSyncBundle(plan).pipe(mapFailureErrors((cause) => acceleratedStartStopError(app, cause)))
       : undefined;
+  // A bound idle runtime has no writers. Use the saved sessions without probing native volumes.
+  if (
+    bundle !== undefined &&
+    runtimeState === "idle" &&
+    target.phase === "applied" &&
+    isPodmanStorageIdentity(target.plan.engineIdentity)
+  )
+    return {
+      bundle,
+      appliedFileSync:
+        bundle.kind === "accelerated"
+          ? { status: "accelerated" as const, engineId: bundle.id, sessions: bundle.sessions }
+          : { status: "ordinary" as const },
+    };
   const appliedFileSync: AppliedFileSyncInspection =
     provider.inspectAppliedFileSync === undefined
       ? {
@@ -144,12 +167,33 @@ export const preflightStopApp = Effect.fnUntraced(function* (
   const provider = yield* registry.select(plan);
   const runtimeState = request.observedState ?? (yield* provider.getStatus).state;
   if (pending !== null) {
+    // Idle stop leaves durable history and every target untouched.
+    const syncStorage =
+      runtimeState === "idle"
+        ? undefined
+        : yield* verifyFileSyncStorage(provider, { ...pending.record, source: "journal" });
     const evidence = yield* resolveStopEvidence(
       plan.identity?.appRoot ?? plan.root,
       target.app,
       request.evidence,
     );
     const applied = evidence.kind === "applied" ? evidence.plan : undefined;
+    const skipPlannedStop =
+      syncStorage !== undefined &&
+      applied === undefined &&
+      !(
+        evidence.kind !== "absent" &&
+        evidence.ownership?.some(
+          (holding) => holding.providerId === plan.provider && holding.appIds.includes(plan.id),
+        )
+      );
+    if (syncStorage !== undefined && provider.quiesceRetainedFileSync === undefined)
+      return yield* new FileSyncStopError({
+        engineId: pending.record.engineId,
+        sessionRef: pending.record.appId,
+        message: "The provider cannot prove retained sync writers are stopped.",
+        remediation: "Restore the provider's retained file-sync support before retrying stop.",
+      });
     const foreignGroups =
       evidence.kind === "orphans"
         ? evidence.groups.filter(
@@ -169,9 +213,23 @@ export const preflightStopApp = Effect.fnUntraced(function* (
           ? { status: "accelerated" as const, engineId: savedBundle.id, sessions: savedBundle.sessions }
           : undefined
         : yield* provider.inspectAppliedFileSync?.(plan) ?? Effect.succeed(undefined);
-    const inventory = yield* recordedSessionInventory(target.app, pending, { prior }).pipe(
-      mapFailureErrors((cause) => acceleratedStartStopError(target.app, cause)),
-    );
+    const idleEngine =
+      runtimeState === "idle" && usesFileSyncStorageMarker(provider, pending.record.engineIdentity)
+        ? yield* acquireFileSyncEngine(pending.record.engineId).pipe(
+            mapFailureErrors((cause) => acceleratedStartStopError(target.app, cause)),
+          )
+        : undefined;
+    // Durable engine inventory can reconcile a preparing receipt, even though stop does not drain.
+    const inventory =
+      idleEngine !== undefined && retainsIdleFileSyncHistory(idleEngine)
+        ? { engine: idleEngine, sessions: [], applied: [], pending: [] }
+        : yield* withFileSyncStorage(
+            syncStorage,
+            recordedSessionInventory(target.app, pending, {
+              prior,
+              ...(idleEngine === undefined ? {} : { engine: idleEngine }),
+            }).pipe(mapFailureErrors((cause) => acceleratedStartStopError(target.app, cause))),
+          );
     const base = {
       provider,
       appliedFileSync: {
@@ -182,6 +240,7 @@ export const preflightStopApp = Effect.fnUntraced(function* (
       maybeFileSync: Option.some(inventory.engine),
       fileSyncAvailable: true,
       sessions: inventory.sessions,
+      syncStorage,
       teardownPlan: applied === undefined ? plan : mergeAppliedPlan(applied, plan),
       foreignGroups,
     };
@@ -192,10 +251,28 @@ export const preflightStopApp = Effect.fnUntraced(function* (
           kind: "running" as const,
           absentServices: new Set<string>(),
           retainedWriters: mergeAppliedPlan(applied, pending.plan),
+          ...(skipPlannedStop ? { skipPlannedStop: true as const } : {}),
         };
   }
   const ref = target.app;
   const { bundle, appliedFileSync } = yield* inspectStopFileSync(target, provider, runtimeState);
+  const recorded =
+    runtimeState === "running" && appliedFileSync.status === "accelerated"
+      ? target.phase === "applied"
+        ? target.plan
+        : usesFileSyncStorageMarker(provider)
+          ? yield* registry.readAppliedPlanStrict(plan)
+          : undefined
+      : undefined;
+  const syncStorage =
+    runtimeState === "running" && appliedFileSync.status === "accelerated"
+      ? yield* verifyFileSyncStorage(provider, {
+          ...recorded,
+          appId: ref.id,
+          engineId: appliedFileSync.engineId,
+          source: "applied plan",
+        })
+      : undefined;
   const engineId =
     appliedFileSync.status === "accelerated"
       ? appliedFileSync.engineId
@@ -212,7 +289,14 @@ export const preflightStopApp = Effect.fnUntraced(function* (
   const fileSyncAvailable = Option.isSome(maybeFileSync) && (yield* maybeFileSync.value.isAvailable);
   const sessions =
     fileSyncAvailable && Option.isSome(maybeFileSync)
-      ? yield* maybeFileSync.value.listSessions({ app: ref })
+      ? runtimeState === "idle" &&
+        usesFileSyncStorageMarker(
+          provider,
+          target.phase === "applied" ? target.plan.engineIdentity : undefined,
+        ) &&
+        retainsIdleFileSyncHistory(maybeFileSync.value)
+        ? []
+        : yield* withFileSyncStorage(syncStorage, maybeFileSync.value.listSessions({ app: ref }))
       : [];
   const absentServices =
     runtimeState !== "idle" && appliedFileSync.status === "accelerated"
@@ -253,6 +337,7 @@ export const preflightStopApp = Effect.fnUntraced(function* (
     maybeFileSync,
     fileSyncAvailable,
     sessions,
+    syncStorage,
     teardownPlan: plan,
     foreignGroups: [] as ReadonlyArray<AppliedOrphanGroup>,
   };
@@ -277,21 +362,29 @@ export const runStopPlan = Effect.fnUntraced(function* (
     maybeFileSync,
     fileSyncAvailable,
     sessions,
+    syncStorage,
     teardownPlan,
     foreignGroups,
   } = plan;
+  yield* syncStorage?.check ?? Effect.void;
   // App workers retire only once the app's containers are proven stopped; a failed stop keeps them.
   const stopOutcome =
     plan.kind === "idle"
       ? yield* stopIdleApp(target, plan).pipe(Effect.as(undefined))
-      : yield* provider.bringDown({ app: teardownPlan.id, plan: teardownPlan }, { containers: "stop" });
+      : plan.skipPlannedStop === true
+        ? undefined
+        : yield* provider.bringDown({ app: teardownPlan.id, plan: teardownPlan }, { containers: "stop" });
   // Let the plan stop services in dependency order before checking for retained writers.
   const quiesceRetained = provider.quiesceRetainedFileSync;
   const retainedWriters = plan.kind === "running" ? plan.retainedWriters : undefined;
   const retained =
     retainedWriters === undefined || quiesceRetained === undefined
       ? undefined
-      : yield* quiesceRetained({ plan: retainedWriters, containers: "stop" });
+      : yield* withFileSyncStorage(
+          syncStorage,
+          quiesceRetained({ plan: retainedWriters, containers: "stop" }),
+        );
+  yield* syncStorage?.check ?? Effect.void;
   const unplanned =
     plan.kind === "idle"
       ? undefined
@@ -332,14 +425,15 @@ export const runStopPlan = Effect.fnUntraced(function* (
   const servicesStopped = servicesTakenDown(receipts);
 
   if (plan.kind === "running" && appliedFileSync.status === "accelerated" && sessions.length > 0)
-    yield* readyFileSyncTargets(provider, teardownPlan);
+    yield* withFileSyncStorage(syncStorage, readyFileSyncTargets(provider, teardownPlan));
   if (
     appliedFileSync.status === "accelerated" &&
     Option.isSome(maybeFileSync) &&
     maybeFileSync.value.appLifecycle !== undefined
   ) {
     // An unfinished attempt may not have created any session yet; there is nothing to drain.
-    if (plan.kind === "running" && sessions.length > 0) yield* maybeFileSync.value.appLifecycle.drain(ref);
+    if (plan.kind === "running" && sessions.length > 0)
+      yield* withFileSyncStorage(syncStorage, maybeFileSync.value.appLifecycle.drain(ref));
   } else if (plan.kind === "running" && appliedFileSync.status === "accelerated") {
     yield* markUpgradeTeardown(teardownPlan.id);
     const terminate = terminateFileSyncSessions(
@@ -347,9 +441,12 @@ export const runStopPlan = Effect.fnUntraced(function* (
       fileSyncAvailable ? sessions : undefined,
       plan.absentServices,
     );
-    yield* Option.isSome(maybeFileSync)
-      ? terminate.pipe(Effect.provideService(FileSyncEngine, maybeFileSync.value))
-      : terminate;
+    yield* withFileSyncStorage(
+      syncStorage,
+      Option.isSome(maybeFileSync)
+        ? terminate.pipe(Effect.provideService(FileSyncEngine, maybeFileSync.value))
+        : terminate,
+    );
   }
 
   return {
@@ -368,6 +465,7 @@ export interface StoppedRuntime {
    * own part of the stop.
    */
   readonly completion?: Exit.Exit<void, SdkStopAppError>;
+  readonly checkStorage?: Effect.Effect<void, FileSyncStopError>;
 }
 
 /** Stop phase under the caller's app lock. */
@@ -391,6 +489,7 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
   const plan = target.plan;
   const ref = target.app;
   const { prepared: preflight, runInitEvents, beforeStop } = execution;
+  yield* preflight.syncStorage?.check ?? Effect.void;
   const runtimeState = preflight.kind;
   const eventTarget = execution.eventTarget ?? target;
   const resolvedEvents =
@@ -491,5 +590,6 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
     },
     plan,
     completion: Exit.asVoid(completion),
+    ...(preflight.syncStorage === undefined ? {} : { checkStorage: preflight.syncStorage.check }),
   };
 });

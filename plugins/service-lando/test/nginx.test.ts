@@ -16,7 +16,11 @@ import {
   nginxServiceFeature,
   nginxServiceType,
 } from "../src/services/nginx.ts";
-import { NGINX_DEFAULT_CONF_CONTENT, NGINX_DEFAULT_CONF_PATH } from "../src/services/nginx-config.ts";
+import {
+  NGINX_DEFAULT_CONF_CONTENT,
+  NGINX_DEFAULT_CONF_PATH,
+  NGINX_SERVER_CONFIG_TARGET,
+} from "../src/services/nginx-config.ts";
 import { uploadDirRegex } from "../src/services/upload-dirs.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 import {
@@ -33,6 +37,7 @@ const metadata = {
 };
 
 const APP_ROOT = "/srv/apps/myapp";
+const SERVER_CONFIG_INCLUDE = `  include ${NGINX_SERVER_CONFIG_TARGET};`;
 const featureOverrides = new Map([[NGINX_FEATURE_ID, nginxServiceFeature]]);
 
 const decodeService = (raw: unknown, serviceName = "web"): ServiceConfig => {
@@ -148,11 +153,80 @@ describe("nginx ServiceType", () => {
     expect(command).toContain("access_log /dev/stdout main;");
     expect(command).toContain("error_log /dev/stderr notice;");
     expect(command).toContain("location ~ /\\.(?!well-known(?:/|$)) {\n    return 403;\n  }");
+    expect(command).not.toContain(SERVER_CONFIG_INCLUDE);
+    expect(plan.mounts.some(({ target }) => target === NGINX_SERVER_CONFIG_TARGET)).toBe(false);
     expect(command).not.toContain("fastcgi_pass");
     expect(command).not.toContain("client_max_body_size");
     expectSharedErrorPagesInlineMounts(plan);
     expect(inlineFileFrom(plan, NGINX_DEFAULT_CONF_PATH)).toBe(NGINX_DEFAULT_CONF_CONTENT);
     expect(plan.dependsOn).toEqual([]);
+  });
+
+  test.each([undefined, "appserver"])(
+    "includes a read-only server snippet with backend %s",
+    async (backend) => {
+      const plan = await composeNginxPlan({
+        type: "nginx",
+        image: "example/nginx:custom",
+        configFiles: { server: "config/site.conf" },
+        ...(backend === undefined ? {} : { backend }),
+      });
+
+      expect(plan.artifact).toEqual({ kind: "ref", ref: "example/nginx:custom" });
+      expect(plan.mounts.filter(({ target }) => target === NGINX_SERVER_CONFIG_TARGET)).toEqual([
+        expect.objectContaining({
+          type: "bind",
+          source: `${APP_ROOT}/config/site.conf`,
+          relativeTo: "app",
+          target: NGINX_SERVER_CONFIG_TARGET,
+          readOnly: true,
+        }),
+      ]);
+      const command = planCommandText(plan.command);
+      expect(command.split(SERVER_CONFIG_INCLUDE)).toHaveLength(2);
+      expect(command.indexOf(SERVER_CONFIG_INCLUDE)).toBeGreaterThan(command.indexOf("server {"));
+      expect(command).toContain(`${SERVER_CONFIG_INCLUDE}\n}\n  include /etc/nginx/conf.d/*.conf;`);
+      expect(command).toContain("error_page 404 /_lando/errors/404.html;");
+      expect(command).toContain("location ~ /\\.(?!well-known(?:/|$))");
+      const generatedLocation =
+        backend === undefined ? "try_files $uri $uri/ =404;" : "fastcgi_pass appserver:9000;";
+      expect(command.indexOf(generatedLocation)).toBeGreaterThan(-1);
+      expect(command.indexOf(generatedLocation)).toBeLessThan(command.indexOf(SERVER_CONFIG_INCLUDE));
+    },
+  );
+
+  test.each(["command", "entrypoint"] as const)(
+    "rejects configFiles.server when %s replaces the launcher",
+    async (field) => {
+      await expect(
+        composeNginxPlan({
+          type: "nginx",
+          [field]: ["nginx"],
+          configFiles: { server: "site.conf" },
+        }),
+      ).rejects.toMatchObject({
+        message: "nginx configFiles.server requires the generated launcher.",
+        issues: [expect.objectContaining({ path: ["configFiles", "server"] })],
+      });
+    },
+  );
+
+  test.each([
+    { mounts: [{ source: "./override.conf", target: NGINX_SERVER_CONFIG_TARGET }] },
+    { mounts: [{ source: "./nginx", target: "/etc/nginx" }] },
+    { appMount: { target: "/etc/nginx" } },
+    { mounts: [{ source: "./nginx", target: `${NGINX_SERVER_CONFIG_TARGET}/nested` }] },
+  ])("rejects configFiles.server with overlapping mount %j", async (overlap) => {
+    await expect(
+      composeNginxPlan({
+        type: "nginx",
+        configFiles: { server: "site.conf" },
+        ...overlap,
+      }),
+    ).rejects.toMatchObject({
+      message: `An authored mount overlaps ${NGINX_SERVER_CONFIG_TARGET}, where nginx loads configFiles.server.`,
+      issues: [expect.objectContaining({ path: ["configFiles", "server"] })],
+    });
   });
 
   test("serves the authored webroot when standalone", async () => {
@@ -522,6 +596,7 @@ describe("nginx PHP FPM app-feature wire", () => {
     readonly command?: ReadonlyArray<string>;
     readonly user?: string;
     readonly uploadDirs?: ReadonlyArray<string>;
+    readonly serverConfig?: string;
   }): AppFeatureServiceView => {
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "myapp",
@@ -535,6 +610,7 @@ describe("nginx PHP FPM app-feature wire", () => {
           ...(input.command === undefined ? {} : { command: input.command }),
           ...(input.user === undefined ? {} : { user: input.user, home: false }),
           ...(input.uploadDirs === undefined ? {} : { uploadDirs: input.uploadDirs }),
+          ...(input.serverConfig === undefined ? {} : { configFiles: { server: input.serverConfig } }),
         },
       },
     });
@@ -595,6 +671,19 @@ describe("nginx PHP FPM app-feature wire", () => {
     expectPhpFpmPathInfoWire(commandText(commands.get("edge")));
     expect(commandText(commands.get("edge"))).not.toContain("location ~* ^/");
     expect(commands.get("appserver")).toBeUndefined();
+  });
+
+  test("wired FastCGI keeps configFiles.server when setting the upstream port", async () => {
+    const { context, commands } = applyWire([
+      viewOf({ serviceName: "appserver", serviceType: "php:8.3", via: "fpm", port: 9070 }),
+      viewOf({ serviceName: "edge", serviceType: "nginx", backend: "appserver", serverConfig: "site.conf" }),
+    ]);
+
+    await Effect.runPromise(nginxPhpFpmWireFeature.apply(context));
+
+    const command = commandText(commands.get("edge"));
+    expect(command).toContain("fastcgi_pass appserver:9070;");
+    expect(command.split(SERVER_CONFIG_INCLUDE)).toHaveLength(2);
   });
 
   test("wired FastCGI command leaves the request-body limit to PHP", async () => {

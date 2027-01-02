@@ -24,7 +24,7 @@ test("direct scoped apply cannot bypass legacy adoption preflight", async () => 
         platform: "linux",
         appliedPlanState: state,
         dockerApi: {
-          info: Effect.succeed({}),
+          info: Effect.succeed({ ID: "fixture-docker" }),
           request: () => Effect.succeed({ status: 404, body: "" }),
         },
       }),
@@ -56,7 +56,7 @@ test("failed apply leaves durable ownership hints for verified later cleanup wit
         platform: "linux",
         appliedPlanState: state,
         dockerApi: {
-          info: Effect.succeed({}),
+          info: Effect.succeed({ ID: "fixture-docker" }),
           request: (request) =>
             Effect.sync((): EngineHttpResponse => {
               if (request.path === "/networks/create") {
@@ -141,7 +141,7 @@ test("destroy of a partial apply is a no-op and ownership inventory removes reta
         platform: "linux",
         appliedPlanState: state,
         dockerApi: {
-          info: Effect.succeed({}),
+          info: Effect.succeed({ ID: "fixture-docker" }),
           request: (request) =>
             Effect.sync((): EngineHttpResponse => {
               if (request.path === "/networks/create") {
@@ -265,7 +265,7 @@ test("unknown ownership on retry fails closed without mutating foreign resources
         platform: "linux",
         appliedPlanState: state,
         dockerApi: {
-          info: Effect.succeed({}),
+          info: Effect.succeed({ ID: "fixture-docker" }),
           request: (request) =>
             Effect.sync((): EngineHttpResponse => {
               calls.push(`${request.method} ${request.path}`);

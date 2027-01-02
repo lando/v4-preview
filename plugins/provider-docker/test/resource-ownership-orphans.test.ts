@@ -40,7 +40,7 @@ test.each([204, 403, 409])(
           platform: "linux",
           appliedPlanState: state,
           dockerApi: {
-            info: Effect.succeed({}),
+            info: Effect.succeed({ ID: "fixture-docker" }),
             request: (request) =>
               Effect.sync((): EngineHttpResponse => {
                 calls.push(request);

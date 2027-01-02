@@ -1,9 +1,13 @@
 import { resolveGitCommit } from "@lando/git/commits";
 import type { InertGitHost } from "@lando/git/inert-git";
 import type { GitRepositoryError } from "@lando/git/repository-error";
+import { inspectWorkspaceFolder } from "@lando/git/workspace-repository";
+import { shellArg } from "@lando/paths/shell-quote";
+import { WorkspaceSourceError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   ProviderId,
+  type WorkspaceInfo,
   clonedServiceParent,
   isActiveRunStatus,
   isIdleRunStatus,
@@ -19,7 +23,8 @@ import type { HostInventory } from "../../operations/host-inventory.ts";
 import { exactUserPlan } from "../../operations/worktree-observation.ts";
 import type { WorkspaceCapabilityError, WorkspaceObservation } from "../capabilities.ts";
 import { unavailable } from "../receipts.ts";
-import type { TargetWorkspace } from "../state.ts";
+import { currentRequestIn, workspaceIn } from "../selectors.ts";
+import type { TargetState, TargetWorkspace } from "../state.ts";
 import { workspaceRuntimeRoot } from "./git.ts";
 
 export type WorkspaceDetails = {
@@ -27,6 +32,11 @@ export type WorkspaceDetails = {
   readonly routes?: readonly string[];
   /** Every database `lando db:seed` can pick from, and whether it can copy into it from another app. */
   readonly databases: readonly { readonly service: string; readonly copies: boolean }[];
+  /** Unpopulated submodules and unexpanded Git LFS pointers in a newly created workspace. */
+  readonly uninitialized?: {
+    readonly submodules: readonly string[];
+    readonly lfsFiles: readonly string[];
+  };
 };
 
 const HEAD_TIMEOUT_MS = 5_000;
@@ -189,3 +199,26 @@ export const workspaceHead =
       if (Option.isNone(head)) return yield* Effect.fail(unavailable());
       return head.value;
     });
+
+/** Inspect the directory itself without opening Git or following a replacement link. */
+export const workspaceFolderProblem = Effect.fnUntraced(function* (
+  state: TargetState | null,
+  row: WorkspaceInfo,
+  operation?: "start" | "stop",
+) {
+  if (!state || !row.directory) return;
+  const item = workspaceIn(state, row.workspaceId);
+  if (!item?.checkout || item.generation !== row.generation || item.checkout.root !== row.directory) return;
+  // The removal itself can move the folder. Its own recovery instructions take precedence.
+  if (currentRequestIn(state, item)?.intent.method === "remove") return;
+  const result = yield* Effect.result(inspectWorkspaceFolder(item.checkout, item.id));
+  if (result._tag === "Failure" || result.success === "present") return;
+  // An otherwise pinned checkout can still be stopped without running its own events.
+  if (operation === "stop" && result.success === "unverified") return;
+  const problem = result.success === "unverified" ? "missing its matching ownership marker" : result.success;
+  return new WorkspaceSourceError({
+    reason: result.success === "missing" ? "not-a-repository" : "git-redirected",
+    message: `The workspace ${row.name} folder is ${problem}.`,
+    remediation: `Run \`lando workspace:remove ${shellArg(row.name)}\`.`,
+  });
+});

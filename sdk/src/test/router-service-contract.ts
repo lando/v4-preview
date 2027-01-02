@@ -178,6 +178,11 @@ export const makeTestRouterService = (): RouterServiceShape & {
   const ownersByKey = new Map<string, AppRouteOwner>();
   let running = false;
   let observed = false;
+  const removeRouteFiles = (owner: AppRouteOwner) =>
+    Effect.sync(() => {
+      routesByOwner.delete(owner.ownerKey);
+      ownersByKey.delete(owner.ownerKey);
+    });
   return {
     id: "test",
     capabilities: { wildcardHostnames: true, tls: true, pathPrefixes: true },
@@ -195,11 +200,8 @@ export const makeTestRouterService = (): RouterServiceShape & {
         ownersByKey.set(owner.ownerKey, owner);
         return { app: owner.id, appliedRoutes: routes, authorities: testAuthorities(routes) };
       }),
-    removeRoutes: (owner) =>
-      Effect.sync(() => {
-        routesByOwner.delete(owner.ownerKey);
-        ownersByKey.delete(owner.ownerKey);
-      }),
+    removeRoutes: removeRouteFiles,
+    removeRouteFiles,
     observeRoutes: (owner, requestedRoutes) =>
       Effect.sync((): RouteEvidence => {
         const configured = routesByOwner.get(owner.ownerKey) ?? [];

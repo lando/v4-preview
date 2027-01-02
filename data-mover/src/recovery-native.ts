@@ -12,6 +12,7 @@ import {
 } from "@lando/container-runtime/labels";
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
+import { isPodmanStorageIdentity } from "@lando/sdk/engine-placement";
 import { DataTransferError } from "@lando/sdk/errors";
 import {
   LANDO_DATA_ROOT_LABEL,
@@ -22,9 +23,10 @@ import {
 import type { ProviderError, RuntimeProviderRegistry, RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import type { SnapshotPersistence, SnapshotSidecar } from "./snapshot-catalog.ts";
+import { lacksPodmanSnapshotMarker, legacyPodmanSnapshotDetails } from "./snapshot-owner.ts";
 import { containedCatalogPath, snapshotStoreIdentity } from "./snapshot-paths.ts";
 
-const nativeRecoveryReference = (info: SnapshotSidecar) => {
+export const nativeRecoveryReference = (info: SnapshotSidecar) => {
   const { native } = info;
   if (
     native === undefined ||
@@ -40,13 +42,13 @@ const nativeRecoveryReference = (info: SnapshotSidecar) => {
   return native;
 };
 
-/** No startup authority if even one sidecar disagrees with its native reference. */
+/** No startup authority if a sidecar disagrees with its reference or lacks a required binding. */
 export const recoveryRecordingOwners = (snapshots: readonly SnapshotSidecar[]) => {
   const owners = new Set<ProviderId>();
   for (const info of snapshots) {
     if (info.native === undefined) continue;
     const native = nativeRecoveryReference(info);
-    if (!native) return undefined;
+    if (!native || lacksPodmanSnapshotMarker(native)) return undefined;
     owners.add(ProviderId.make(native.provider));
   }
   return owners;
@@ -69,9 +71,16 @@ export const prepareNativeRemoval = Effect.fnUntraced(function* (
       cause,
     });
   if (native === undefined) return yield* Effect.fail(failure("Invalid native reference."));
+  const legacy = () =>
+    new DataTransferError({
+      operation: "verify-snapshot",
+      ...legacyPodmanSnapshotDetails(info.id),
+    });
+  if (lacksPodmanSnapshotMarker(native)) return yield* legacy();
   const provider = yield* registry.select(ProviderId.make(native.provider)).pipe(mapFailures(failure));
+  if (provider.id !== native.provider) return yield* Effect.fail(failure("Recording provider changed."));
+  if (lacksPodmanSnapshotMarker(native, provider)) return yield* legacy();
   if (
-    provider.id !== native.provider ||
     provider.capabilities.volumeSnapshot !== "native" ||
     provider.inspectVolumeSnapshot === undefined ||
     provider.listVolumeSnapshots === undefined
@@ -86,16 +95,14 @@ export const prepareNativeRemoval = Effect.fnUntraced(function* (
       return yield* Effect.fail(failure("Unknown snapshot engine."));
     const { engine, status } = observed;
     const { engine: recorded, ...image } = ref;
+    if (isPodmanStorageIdentity(engine) && !isPodmanStorageIdentity(recorded)) return yield* legacy();
     if (recorded !== undefined && recorded.fingerprint !== engine.fingerprint)
       return yield* Effect.fail(failure("The snapshot belongs to another engine."));
-    const legacy = ref.provider === "lando" && recorded === undefined;
-    if (legacy && (status !== "present" || info.nativeRemovalProof !== undefined))
-      return yield* Effect.fail(failure("Cannot establish the original engine of a missing snapshot."));
     // A reconnected engine can have a different endpoint. Bind the proof to storage, not the socket.
     const proof = sha256Hex(JSON.stringify([engine.fingerprint, identity, info.owner, info.store, image]));
     if (info.nativeRemovalProof !== undefined && info.nativeRemovalProof !== proof)
       return yield* Effect.fail(failure("The verified snapshot or its recording engine changed."));
-    return { proof, status, engine, native: legacy ? { ...ref, engine } : ref };
+    return { proof, status, engine };
   });
   const verify = Effect.fnUntraced(function* (ref: VolumeSnapshotRef) {
     const matches = (yield* listVolumeSnapshots.call(provider).pipe(mapFailures(failure))).filter(
@@ -107,15 +114,19 @@ export const prepareNativeRemoval = Effect.fnUntraced(function* (
     const observed = yield* inspect(ref);
     // Filtered lists can omit renamed images and tags whose id labels disagree.
     if (matches.length === 0 && observed.status === "absent" && info.nativeRemovalProof === observed.proof)
-      return observed;
+      return { ...observed, native: ref };
     const artifact = matches[0];
+    const listedEngine = artifact?.ref.engine;
     if (
       matches.length !== 1 ||
       artifact === undefined ||
       observed.status !== "present" ||
       artifact.ref.id !== native.id ||
       artifact.ref.provider !== native.provider ||
-      (native.provider === "lando" && artifact.ref.engine?.fingerprint !== observed.engine.fingerprint) ||
+      ((listedEngine !== undefined ||
+        native.provider === "lando" ||
+        isPodmanStorageIdentity(observed.engine)) &&
+        listedEngine?.fingerprint !== observed.engine.fingerprint) ||
       artifact.ref.format !== native.format ||
       !sameImageId(artifact.ref.digest, native.digest) ||
       artifact.ref.sizeBytes !== native.sizeBytes ||
@@ -132,7 +143,7 @@ export const prepareNativeRemoval = Effect.fnUntraced(function* (
       Object.entries(info.labels ?? {}).some(([name, value]) => artifact.labels[name] !== value)
     )
       return yield* Effect.fail(failure("The engine has no unique matching snapshot."));
-    return observed;
+    return { ...observed, native: ref.engine === undefined ? { ...ref, engine: observed.engine } : ref };
   });
   const initial = yield* verify(native);
   const recheck = Effect.gen(function* () {

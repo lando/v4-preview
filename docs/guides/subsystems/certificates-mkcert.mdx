@@ -199,6 +199,29 @@ A `type: lando` service rarely needs that flag. Once Lando creates its container
 
 The CA never becomes part of a service image. Lando checks the copy on every start and rewrites it only when the CA changed, which also recreates the app's services so they mount the new copy. An unchanged CA recreates nothing. `lando destroy` deletes the copy with the app's other certificates. Commands that only plan the app never read the CA. When there's no local CA yet, for example before you run `lando setup`, an app whose services don't use `tls.cert: true` still starts: its services get no CA file, variables, or trust-store step, and a later start adds them once the CA exists. An app with a `tls.cert: true` service needs the CA to start either way.
 
+### Trust HTTPS from a one-time setup job
+
+The CA file is mounted before the job's command starts, but Lando updates the system trust store only after the container starts. A job that exits with code 0 doesn't warn just because it finished before the update.
+
+To verify HTTPS from the job itself, pass the CA to the client. For example, if `api` already serves HTTPS on port 8443 with `tls.cert: true` and a health check, add `seed` to the Landofile for `myapp` and make the existing `web` service wait for it:
+
+```yaml
+services:
+  seed:
+    type: node:22
+    endpoints: []
+    depends_on:
+      api:
+        condition: service_healthy
+    command: [sh, -ec, 'curl --fail --cacert "$LANDO_LOCAL_CA_CERT" https://api.myapp.internal:8443/health']
+  web:
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+```
+
+Replace the example URL with your service's internal HTTPS URL. Lando publishes the app's public routes after launching its services, so the public URL may not be reachable during a fresh start. A job also can't call a service that is waiting for that job to finish.
+
 ## Skip host trust
 
 ```sh
@@ -212,9 +235,9 @@ That installs mkcert and still creates the local CA, but doesn't add it to any t
 Browsers and command-line tools don't all read the same list of trusted certificates. `lando setup` updates each trust store it manages and ends with one line per store, naming the store and the file it checked when there is one, and saying whether that store now includes the local CA and whether this run changed it:
 
 - **System trust store.** The macOS System keychain, your Windows user's certificate store, or your Linux distribution's CA bundle. Browsers on macOS and Windows and most command-line tools read it. Adding the CA is one of the host changes setup lists before it changes anything, so it asks once with the others, `--yes` approves it, and `lando setup --dry-run` shows the exact commands. When the store already includes the CA, setup plans nothing for it, so running it again doesn't ask for your password.
-- **Browser certificate databases on Linux.** Chrome and Chromium read their own NSS database at `~/.pki/nssdb` (or `${XDG_DATA_HOME:-~/.local/share}/pki/nssdb` on newer Chromium), and Firefox reads one per profile from `~/.mozilla/firefox` or `${XDG_CONFIG_HOME:-~/.config}/mozilla/firefox` (Lando checks both, including profiles created with Firefox's profile switcher). Lando also checks Snap (Firefox, Chromium) and Flatpak (Firefox, Chromium, Google Chrome) installations. If a database exists but NSS's `certutil` is missing, setup offers to install the package on supported distributions. If you approve, setup checks the databases again and adds the CA where it's missing, then tells you to restart the browser. If setup can't install the package automatically, as on NixOS or ostree systems, install NSS's `certutil` using your distribution's package instructions and rerun setup. A browser you haven't opened yet has no database; open it once, then run setup. Setup never overrides a CA you've distrusted in the browser's certificate settings.
+- **Browser certificate databases on Linux.** Linux browsers don't read the system trust store. Each keeps its own NSS certificate database, and setup adds the CA to each database that lacks it. [Trust the CA in Linux browsers](#trust-the-ca-in-linux-browsers) lists the browsers it covers.
 - **Homebrew CA bundle.** Homebrew's `openssl` and the formulae built on it, including `curl` on Linux, read `$(brew --prefix)/etc/ca-certificates/cert.pem` instead of the system store. Homebrew builds that bundle from the system store when it installs `ca-certificates`, so a bundle built before you ran `lando setup` lacks the CA and Homebrew `curl` fails with `curl: (60)`. When setup finds Homebrew through `HOMEBREW_PREFIX` or the `brew` on your `PATH`, it rebuilds a bundle that lacks the CA with `brew postinstall ca-certificates`, running as you. Later rebuilds, such as after `brew upgrade ca-certificates`, keep the CA on their own.
-- **Windows certificate store under WSL.** Edge and Chrome on Windows read the Windows store. When setup can verify the CA is missing and a Windows desktop is open, it offers to add the CA to your Windows user store. Approve the Security Warning to finish the import. Without a desktop, setup leaves the store untrusted and doctor prints the command. See [Trust the CA in a Windows browser](../install/wsl.mdx#trust-the-ca-in-a-windows-browser).
+- **Windows certificate store under WSL.** Edge, Chrome, and Firefox on Windows read the Windows store. When setup can verify the CA is missing and a Windows desktop is open, it offers to add the CA to your Windows user store. Approve the Security Warning to finish the import. Without a desktop, setup leaves the store untrusted and doctor prints the command. See [Trust the CA in a Windows browser](../install/wsl.mdx#trust-the-ca-in-a-windows-browser).
 
 Setup warns when a store still doesn't trust the CA, for example if you decline the Windows Security Warning or a Homebrew rebuild fails. An approved package install that fails stops setup. Fix the package manager error it reports and rerun `lando setup`.
 
@@ -226,7 +249,32 @@ Setup adds the CA to the system store with fixed commands it runs through its on
 
 If the CA changes between planning and that step, setup changes nothing, reports the system store as untrusted, and asks you to run `lando setup` again.
 
-With `--format=json`, `result.trustStores` lists every store with its `state` (`trusted`, `untrusted`, or `unknown` when Lando couldn't inspect it) and `changed`, which is true only when Lando saw the store lacking the CA before this run and including it after. After a trust-installing run, each store not confirmed to be trusted also appears under `warnings` with code `LANDO_CA_TRUST_INCOMPLETE`.
+With `--format=json`, `result.trustStores` lists each store's `state` (`trusted`, `untrusted`, or `unknown`) and `changed`, which is true when setup added or repaired trust and verified it. After a trust-installing run, each store not confirmed to be trusted also appears under `warnings` with code `LANDO_CA_TRUST_INCOMPLETE`.
+
+### Trust the CA in Linux browsers
+
+`lando setup` adds the CA to these Linux browsers and repairs trust entries that older browsers can't read:
+
+| Browser | Install types setup checks |
+| --- | --- |
+| Firefox | package, Snap, Flatpak |
+| Zen, LibreWolf, Floorp, Waterfox | package, Flatpak |
+| Chromium, Brave, Opera, Vivaldi | package, Snap, Flatpak |
+| Google Chrome, Microsoft Edge, ungoogled-chromium | package, Flatpak |
+
+Chromium-based browsers installed as ordinary packages share one database per user: `~/.pki/nssdb`, or `${XDG_DATA_HOME:-~/.local/share}/pki/nssdb` on newer versions. A Snap or Flatpak browser keeps its own. Firefox, Zen, LibreWolf, Floorp, and Waterfox keep one database per profile, including profiles you create with the profile switcher.
+
+Setup names each database it checked and tells you when to restart the browser. `lando doctor` checks browser trust even without NSS's `certutil`.
+
+If a browser still warns after setup, check these:
+
+- **The browser or profile is new.** Open it once to create its certificate database. On the next `lando start` for an app with local HTTPS, Lando tries to add the CA if your system already trusts it. It asks you to restart the browser if it succeeds, or warns with the browser's name and what to do if it can't make the change.
+- **NSS's `certutil` isn't installed.** Setup offers to install it on supported distributions only when a database needs an update. If setup can't install it on your distribution, install it yourself and rerun setup.
+- **You removed the CA from the browser.** If Lando recorded adding it before, `lando start` leaves it out. If Lando can't read that record, it also leaves the browser alone and warns. Run `lando setup` to add the CA in either case, then restart the browser.
+- **You distrusted the CA in the browser.** Setup never overrides a CA you've distrusted in the browser's certificate settings. Change that setting in the browser if you want the CA trusted again.
+- **The browser protects its certificate store with a primary password.** If setup can't update it, unlock the store in the browser and import the `rootCA.pem` file at the path setup reports. Trust it to identify websites.
+
+When removing the CA, `lando uninstall --dry-run` lists removal commands only for browser databases where it finds the CA. See [Remove the local CA](../setup/uninstall-and-purge.mdx#remove-the-local-ca).
 
 ## Verify
 
@@ -234,6 +282,8 @@ With `--format=json`, `result.trustStores` lists every store with its `state` (`
 lando doctor
 ```
 
-When every trust store includes the local CA, the certs check passes. When the system trust store doesn't, doctor warns with `certsReason` set to `untrusted` and tells you to run `lando setup` without `--skip-install-ca`, followed by a fix for each other store that also lacks the CA. When the system store includes the CA but another store doesn't, `certsReason` is `store-untrusted`; when Lando couldn't inspect a store, it's `store-unknown`. Each affected store gets its own fix, and `details.trustStores` in JSON lists every store with its state. When mkcert is missing or the CA was never created, doctor warns with that authority's own remediation. Doctor does not install the CA or update a trust store for you, including with `--fix`. In JSON, `certsTrusted` is `"true"` or `"false"` for the system trust store. A finding that Lando couldn't select or load a certificate authority is separate. Follow the remediation it prints.
+When every trust store trusts the local CA, the certs check passes. When the system trust store doesn't, doctor warns with `certsReason` set to `untrusted` and tells you to run `lando setup` without `--skip-install-ca`. When the system store trusts the CA but another store doesn't, `certsReason` is `store-untrusted`. If Lando couldn't read a store or can't confirm that older browsers trust the CA, it's `store-unknown`. Follow the fix for each affected store. In JSON, `details.trustStores` lists every store and its state, and `certsTrusted` is `"true"` or `"false"` for the system store.
+
+When mkcert is missing, the CA was never created, or Lando couldn't select or load a certificate authority, follow the remediation doctor prints. Doctor does not install the CA or update a trust store, including with `--fix`.
 
 To check the result end to end, start an app with an HTTPS route and open its URL: a trusted padlock means the CA is installed and trusted.

@@ -1,13 +1,12 @@
 import { isProviderError, redactProviderError } from "@lando/redaction/provider-error";
 import { createStandaloneRedactor } from "@lando/redaction/service";
+import { mapFailures, raceJoined, unscopedFailureReason } from "@lando/sdk/command-result";
 import {
-  FailureRoleAnnotation,
-  mapDefectCause,
-  mapFailures,
-  raceJoined,
-  unscopedFailureReason,
-} from "@lando/sdk/command-result";
-import { ServiceExecError, type ServiceStartError } from "@lando/sdk/errors";
+  type ExecutionPolicyError,
+  type ExecutionSessionClosedError,
+  ServiceExecError,
+  type ServiceStartError,
+} from "@lando/sdk/errors";
 import {
   type AppPlanBase,
   type DependencyPlan,
@@ -20,10 +19,11 @@ import {
 } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import type { ProviderError } from "@lando/sdk/services";
-import { Cause, Context, Effect, Exit } from "effect";
+import { Cause, Effect, Exit } from "effect";
 
 import { gateId, gateNodeId } from "./dependency-gates.ts";
 import { type ScheduleEdge, type ScheduleGraph, runDependencySchedule } from "./dependency-schedule.ts";
+import { isReadinessRefusal, maskProbeDefects } from "./healthcheck-attempt.ts";
 import { boundHealthcheckAttempt, runHealthcheckPhases } from "./healthcheck-probe.ts";
 
 export type DependencyExit = {
@@ -68,7 +68,7 @@ export type UnscheduledDependency =
   | { readonly _tag: "Stopped" }
   | { readonly _tag: "Unplanned" };
 
-export interface ScheduledStart {
+export interface ScheduledStart<E = never> {
   readonly changed: boolean;
   /** The service did not start because `admit` reported a failed required gate. */
   readonly gateBlocked?: true;
@@ -78,7 +78,7 @@ export interface ScheduledStart {
     readonly dependency: ServiceName;
     readonly error: ServiceStartError;
   };
-  readonly continuationCause?: Cause.Cause<ProviderError>;
+  readonly continuationCause?: Cause.Cause<E | ProviderError>;
 }
 
 /**
@@ -144,8 +144,8 @@ export interface ServiceStartHandlers<E, R> {
    */
   readonly startService: (
     service: ServicePlan,
-    admit: Effect.Effect<StartAdmission, E | ProviderError, R>,
-  ) => Effect.Effect<ScheduledStart, E | ProviderError, R>;
+    admit: Effect.Effect<StartAdmission, E | ReadinessError, R>,
+  ) => Effect.Effect<ScheduledStart<E>, E | ReadinessError, R>;
   /** Runs one healthcheck attempt at its declared execution target. */
   readonly execHealthcheck: (
     service: ServicePlan,
@@ -236,6 +236,8 @@ const completionGateResult = (result: CompletionWaitResult): GateProbeResult => 
   };
 };
 
+type ReadinessError = ProviderError | ExecutionPolicyError | ExecutionSessionClosedError;
+
 type Attempt =
   | { readonly _tag: "Ready" }
   | ({ readonly _tag: "Retry" } & Omit<GateProbeResult, "ok" | "dependencyExit">);
@@ -247,11 +249,11 @@ class HostDependencyExited {
 const probeHealthy = Effect.fnUntraced(function* <E, R>(
   service: ServicePlan,
   handlers: ServiceStartHandlers<E, R>,
-): Effect.fn.Return<GateProbeResult, E | ProviderError, R> {
+): Effect.fn.Return<GateProbeResult, E | ReadinessError, R> {
   const healthcheck = effectiveReadiness(service);
   if (healthcheck === undefined || healthcheck.kind === "none") return { ok: false };
 
-  const command = Effect.gen(function* (): Effect.fn.Return<Attempt, ProviderError, R> {
+  const command = Effect.gen(function* (): Effect.fn.Return<Attempt, ReadinessError, R> {
     const result = yield* Effect.exit(handlers.execHealthcheck(service, healthcheck));
     if (Exit.isSuccess(result)) {
       return result.value.exitCode === 0
@@ -268,24 +270,23 @@ const probeHealthy = Effect.fnUntraced(function* <E, R>(
               : {}),
           };
     }
-    const [failure] = result.cause.reasons;
-    if (
-      result.cause.reasons.length !== 1 ||
-      failure?._tag !== "Fail" ||
-      Context.getOrUndefined(Cause.reasonAnnotations(failure), FailureRoleAnnotation) !== undefined
-    ) {
+    const failure = unscopedFailureReason(result.cause);
+    if (failure?._tag === "Fail" && isReadinessRefusal(failure.error)) return yield* failure.error;
+    if (failure?._tag !== "Fail") {
       const redactor = handlers.redactor ?? createStandaloneRedactor("secrets");
-      return yield* Effect.failCause(mapDefectCause(result.cause, () => "Readiness command defect.")).pipe(
+      return yield* Effect.failCause(maskProbeDefects(result.cause, "Readiness command defect.")).pipe(
         mapFailures((error) =>
-          isProviderError(error)
-            ? redactProviderError(error, redactor, { cause: "omit" })
-            : new ServiceExecError({
-                providerId: service.provider,
-                service: String(service.name),
-                operation: "readiness",
-                message: "Readiness command failed while settling the attempt.",
-                remediation: "Run `lando doctor` to check the runtime provider.",
-              }),
+          isReadinessRefusal(error)
+            ? error
+            : isProviderError(error)
+              ? redactProviderError(error, redactor, { cause: "omit" })
+              : new ServiceExecError({
+                  providerId: service.provider,
+                  service: String(service.name),
+                  operation: "readiness",
+                  message: "Readiness command failed while settling the attempt.",
+                  remediation: "Run `lando doctor` to check the runtime provider.",
+                }),
         ),
       );
     }
@@ -298,7 +299,7 @@ const probeHealthy = Effect.fnUntraced(function* <E, R>(
   });
   const attempt = Effect.gen(function* (): Effect.fn.Return<
     Attempt,
-    E | ProviderError | HostDependencyExited,
+    E | ReadinessError | HostDependencyExited,
     R
   > {
     const checked = yield* boundHealthcheckAttempt(healthcheck, command);
@@ -385,7 +386,7 @@ const probeHealthy = Effect.fnUntraced(function* <E, R>(
 export const runServiceStartSchedule = Effect.fn("RuntimeProvider.startSchedule")(function* <E, R>(
   plan: AppPlanBase,
   handlers: ServiceStartHandlers<E, R>,
-): Effect.fn.Return<ServiceStartResult, E | ProviderError, R> {
+): Effect.fn.Return<ServiceStartResult, E | ReadinessError, R> {
   for (const service of Object.values(plan.services)) {
     for (const role of ["healthcheck", "readiness"] as const) {
       const probe = service[role];
@@ -405,10 +406,10 @@ export const runServiceStartSchedule = Effect.fn("RuntimeProvider.startSchedule"
   );
   const blocked: Array<BlockedService> = [];
   const gateOutcomes = new Map<string, GateProbeResult>();
-  const healthyGates = new Map<string, Effect.Effect<GateProbeResult, E | ProviderError, R>>();
+  const healthyGates = new Map<string, Effect.Effect<GateProbeResult, E | ReadinessError, R>>();
   const startFailures = new Map<string, Omit<GateProbeResult, "ok">>();
   const admissionFailures = new Set<string>();
-  const unscheduledGates = new Map<string, Effect.Effect<GateProbeResult, E | ProviderError, R>>();
+  const unscheduledGates = new Map<string, Effect.Effect<GateProbeResult, E | ReadinessError, R>>();
   let changed = false;
 
   const recordGateOutcome = (nodeId: string, result: GateProbeResult): "succeeded" | "failed" => {
@@ -437,7 +438,7 @@ export const runServiceStartSchedule = Effect.fn("RuntimeProvider.startSchedule"
     const gate = yield* Effect.cached(
       Effect.flatMap(
         observe(edge.service),
-        (target): Effect.Effect<GateProbeResult, E | ProviderError, R> => {
+        (target): Effect.Effect<GateProbeResult, E | ReadinessError, R> => {
           switch (target._tag) {
             case "Unplanned":
               return Effect.succeed({ ok: true });
@@ -468,7 +469,7 @@ export const runServiceStartSchedule = Effect.fn("RuntimeProvider.startSchedule"
   });
 
   const admit = (nodeId: string, dependent: ServicePlan) =>
-    Effect.gen(function* (): Effect.fn.Return<StartAdmission, E | ProviderError, R> {
+    Effect.gen(function* (): Effect.fn.Return<StartAdmission, E | ReadinessError, R> {
       const greenDependencies: DependencyPlan[] = [];
       for (const edge of dependent.dependsOn) {
         const scheduled = Object.hasOwn(plan.services, edge.service);
@@ -534,11 +535,14 @@ export const runServiceStartSchedule = Effect.fn("RuntimeProvider.startSchedule"
         // A gate failure is the dependency's, never this service's own start failure.
         const started = optionalOnlyServices.has(value.service.name)
           ? start.pipe(
-              Effect.catchCause((cause) =>
-                unscopedFailureReason(cause)?._tag === "Fail" && !admissionFailures.has(node.id)
+              Effect.catchCause((cause) => {
+                const reason = unscopedFailureReason(cause);
+                return reason?._tag === "Fail" &&
+                  !admissionFailures.has(node.id) &&
+                  !isReadinessRefusal(reason.error)
                   ? Effect.succeed(undefined)
-                  : Effect.failCause(cause),
-              ),
+                  : Effect.failCause(cause);
+              }),
             )
           : start;
         return started.pipe(

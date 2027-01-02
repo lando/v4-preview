@@ -94,7 +94,11 @@ const stopLegacy = async (receipted: boolean) => {
         }),
     },
   });
-  const result = await Effect.runPromise(Effect.result(bringDown.observed(row, "stop")));
+  const result = await Effect.runPromise(
+    Effect.result(
+      bringDown.observed({ observed: row, containers: "stop", plan: undefined, engine: undefined }),
+    ),
+  );
   return { result, stops: requests.filter((request) => request.method === "POST").map((r) => r.path) };
 };
 

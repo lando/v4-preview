@@ -1,5 +1,4 @@
 import { makeProviderDataPlane, volumeCreationLabels } from "@lando/container-runtime/data-plane";
-import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
 import {
   makeOwnedResourcesCleanup,
   makeResourceOwnershipStore,
@@ -17,6 +16,7 @@ import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { type Cause, Effect } from "effect";
 import { volumeReceiptsLayer } from "../../src/lifecycle/volume-removal.ts";
+import { podmanStorage } from "../support/podman-storage.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
 import { dbStore, desired, volume, webStore } from "./storage-reset-app-support.ts";
 
@@ -35,8 +35,7 @@ type Fault =
 export const fixture = async (fault: Fault, shared = false, cause?: Cause.Cause<StateStoreError>) => {
   const state = makeTestStateStore();
   const { engine: daemon, info } = switchableEngine();
-  const engine = podmanEngineIdentity(await Effect.runPromise(info), "test");
-  if (!engine) throw new TypeError("Expected a Podman identity.");
+  const { identity: engine } = podmanStorage("test");
   const { volumes } = daemon.assets;
   const stores = desired.stores.map((store) =>
     shared && store.name === dbStore ? ({ name: dbStore, kind: "cache", scope: "global" } as const) : store,

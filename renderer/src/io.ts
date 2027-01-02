@@ -212,7 +212,6 @@ export const createStdioRendererIO = (
   });
   const io: RendererIO = {
     stdinIsTTY: stdin.isTTY === true,
-    ...(stdin === process.stdin ? { stdin: Bun.stdin.stream() } : {}),
     writeStdout: (chunk) =>
       guardedWrite("stdout", stdout, typeof chunk === "string" ? stdoutNewlines(chunk) : chunk),
     writeStderr: (chunk) =>
@@ -245,6 +244,14 @@ export const createStdioRendererIO = (
       };
     },
   };
+  if (stdin === process.stdin) {
+    // Constructing/rebuilding IO must not claim the pipe before it is needed.
+    let stream: ReadableStream<Uint8Array> | undefined;
+    Object.defineProperty(io, "stdin", {
+      enumerable: true,
+      get: () => (stream ??= Bun.stdin.stream()),
+    });
+  }
   const rebuild = (change: StdioRebuild) =>
     createStdioRendererIO(stdout, stderr, stdin, {
       platform,

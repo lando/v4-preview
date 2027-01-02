@@ -45,6 +45,10 @@ export const makeDataRootPurgeImages = (
     all: true,
   });
   const buildBases = listBuildBaseNames(api, buildStore, ctx);
+  const hasCandidates = Effect.gen(function* () {
+    if ((yield* images).length > 0) return true;
+    return (yield* buildBases).some((image) => imageTags(image).length > 0);
+  });
   const inspect = Effect.fnUntraced(function* (ref: string) {
     const response = yield* read({ method: "GET", path: `/images/${encodeURIComponent(ref)}/json` }, true);
     if (response.status === 404) return undefined;
@@ -166,5 +170,5 @@ export const makeDataRootPurgeImages = (
     }
     return { removed, retained, failed };
   });
-  return { images, sweep };
+  return { images, hasCandidates, sweep };
 };

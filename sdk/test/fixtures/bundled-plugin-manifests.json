@@ -11,7 +11,7 @@
             },
             "enabledByDefault": true,
             "id": "mkcert",
-            "module": "./src/ca.ts",
+            "module": "./src/index.ts",
             "summary": "mkcert-backed local certificate authority"
           }
         ]

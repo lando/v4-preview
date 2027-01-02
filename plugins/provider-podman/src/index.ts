@@ -26,7 +26,6 @@ import {
 } from "@lando/container-runtime/container-provider";
 import { libpodPullDialect, libpodWaitDialect } from "@lando/container-runtime/dialect";
 import type { PodmanApiClient, ProviderErrorContext } from "@lando/container-runtime/engine-api";
-import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
 import { isEngineSilent } from "@lando/container-runtime/engine-liveness";
 import type { ResolveContainerHelper } from "@lando/container-runtime/log-source-binding";
 import { makePodmanApiClient as makeRuntimePodmanApiClient } from "@lando/container-runtime/podman/api-client";
@@ -40,6 +39,7 @@ import {
   podmanSocketAccess,
   podmanSocketUnavailable,
 } from "@lando/container-runtime/podman/socket-guidance";
+import { makePodmanStorageIdentity } from "@lando/container-runtime/podman/storage-identity";
 import {
   MINIMUM_PODMAN_VERSION,
   podmanVersionMeetsFloor,
@@ -715,6 +715,8 @@ const assembleRuntimeProvider = (
         : detectProviderLandoConflict(options.stateDir, socketPath);
 
   const endpoint = socketPath.startsWith("/") ? `unix://${socketPath}` : socketPath;
+  const podmanStorage = makePodmanStorageIdentity(podmanApi, endpoint, PODMAN_CTX);
+  const readEngineIdentity = podmanStorage.read().pipe(Effect.catch(() => Effect.succeed(undefined)));
   const gatedRuntime = podmanApi.info.pipe(
     Effect.flatMap((info) =>
       enforceServerVersionFloor(info, redactorFor(PODMAN_CTX)).pipe(
@@ -729,7 +731,6 @@ const assembleRuntimeProvider = (
             serverVersion,
             statusObservation: podmanAmd64Registration(info, "provider-selection"),
             crunAdvisory: crunExecAdvisory(info),
-            engineIdentity: podmanEngineIdentity(info, endpoint),
             capabilities: {
               ...capabilities,
               serviceHealth: podmanServiceHealth(info),
@@ -765,9 +766,9 @@ const assembleRuntimeProvider = (
       statusObservation,
       crunAdvisory,
       capabilities: baseCapabilities,
-      engineIdentity,
     } = yield* gatedRuntime;
     const agentBridge = yield* resolvePodmanAgentBridge({ ...options, platform });
+    const engineIdentity = yield* readEngineIdentity;
     const assembled = assembleContainerRuntimeProvider({
       providerId: providerIdBranded,
       providerName: "provider-podman",
@@ -790,6 +791,7 @@ const assembleRuntimeProvider = (
       },
       endpointNamespace: endpoint,
       daemonUrl: socketPath,
+      podmanStorage,
       ...(engineIdentity === undefined ? {} : { engineIdentity }),
       userDataRoot: options.userDataRoot,
       fileModeStagingRoot: options.fileModeStagingRoot,
@@ -812,6 +814,7 @@ const assembleRuntimeProvider = (
       version: packageJson.version,
       platform,
       runtimeIdentity: endpoint,
+      readEngineIdentity,
       ...(engineIdentity === undefined ? {} : { engineIdentity }),
       ...(crunAdvisory === undefined ? {} : { advisories: [crunAdvisory] }),
       capabilities: {
@@ -966,7 +969,7 @@ export const plugin = definePlugin({
             {
               api: makeRuntimePodmanApiClient(endpoint, ctx),
               endpoint,
-              identify: podmanEngineIdentity,
+              dialect: "podman",
             },
           );
         }),

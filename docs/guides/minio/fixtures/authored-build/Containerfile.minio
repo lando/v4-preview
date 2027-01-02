@@ -1,0 +1,2 @@
+# Planning fixture only. This image does not run MinIO.
+FROM scratch

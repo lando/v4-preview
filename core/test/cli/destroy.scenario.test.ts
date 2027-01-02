@@ -65,7 +65,12 @@ import { destroySpec, runDestroyCommand } from "../../src/cli/command-specs/app-
 import { commandErrorMessage } from "../../src/cli/compiled-runtime.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { withCwd } from "../_support/temp-cwd.ts";
-import { makeDestroySnapshots } from "./destroy-snapshot-fixture.ts";
+import {
+  legacySnapshotEngine,
+  legacySnapshotProviderId,
+  makeDestroySnapshots,
+  podmanSnapshotEngine,
+} from "./destroy-snapshot-fixture.ts";
 import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const providerId = ProviderId.make("lando");
@@ -372,7 +377,12 @@ const makeDestroyLayer = (
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        select: () => Effect.succeed(provider),
+        select: (target) =>
+          Effect.succeed(
+            target === legacySnapshotProviderId
+              ? { ...provider, id: legacySnapshotProviderId, ...snapshots.legacyOperations }
+              : provider,
+          ),
         // Teardown can find ownership or leftovers independently of the planned app.
         divergent: {
           resolveTeardownEvidence: () =>
@@ -532,7 +542,12 @@ const runDestroyCli = (
 const seedSnapshot = async (
   harness: ReturnType<typeof makeDestroyLayer>,
   dataRoot: string,
-  input: { readonly id: string; readonly sourceRoot?: string; readonly appId?: string },
+  input: {
+    readonly id: string;
+    readonly sourceRoot?: string;
+    readonly appId?: string;
+    readonly recording?: "legacy-podman" | "legacy-third-party";
+  },
 ) => {
   const info = Schema.decodeUnknownSync(SnapshotInfo)({
     owner: { appRoot: input.sourceRoot ?? "/unknown", ownerKey: ownerKey(input.sourceRoot ?? "/unknown") },
@@ -542,11 +557,12 @@ const seedSnapshot = async (
     sizeBytes: 42,
     createdAt: "2026-05-15T00:00:00Z",
     native: {
-      provider: providerId,
+      provider: input.recording === "legacy-third-party" ? legacySnapshotProviderId : providerId,
       id: input.id,
       digest: "sha256:snapshot",
       sizeBytes: 42,
       format: "native",
+      ...(input.recording === undefined ? { engine: podmanSnapshotEngine } : {}),
     },
     ...(input.sourceRoot === undefined
       ? {}
@@ -781,7 +797,11 @@ describe("lando destroy", () => {
               "Fix the handler or emitter for event `pre-destroy`, then re-run the operation that publishes it.",
           }),
         });
-        const owned = await seedSnapshot(harness, dataRoot, { id: "vetoed", sourceRoot: testAppRoot });
+        const owned = await seedSnapshot(harness, dataRoot, {
+          id: "vetoed",
+          sourceRoot: testAppRoot,
+          recording: "legacy-third-party",
+        });
         const result = await withCwd(testAppRoot, () =>
           Effect.runPromiseExit(
             destroyApp({ purgeSnapshots: true, volumes: true }).pipe(Effect.provide(harness.layer)),
@@ -804,7 +824,7 @@ describe("lando destroy", () => {
             Effect.provide(harness.layer),
           ),
         );
-        expect(listed[0]?.native?.engine?.fingerprint).toBe("destroy-engine");
+        expect(listed[0]?.native?.engine?.fingerprint).toBe(legacySnapshotEngine.fingerprint);
       });
     },
   );
@@ -1158,7 +1178,7 @@ describe("lando destroy", () => {
         id: "sibling",
         sourceRoot: join(dataRoot, "other-worktree"),
       });
-      const legacy = await seedSnapshot(harness, dataRoot, { id: "legacy" });
+      const legacy = await seedSnapshot(harness, dataRoot, { id: "legacy", recording: "legacy-podman" });
       const result = await Effect.runPromise(
         runDestroyCommand({ flags: { purge: true, yes: true } }).pipe(Effect.provide(harness.layer)),
       );
@@ -1187,17 +1207,20 @@ describe("lando destroy", () => {
   test("snapshot purge failure preserves retry handles and prevents provider teardown", async () => {
     await withTempCwd(async (dataRoot) => {
       const failure = new ProviderUnavailableError({
-        providerId,
+        providerId: legacySnapshotProviderId,
         operation: "removeVolumeSnapshot",
         message: "offline",
-        remediation:
-          "Install or start the `lando` provider and confirm it can perform `removeVolumeSnapshot`.",
+        remediation: `Restore the ${legacySnapshotProviderId} connection and retry snapshot removal.`,
       });
       const harness = makeDestroyLayer({
         userDataRoot: dataRoot,
         removeSnapshotEffect: Effect.fail(failure),
       });
-      const owned = await seedSnapshot(harness, dataRoot, { id: "retry", sourceRoot: plan.root });
+      const owned = await seedSnapshot(harness, dataRoot, {
+        id: "retry",
+        sourceRoot: plan.root,
+        recording: "legacy-third-party",
+      });
       const result = await Effect.runPromise(
         destroyApp({ purgeSnapshots: true }).pipe(Effect.provide(harness.layer), Effect.result),
       );
@@ -1215,7 +1238,7 @@ describe("lando destroy", () => {
         DataMover.use((mover) => mover.listSnapshots({ app: plan.id })).pipe(Effect.provide(harness.layer)),
       );
       expect(listed.map((info) => info.id)).toEqual([owned.info.id]);
-      expect(listed[0]?.native?.engine?.fingerprint).toBe("destroy-engine");
+      expect(listed[0]?.native?.engine?.fingerprint).toBe(legacySnapshotEngine.fingerprint);
     });
   });
 
@@ -1353,7 +1376,11 @@ describe("lando destroy", () => {
     async (options) => {
       await withTempCwd(async (dataRoot) => {
         const harness = makeDestroyLayer({ userDataRoot: dataRoot });
-        const owned = await seedSnapshot(harness, dataRoot, { id: "preserved", sourceRoot: plan.root });
+        const owned = await seedSnapshot(harness, dataRoot, {
+          id: "preserved",
+          sourceRoot: plan.root,
+          recording: "legacy-podman",
+        });
         const result = await Effect.runPromise(destroyApp(options).pipe(Effect.provide(harness.layer)));
         expect(result.snapshotsRemoved).toBe(0);
         expect(harness.removedSnapshots).toEqual([]);

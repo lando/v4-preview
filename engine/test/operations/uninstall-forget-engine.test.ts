@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
-import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
+import { engineIdentityId } from "@lando/container-runtime/engine-identity";
+import { makePodmanStorageIdentity } from "@lando/container-runtime/podman/storage-identity";
 import { makeResourceOwnershipStore } from "@lando/container-runtime/provider-assembly";
 import { preflightRecordedPurge } from "@lando/container-runtime/purge-placement";
 import { makeLandoPaths } from "@lando/paths";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { sha256Hex } from "@lando/sdk/digest";
 import type { ProviderPurgeHook } from "@lando/sdk/plugins";
 import type { PurgeEngineClaim, PurgeForgottenEngine } from "@lando/sdk/schema";
 import { AbsolutePath, AppId, type AppliedAppPlan, ProviderId, appIdentityKey } from "@lando/sdk/schema";
@@ -22,6 +24,32 @@ import { makeUninstallRoots, sandboxUninstallOptions } from "./uninstall-support
 
 const uninstall = (options: UninstallOptions) =>
   uninstallEffect(options).pipe(Effect.provide(PrivateFileAccessService.layer));
+
+const markerPath = "/volumes/lando-storage-identity-v1";
+const podmanContext = { providerId: "podman", remediation: "Start the engine and retry.", env: {} };
+const marker = (store: string) => ({
+  status: 200,
+  body: JSON.stringify({
+    Name: "lando-storage-identity-v1",
+    Driver: "local",
+    Options: null,
+    Labels: {
+      "dev.lando.storage-identity-version": "1",
+      "dev.lando.storage-identity": `${sha256Hex(store).slice(0, 8)}-1234-4234-8234-123456789abc`,
+    },
+  }),
+});
+const podmanIdentity = async (store: string, endpoint: string) => {
+  const identity = await Effect.runPromise(
+    makePodmanStorageIdentity(
+      { request: () => Effect.succeed(marker(store)) },
+      endpoint,
+      podmanContext,
+    ).read(),
+  );
+  if (identity === undefined) throw new Error("Expected Podman storage identity");
+  return identity;
+};
 
 const claim: PurgeEngineClaim = {
   id: "9f1c0b7e2a41",
@@ -78,12 +106,16 @@ test("a dry run lists every recorded engine it cannot verify", async () => {
 });
 
 test("purge without a waiver refuses before the first cleanup step and names the claim", async () => {
-  const f = fixture({ claims: [claim] });
+  const proofFailure = { provider: "podman", probe: "identity", reason: "unreadable" } as const;
+  const f = fixture({ claims: [{ ...claim, proofFailure }] });
   const exit = await Effect.runPromise(Effect.exit(uninstall(f.options({ purge: true, yes: true }))));
   expect(Exit.isFailure(exit)).toBe(true);
   const error = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : undefined;
   const failure = error !== undefined && error._tag === "Some" ? error.value : undefined;
-  expect(failure).toMatchObject({ _tag: "UninstallUnverifiedEnginesError" });
+  expect(failure).toMatchObject({
+    _tag: "UninstallUnverifiedEnginesError",
+    claims: [{ ...claim, proofFailure }],
+  });
   expect((failure as { message: string }).message).toContain(claim.endpoint);
   expect((failure as { remediation: string }).remediation).toContain(`--forget-engine ${claim.id}`);
   expect(f.state.cleaned).toBe(false);
@@ -150,11 +182,7 @@ test("a waiver reaches the provider sweep for a recorded global app and an app i
     AbsolutePath.make(pluginRoot),
     access,
   );
-  const engine = podmanEngineIdentity(
-    { host: { hostname: "old" }, store: { graphRoot: "/g" } },
-    "unix:///old.sock",
-  );
-  if (engine === undefined) throw new Error("expected a podman identity");
+  const engine = await podmanIdentity("old", "unix:///old.sock");
   const globalRoot = AbsolutePath.make(`${roots.userDataRoot}/global`);
   const appPlan = (id: string, root: AbsolutePath): AppliedAppPlan => ({
     id: AppId.make(id),
@@ -218,9 +246,8 @@ test("a recorded symlink alias verifies by fingerprint without contacting its en
     access,
   );
   const info = { host: { hostname: "same-store" }, store: { graphRoot: "/g" } };
-  const recorded = podmanEngineIdentity(info, "unix:///alias/engine.sock");
-  const connected = podmanEngineIdentity(info, "unix:///real/podman.sock");
-  if (recorded === undefined || connected === undefined) throw new Error("expected podman identities");
+  const recorded = await podmanIdentity("same-store", "unix:///alias/engine.sock");
+  const connected = await podmanIdentity("same-store", "unix:///real/podman.sock");
   expect(recorded.fingerprint).toBe(connected.fingerprint);
 
   const globalRoot = AbsolutePath.make(`${roots.userDataRoot}/global`);
@@ -259,6 +286,7 @@ test("a recorded symlink alias verifies by fingerprint without contacting its en
             Effect.sync(() => {
               requests.push(path);
               if (path.endsWith("/_ping")) return { status: 200, body: "" };
+              if (path === markerPath) return marker("same-store");
               // Nothing is left on the connected engine: every listing is empty.
               if (path.includes("/volumes")) return { status: 200, body: JSON.stringify({ Volumes: null }) };
               if (path.includes("/images")) return { status: 200, body: "[]" };
@@ -268,7 +296,7 @@ test("a recorded symlink alias verifies by fingerprint without contacting its en
             }),
         },
         endpoint: connected.endpoint,
-        identify: podmanEngineIdentity,
+        dialect: "podman",
       },
     );
   const prepare = makePrepareUninstallCleanup([{ providerId: "podman", purge: hook }], async () => {
@@ -288,7 +316,7 @@ test("a recorded symlink alias verifies by fingerprint without contacting its en
   expect(result.steps.some((entry) => entry.outcome === "failed")).toBe(false);
 });
 
-test("an unreadable identity refuses without blaming the recorded engine, and still takes a waiver", async () => {
+test.each([true, false])("an unreadable store only permits empty retirement (owned: %s)", async (owned) => {
   const roots = makeUninstallRoots("lando-uninstall-engines-unknown-");
   const access = { enforce: async () => undefined, verify: async () => undefined };
   const pluginId = "@lando/provider-podman";
@@ -298,11 +326,7 @@ test("an unreadable identity refuses without blaming the recorded engine, and st
     AbsolutePath.make(pluginRoot),
     access,
   );
-  const recorded = podmanEngineIdentity(
-    { host: { hostname: "same-store" }, store: { graphRoot: "/g" } },
-    "unix:///gone/engine.sock",
-  );
-  if (recorded === undefined) throw new Error("expected a podman identity");
+  const recorded = await podmanIdentity("same-store", "unix:///gone/engine.sock");
   const appRoot = AbsolutePath.make(`${roots.userDataRoot}/app`);
   const plans = makeAppliedPlanStore({ providerId: "podman", layout: "record" });
   const inventoryPlan: AppliedAppPlan = {
@@ -320,7 +344,9 @@ test("an unreadable identity refuses without blaming the recorded engine, and st
     extensions: {},
     engineIdentity: recorded,
   };
-  await Effect.runPromise(makeResourceOwnershipStore("podman", state, recorded).prepare(inventoryPlan));
+  const inventory = makeResourceOwnershipStore("podman", state, recorded);
+  await Effect.runPromise(inventory.prepare(inventoryPlan));
+  const writes: string[] = [];
   const hook = (input: Parameters<ProviderPurgeHook>[0]) =>
     preflightRecordedPurge(
       { providerId: "podman", remediation: "Start the engine and retry.", env: {} },
@@ -328,25 +354,38 @@ test("an unreadable identity refuses without blaming the recorded engine, and st
       { list: plans.listAppliedPlans, remove: plans.removeAppliedPlan },
       {
         api: {
-          info: Effect.fail(
-            new ProviderUnavailableError({
-              providerId: "podman",
-              operation: "capabilities",
-              message: "Podman API info request timed out.",
-              remediation: "Start the engine and retry.",
+          info: Effect.die("Native Podman proof does not use /info"),
+          request: ({ method, path }) =>
+            Effect.sync(() => {
+              if (method !== "GET") writes.push(`${method} ${path}`);
+              if (path.endsWith("/_ping")) return { status: 200, body: "" };
+              if (path === markerPath) return { status: 503, body: "" };
+              if (path.startsWith("/volumes")) return { status: 200, body: '{"Volumes":null}' };
+              if (path.startsWith("/containers/json") && owned)
+                return { status: 200, body: '[{"Id":"here"}]' };
+              if (path === "/containers/here/json")
+                return {
+                  status: 200,
+                  body: JSON.stringify({
+                    Id: "here",
+                    Name: "/here",
+                    Config: {
+                      Labels: {
+                        "dev.lando.data-root": roots.userDataRoot,
+                        "dev.lando.app": "app",
+                        "dev.lando.app-root": appRoot,
+                        "dev.lando.service": "web",
+                        "dev.lando.provider": "podman",
+                        "dev.lando.owner": appIdentityKey("owner", appRoot),
+                      },
+                    },
+                  }),
+                };
+              return { status: 200, body: "[]" };
             }),
-          ),
-          request: ({ path }) =>
-            Effect.sync(() =>
-              path.endsWith("/_ping")
-                ? { status: 200, body: "" }
-                : path.includes("/volumes")
-                  ? { status: 200, body: JSON.stringify({ Volumes: null }) }
-                  : { status: 200, body: "[]" },
-            ),
         },
         endpoint: "unix:///real/podman.sock",
-        identify: podmanEngineIdentity,
+        dialect: "podman",
       },
     );
   const prepare = makePrepareUninstallCleanup([{ providerId: "podman", purge: hook }], async () => {
@@ -366,18 +405,32 @@ test("an unreadable identity refuses without blaming the recorded engine, and st
   const blocked = await Effect.runPromise(found?.sweep?.() ?? Effect.die("no sweep"));
   expect(blocked.retained.join(" ")).toContain("could not read its engine identity");
   expect(blocked.retained.join(" ")).not.toContain("cannot verify 1 recorded");
-  // A waiver still finishes the purge without reaching the engine.
-  const waived = await Effect.runPromise(
-    hook({
-      platform: "linux",
-      env: {},
-      dataRoot: roots.userDataRoot,
-      buildStore: "test",
-      forgetEngines: built.claims?.map((claim) => claim.id) ?? [],
-    }),
+  const result = await Effect.runPromise(
+    uninstall(
+      sandboxUninstallOptions(roots, {
+        purge: true,
+        yes: true,
+        forgetEngines: [engineIdentityId(recorded)],
+        prepareResourceCleanup: prepare,
+      }),
+    ),
   );
-  const forgotten = await Effect.runPromise(waived?.sweep?.() ?? Effect.die("no sweep"));
-  expect(forgotten.forgotten?.map((entry) => entry.engine)).toEqual([recorded.fingerprint]);
+  expect({ failed: result.failed, dataRootExists: existsSync(roots.userDataRoot) }).toEqual({
+    failed: owned,
+    dataRootExists: owned,
+  });
+  expect(result.forgottenEngines?.map((entry) => entry.engine)).toEqual([recorded.fingerprint]);
+  expect(writes).toEqual([]);
+  const sweep = result.engines?.find((entry) => entry.provider === "podman")?.result;
+  if (sweep?.action !== "swept") throw new Error("Expected a Podman sweep result");
+  expect(sweep).toMatchObject({ action: "swept", removed: [], failed: [] });
+  expect(sweep.retained).toHaveLength(owned ? 1 : 0);
+  if (owned) {
+    expect(sweep).toMatchObject({
+      proofFailure: { provider: "podman", probe: "identity", reason: "http-error" },
+    });
+    expect(await Effect.runPromise(inventory.load(appRoot))).toBeUndefined();
+  }
 });
 
 /**
@@ -394,10 +447,7 @@ test("a waiver whose engine answers at execution time refuses before touching it
     AbsolutePath.make(pluginRoot),
     access,
   );
-  const info = { host: { hostname: "same-store" }, store: { graphRoot: "/g" } };
-  const recorded = podmanEngineIdentity(info, "unix:///live/engine.sock");
-  const connected = podmanEngineIdentity(info, "unix:///live/engine.sock");
-  if (recorded === undefined || connected === undefined) throw new Error("expected podman identities");
+  const recorded = await podmanIdentity("same-store", "unix:///live/engine.sock");
   const appRoot = AbsolutePath.make(`${roots.userDataRoot}/app`);
   const plan: AppliedAppPlan = {
     id: AppId.make("app"),
@@ -418,7 +468,7 @@ test("a waiver whose engine answers at execution time refuses before touching it
   const plans = makeAppliedPlanStore({ providerId: "podman", layout: "record" });
 
   const requests: string[] = [];
-  let infoCalls = 0;
+  let markerReads = 0;
   const hook = (input: Parameters<ProviderPurgeHook>[0]) =>
     preflightRecordedPurge(
       { providerId: "podman", remediation: "Start the engine and retry.", env: {} },
@@ -426,30 +476,20 @@ test("a waiver whose engine answers at execution time refuses before touching it
       { list: plans.listAppliedPlans, remove: plans.removeAppliedPlan },
       {
         api: {
-          // Unreadable while the plan is built, then readable at execution.
-          info: Effect.suspend(() =>
-            ++infoCalls === 1
-              ? Effect.fail(
-                  new ProviderUnavailableError({
-                    providerId: "podman",
-                    operation: "capabilities",
-                    message: "Podman API info request timed out.",
-                    remediation: "Start the engine and retry.",
-                  }),
-                )
-              : Effect.succeed(info),
-          ),
+          info: Effect.die("Native Podman proof does not use /info"),
           request: ({ method, path }) =>
             Effect.sync(() => {
               requests.push(`${method} ${path}`);
               if (path.endsWith("/_ping")) return { status: 200, body: "" };
+              if (path === markerPath)
+                return ++markerReads === 1 ? { status: 503, body: "" } : marker("same-store");
               if (path.includes("/volumes")) return { status: 200, body: JSON.stringify({ Volumes: null }) };
               if (path.includes("/images")) return { status: 200, body: "[]" };
               return { status: 200, body: "[]" };
             }),
         },
-        endpoint: connected.endpoint,
-        identify: podmanEngineIdentity,
+        endpoint: recorded.endpoint,
+        dialect: "podman",
       },
     );
   const prepare = makePrepareUninstallCleanup([{ providerId: "podman", purge: hook }], async () => {
@@ -462,12 +502,12 @@ test("a waiver whose engine answers at execution time refuses before touching it
       sandboxUninstallOptions(roots, {
         purge: true,
         yes: true,
-        forgetEngines: [recorded.fingerprint.slice(0, 12)],
+        forgetEngines: [engineIdentityId(recorded)],
         prepareResourceCleanup: prepare,
       }),
     ),
   );
-  expect(infoCalls).toBeGreaterThan(1);
+  expect(markerReads).toBeGreaterThan(1);
 
   expect(result.failed).toBe(true);
   const step = result.steps.find((entry) => entry.id === "running-apps");
@@ -478,7 +518,7 @@ test("a waiver whose engine answers at execution time refuses before touching it
 });
 
 /**
- * A Docker Desktop reset keeps the socket and changes the engine id. The old plan and its inventory
+ * A Podman reset can keep the pathname and reported host, but changes the marker. The old plan and its inventory
  * group are the same engine, so they must share one verdict: unverifiable, and forgettable together.
  */
 test("a reset engine's plan and inventory are one claim that a waiver forgets together", async () => {
@@ -492,15 +532,8 @@ test("a reset engine's plan and inventory are one claim that a waiver forgets to
     access,
   );
   const endpoint = "unix:///same/engine.sock";
-  const before = podmanEngineIdentity(
-    { host: { hostname: "before-reset" }, store: { graphRoot: "/g" } },
-    endpoint,
-  );
-  const after = podmanEngineIdentity(
-    { host: { hostname: "after-reset" }, store: { graphRoot: "/g" } },
-    endpoint,
-  );
-  if (before === undefined || after === undefined) throw new Error("expected podman identities");
+  const before = await podmanIdentity("before-reset", endpoint);
+  const after = await podmanIdentity("after-reset", endpoint);
   expect(before.endpoint).toBe(after.endpoint);
   expect(before.fingerprint).not.toBe(after.fingerprint);
 
@@ -531,24 +564,26 @@ test("a reset engine's plan and inventory are one claim that a waiver forgets to
       { list: plans.listAppliedPlans, remove: plans.removeAppliedPlan },
       {
         api: {
-          info: Effect.succeed({ host: { hostname: "after-reset" }, store: { graphRoot: "/g" } }),
+          info: Effect.succeed({ host: { hostname: "same", graphRoot: "/g" } }),
           request: ({ path }) =>
             Effect.sync(() =>
-              path.endsWith("/_ping")
-                ? { status: 200, body: "" }
-                : path.includes("/volumes")
-                  ? { status: 200, body: JSON.stringify({ Volumes: null }) }
-                  : { status: 200, body: "[]" },
+              path === markerPath
+                ? marker("after-reset")
+                : path.endsWith("/_ping")
+                  ? { status: 200, body: "" }
+                  : path.includes("/volumes")
+                    ? { status: 200, body: JSON.stringify({ Volumes: null }) }
+                    : { status: 200, body: "[]" },
             ),
         },
         endpoint,
-        identify: podmanEngineIdentity,
+        dialect: "podman",
       },
     );
   const prepare = makePrepareUninstallCleanup([{ providerId: "podman", purge: hook }], async () => {
     throw new Error("no container runtime in this test");
   });
-  const id = before.fingerprint.slice(0, 12);
+  const id = engineIdentityId(before);
 
   const built = await prepare(roots.userDataRoot, roots.userCacheRoot);
   // One engine, so one id covers the applied plan and the ownership inventory.
@@ -660,11 +695,7 @@ test("a waiver cannot drop a record that names no engine", async () => {
     AbsolutePath.make(pluginRoot),
     access,
   );
-  const recorded = podmanEngineIdentity(
-    { host: { hostname: "old" }, store: { graphRoot: "/g" } },
-    "unix:///old.sock",
-  );
-  if (recorded === undefined) throw new Error("expected a podman identity");
+  const recorded = await podmanIdentity("old", "unix:///old.sock");
   const claimedRoot = AbsolutePath.make(`${roots.userDataRoot}/claimed`);
   const orphanRoot = AbsolutePath.make(`${roots.userDataRoot}/orphan`);
   const plans = makeAppliedPlanStore({ providerId: "podman", layout: "record" });
@@ -732,10 +763,10 @@ test("a waiver cannot drop a record that names no engine", async () => {
 });
 
 /**
- * A skipped listing inspected nothing, so the identity `/info` reports cannot verify a claim: a
+ * A skipped listing inspected nothing, so the marker cannot verify a claim: a
  * slow daemon may answer it after `/_ping` timed out, and its resources were never listed.
  */
-test("a skipped listing cannot verify a claim by the identity that answers an info probe", async () => {
+test("a skipped listing cannot verify a claim even when the identity marker answers", async () => {
   const roots = makeUninstallRoots("lando-uninstall-engines-skipped-identity-");
   const access = { enforce: async () => undefined, verify: async () => undefined };
   const pluginId = "@lando/provider-podman";
@@ -745,9 +776,7 @@ test("a skipped listing cannot verify a claim by the identity that answers an in
     AbsolutePath.make(pluginRoot),
     access,
   );
-  const info = { host: { hostname: "slow-daemon" }, store: { graphRoot: "/g" } };
-  const recorded = podmanEngineIdentity(info, "unix:///recorded.sock");
-  if (recorded === undefined) throw new Error("expected a podman identity");
+  const recorded = await podmanIdentity("slow-daemon", "unix:///recorded.sock");
   const appRoot = AbsolutePath.make(`${roots.userDataRoot}/app`);
   const plans = makeAppliedPlanStore({ providerId: "podman", layout: "record" });
   const applied: AppliedAppPlan = {
@@ -773,12 +802,12 @@ test("a skipped listing cannot verify a claim by the identity that answers an in
       { list: plans.listAppliedPlans, remove: plans.removeAppliedPlan },
       {
         api: {
-          info: Effect.succeed(info),
+          info: Effect.die("Native Podman proof does not use /info"),
           request: ({ path }) =>
-            Effect.succeed(path.endsWith("/_ping") ? { status: 503, body: "" } : { status: 404, body: "" }),
+            Effect.succeed(path === markerPath ? marker("slow-daemon") : { status: 503, body: "" }),
         },
         endpoint: recorded.endpoint,
-        identify: podmanEngineIdentity,
+        dialect: "podman",
       },
     );
   const prepare = makePrepareUninstallCleanup([{ providerId: "podman", purge: hook }], async () => {
@@ -796,7 +825,12 @@ test("a skipped listing cannot verify a claim by the identity that answers an in
     {
       provider: "podman",
       scope: "data-root",
-      inspection: { status: "skipped", reason: "HTTP 503", probeAnswered: true },
+      inspection: {
+        status: "skipped",
+        reason: "HTTP 503",
+        probeAnswered: true,
+        proofFailure: { provider: "podman", probe: "/_ping", reason: "http-error" },
+      },
     },
   ]);
 
@@ -846,11 +880,7 @@ test("a waiver must cover every unverifiable engine before any provider sweeps",
       AbsolutePath.make(pluginRoot),
       access,
     );
-    const recorded = podmanEngineIdentity(
-      { host: { hostname }, store: { graphRoot: "/g" } },
-      `unix:///${providerId}.sock`,
-    );
-    if (recorded === undefined) throw new Error("expected a podman identity");
+    const recorded = await podmanIdentity(hostname, `unix:///${providerId}.sock`);
     const appRoot = AbsolutePath.make(`${roots.userDataRoot}/${providerId}`);
     const plans = makeAppliedPlanStore({ providerId, layout: "record" });
     const applied: AppliedAppPlan = {

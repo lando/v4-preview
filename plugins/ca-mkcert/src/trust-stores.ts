@@ -5,6 +5,7 @@
  * the store already trusted the root, whose row it then reuses): it re-reads that store, adds the
  * root to browser databases that lack it, rebuilds Homebrew bundles, and re-reads the Windows store.
  */
+import type { PluginStateStore } from "@lando/sdk/plugins";
 import type { TrustStoreChange, TrustStoreStatus } from "@lando/sdk/schema";
 import type { ProcessRunner } from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
@@ -14,22 +15,19 @@ import { type NssInspection, makeNssTrust } from "./nss-trust.ts";
 import { makeSystemTrust } from "./system-trust.ts";
 import { type WindowsTrustPaths, makeWindowsTrust } from "./windows-trust.ts";
 
-const storeKey = ({ id, location }: TrustStoreStatus): string => JSON.stringify([id, location ?? null]);
-
-/** `after`, each row marked changed only when setup took it from verified untrusted to trusted. */
-export const markChanges = (
-  before: ReadonlyArray<TrustStoreStatus>,
-  after: ReadonlyArray<TrustStoreStatus>,
-): ReadonlyArray<TrustStoreChange> => {
-  const untrustedBefore = new Set(before.filter(({ state }) => state === "untrusted").map(storeKey));
-  return after.map((row) => ({
-    ...row,
-    changed: row.state === "trusted" && untrustedBefore.has(storeKey(row)),
-  }));
-};
+const markChange = (before: ReadonlyArray<TrustStoreStatus>, row: TrustStoreStatus): TrustStoreChange => ({
+  ...row,
+  changed:
+    row.state === "trusted" &&
+    before.some(
+      (previous) =>
+        previous.state === "untrusted" && previous.id === row.id && previous.location === row.location,
+    ),
+});
 
 export interface TrustStoresOptions {
   readonly processRunner: Context.Service.Shape<typeof ProcessRunner>;
+  readonly stateStore: PluginStateStore;
   readonly env: HostEnv;
   readonly platform: string;
   readonly linuxSystemBundles?: ReadonlyArray<string> | undefined;
@@ -45,6 +43,7 @@ export interface TrustStoresSnapshot {
 
 export const makeTrustStores = ({
   processRunner,
+  stateStore,
   env,
   platform,
   linuxSystemBundles,
@@ -52,7 +51,7 @@ export const makeTrustStores = ({
   exists,
 }: TrustStoresOptions) => {
   const system = makeSystemTrust({ processRunner, platform, linuxBundles: linuxSystemBundles });
-  const nss = makeNssTrust({ processRunner, env, platform, exists });
+  const nss = makeNssTrust({ processRunner, stateStore, env, platform, exists });
   const homebrew = makeHomebrewTrust({ processRunner, env, platform });
   const windows = makeWindowsTrust({ processRunner, env, platform, paths: windowsPaths });
 
@@ -72,8 +71,8 @@ export const makeTrustStores = ({
     snapshot,
     /** A fresh read of the system store alone. */
     inspectSystem: system.inspect,
-    inspectNss: nss.inspect,
     planNssToolInstall: nss.planToolInstall,
+    refreshBrowserTrust: nss.refresh,
     windows,
     /** Every managed store. Reads only. */
     inspect: (caroot: string, root: string) => Effect.map(snapshot(caroot, root), ({ rows }) => rows),
@@ -88,7 +87,11 @@ export const makeTrustStores = ({
       const nssRows = yield* nss.install(caroot, root, before.nss);
       const homebrewRows = yield* homebrew.refresh(root, systemRow.state === "trusted");
       const windowsRows = yield* windows.inspect(caroot, root);
-      return [systemRow, ...nssRows.map(({ status }) => status), ...homebrewRows, ...windowsRows];
+      return [
+        markChange([before.system], systemRow),
+        ...nssRows.map(({ status, changed }) => ({ ...status, changed })),
+        ...[...homebrewRows, ...windowsRows].map((row) => markChange(before.rows, row)),
+      ];
     }),
   };
 };

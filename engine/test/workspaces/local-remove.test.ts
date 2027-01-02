@@ -576,3 +576,33 @@ test("a removal that Lando only knows from its request names an unknown one", ()
   withWorkspace({}, async ({ refused }) => {
     expect(await refused({ requestId: "req_unknown" })).toMatchObject({ reason: "unknown-request" });
   }));
+
+test("a replaced project repository lets the person keep the workspace and remove its app", () =>
+  withWorkspace({}, async ({ fixture, folder, refused, removed, row, commit, paste }) => {
+    const { git, projectRoot } = fixture;
+    const head = await commit("mine");
+    await rename(join(projectRoot, ".git"), join(projectRoot, "previous.git"));
+    git(projectRoot, "init", "-q");
+    const before = await row();
+    const refusal = await refused({ confirm: () => Effect.die("asked") });
+    expect(await row()).toEqual(before);
+    expect(refusal.reason).toBe("replaced");
+    expect(refusal.remediation).toEndWith(again);
+    paste(refusal.remediation);
+    await removed();
+    expect(git(`${folder}.kept`, "rev-parse", "HEAD")).toBe(head);
+    expect(fixture.volumes.size).toBe(0);
+    expect(await row()).toBeUndefined();
+  }));
+
+test("a replaced project repository requires stopping writers before moving the folder", () =>
+  withWorkspace({ running: true }, async ({ fixture, folder, refused, local }) => {
+    const { git, projectRoot } = fixture;
+    await rename(join(projectRoot, ".git"), join(projectRoot, "previous.git"));
+    git(projectRoot, "init", "-q");
+    const refusal = await refused({ confirm: () => Effect.die("asked") });
+    expect(refusal.remediation).toBe(`lando workspace:stop ${workspace}\n${again}`);
+    await Effect.runPromise(fixture.provide(local.stop({ workspace })));
+    expect((await refused()).remediation).toContain("mv ");
+    expect(await exists(folder)).toBe(true);
+  }));

@@ -1,14 +1,45 @@
+import { ok } from "node:assert/strict";
+import {
+  PODMAN_STORAGE_IDENTITY_VOLUME,
+  makePodmanStorageIdentity,
+} from "@lando/container-runtime/podman/storage-identity";
 import type { ProviderUnavailableError } from "@lando/sdk/errors";
-import type { VolumeSnapshotRef } from "@lando/sdk/schema";
+import { type EngineIdentity, ProviderId, type VolumeSnapshotRef } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 
-const engine = { endpoint: "/run/destroy.sock", fingerprint: "destroy-engine" };
+export const podmanMarkerPath = `/volumes/${PODMAN_STORAGE_IDENTITY_VOLUME}`;
+export const podmanMarker = {
+  Name: PODMAN_STORAGE_IDENTITY_VOLUME,
+  Driver: "local",
+  Labels: {
+    "dev.lando.storage-identity-version": "1",
+    "dev.lando.storage-identity": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  },
+} as const;
+
+export const podmanFixtureIdentity = (endpoint: string): EngineIdentity => {
+  const identity = Effect.runSync(
+    makePodmanStorageIdentity(
+      { request: () => Effect.succeed({ status: 200, body: JSON.stringify(podmanMarker) }) },
+      endpoint,
+      { providerId: "lando" },
+    ).read(),
+  );
+  ok(identity);
+  return identity;
+};
+
+export const podmanSnapshotEngine = podmanFixtureIdentity("/run/destroy.sock");
+export const legacySnapshotProviderId = ProviderId.make("test-snapshot-provider");
+export const legacySnapshotEngine = { endpoint: "/run/legacy-snapshots.sock", fingerprint: "destroy-engine" };
 
 export const makeDestroySnapshots = (remove: Effect.Effect<void, ProviderUnavailableError> = Effect.void) => {
   const images = new Map<string, VolumeSnapshotRef>();
   const removedSnapshots: string[] = [];
-  const operations = {
+  const operationsFor = (
+    engine: EngineIdentity,
+  ): Pick<RuntimeProviderShape, "inspectVolumeSnapshot" | "removeVolumeSnapshot"> => ({
     inspectVolumeSnapshot: (snapshot) =>
       Effect.sync(() => {
         const image = images.get(snapshot.id);
@@ -25,6 +56,11 @@ export const makeDestroySnapshots = (remove: Effect.Effect<void, ProviderUnavail
         images.delete(snapshot.id);
         removedSnapshots.push(snapshot.id);
       }),
-  } satisfies Pick<RuntimeProviderShape, "inspectVolumeSnapshot" | "removeVolumeSnapshot">;
-  return { operations, images, removedSnapshots };
+  });
+  return {
+    operations: operationsFor(podmanSnapshotEngine),
+    legacyOperations: operationsFor(legacySnapshotEngine),
+    images,
+    removedSnapshots,
+  };
 };

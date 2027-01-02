@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ToolingStepConditionError } from "@lando/sdk/errors";
+import { ExecutionPolicyError, ToolingStepConditionError } from "@lando/sdk/errors";
 import type { EventStep } from "@lando/sdk/schema";
 import { Cause, Deferred, Effect, Exit, Fiber, Option } from "effect";
 
@@ -365,6 +365,39 @@ describe("runToolingStepProgram conditions and leaves", () => {
 });
 
 describe("runToolingStepProgram deferred finalization", () => {
+  test.each(["body", "second"])(
+    "refusal in %s stops authored defers and preserves earlier failures",
+    async (at) => {
+      const denied = new ExecutionPolicyError({ message: "Denied.", remediation: "Check policy." });
+      const program = await Effect.runPromise(
+        compileEventStepProgram([
+          { defer: "first" },
+          { defer: "second" },
+          { cmd: "body", ignoreError: at === "body" },
+        ]),
+      );
+      const calls: string[] = [];
+      const runners: ToolingStepRunners<LeafFailure | ExecutionPolicyError, string> = {
+        ...harness().runners,
+        runCmd: (leaf) =>
+          Effect.suspend(() => {
+            calls.push(leaf.command);
+            return Effect.fail(leaf.command === at ? denied : new LeafFailure(leaf.command));
+          }),
+      };
+      const exit = await Effect.runPromiseExit(
+        runToolingStepProgram(program, { event: { name: "pre-start" } }, runners),
+      );
+      if (!Exit.isFailure(exit)) throw new Error("Expected refusal");
+      const failures = exit.cause.reasons.flatMap((reason) =>
+        Cause.isFailReason(reason) ? [reason.error] : [],
+      );
+      expect(failures.at(-1)).toBe(denied);
+      if (at === "second") expect(failures[0]).toBeInstanceOf(LeafFailure);
+      expect(calls).toEqual(at === "body" ? ["body"] : ["body", "second"]);
+    },
+  );
+
   test("runs registered finalizers LIFO after success", async () => {
     // Given
     const tools = harness();

@@ -26,9 +26,21 @@ const noRouterInstalledReason = new ProxyError({
 /** Withdraws an owner's persisted routes without a selected router. */
 export type UnavailableRouterWithdrawal = (owner: AppRouteOwner) => Effect.Effect<void, ProxyError>;
 
+/** Never fall back to ordinary removal: it may act on the runtime. */
+export const removeRouterRouteFiles = (router: RouterServiceShape, owner: AppRouteOwner) =>
+  router.removeRouteFiles?.(owner) ??
+  Effect.fail(
+    new ProxyError({
+      message: `Router ${router.id} does not support host-only route withdrawal.`,
+      proxyId: router.id,
+      remediation: "Install a version of the router that supports host-only withdrawal, then retry.",
+    }),
+  );
+
 export const makeUnavailableRouter = (
   reason: ProxyError,
   withdraw?: UnavailableRouterWithdrawal,
+  withdrawFiles?: UnavailableRouterWithdrawal,
 ): RouterServiceShape =>
   Object.assign(
     RouterService.of({
@@ -57,6 +69,7 @@ export const makeUnavailableRouter = (
       // Failing with the reason itself lets teardown tell "no router installed" from an installed
       // router's own failure.
       removeRoutes: (owner) => (withdraw === undefined ? Effect.fail(reason) : withdraw(owner)),
+      removeRouteFiles: (owner) => (withdrawFiles === undefined ? Effect.fail(reason) : withdrawFiles(owner)),
       status: Effect.succeed({ state: "stopped" as const, authorities: [], configuredApps: [] }),
       observeRoutes: () =>
         Effect.succeed({ configuredAuthorities: [], observation: { status: "unknown" as const } }),
@@ -71,8 +84,11 @@ export const unavailableRouterReason = (router: RouterServiceShape): ProxyError 
   return reason instanceof ProxyError ? reason : undefined;
 };
 
-export const layerUnavailableFor = (reason: ProxyError, withdraw?: UnavailableRouterWithdrawal) =>
-  Layer.succeed(RouterService, makeUnavailableRouter(reason, withdraw));
+export const layerUnavailableFor = (
+  reason: ProxyError,
+  withdraw?: UnavailableRouterWithdrawal,
+  withdrawFiles?: UnavailableRouterWithdrawal,
+) => Layer.succeed(RouterService, makeUnavailableRouter(reason, withdraw, withdrawFiles));
 
 export const noRouterInstalled = makeUnavailableRouter(noRouterInstalledReason);
 

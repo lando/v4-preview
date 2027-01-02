@@ -10,7 +10,7 @@ import { openBuildStepOutput } from "./build-step-output.ts";
 import { buildTranscriptExists, makeBuildTranscriptPath } from "./build-transcript.ts";
 
 export const makeAppStepExecution = (input: AppBuildInput, cache: AppBuildCache, force: boolean) => {
-  const observe = makeAppBuildObservation(input);
+  const { observe } = makeAppBuildObservation(input);
   return (
     appStep: AppStep,
     blocking: { readonly labels: readonly string[]; readonly detail: string | undefined },
@@ -18,7 +18,7 @@ export const makeAppStepExecution = (input: AppBuildInput, cache: AppBuildCache,
     Effect.fnUntraced(function* (start: AppStepStart) {
       const { step } = appStep;
       if (blocking.labels.length > 0) return { _tag: "blocked", ...blocking } satisfies AppStepOutcome;
-      const containerId = yield* observe(step.service);
+      const containerId = (yield* observe(step.service))?.containerId || undefined;
       const lookup = {
         buildKey: step.buildKey,
         phase: "app" as const,

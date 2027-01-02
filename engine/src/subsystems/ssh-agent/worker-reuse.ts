@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { AppRef } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { workerSessionLifetime } from "../detached-worker/lifecycle.ts";
+import { isWorkerSessionRetained } from "../detached-worker/retention.ts";
 import { isOwnerOnlyRecordFile } from "../detached-worker/state-file.ts";
 import type { AgentRelaySession } from "./session.ts";
 import { sshAgentSessionPaths } from "./session.ts";
@@ -25,13 +26,8 @@ export const reuseAgentRelayWorker = Effect.fnUntraced(
     const record = yield* readAgentRelayWorkerRecord(app, options);
     if (record === undefined) return undefined;
     yield* registerAgentRelayControlToken(record.controlToken);
-    if (
-      !(yield* isOwnerOnlyRecordFile(
-        sshAgentSessionPaths(app, options.paths, options.kind).recordPath,
-        options.privateFileAccess,
-      ))
-    )
-      return undefined;
+    const { recordPath } = sshAgentSessionPaths(app, options.paths, options.kind);
+    if (!(yield* isOwnerOnlyRecordFile(recordPath, options.privateFileAccess))) return undefined;
     if (
       record.appId !== app.id ||
       record.appRoot !== app.root ||
@@ -65,25 +61,28 @@ export const reuseAgentRelayWorker = Effect.fnUntraced(
       default:
         return record.mount satisfies never;
     }
+    // The caller holds the claim: a borrow after retention must not inherit the earlier owner's close.
+    const retained = yield* isWorkerSessionRetained(recordPath, record);
     return {
       appId: record.appId,
       sessionId: record.sessionId,
       kind: record.kind,
       socketName: record.socketName,
       mount: record.mount,
-      ...workerSessionLifetime(() =>
-        Effect.runPromise(
+      ...workerSessionLifetime(() => {
+        if (retained) return Promise.resolve();
+        return Effect.runPromise(
           withAgentRelayWorkerLock(
             app,
             options,
             Effect.fnUntraced(function* (claim) {
               const current = yield* readAgentRelayWorkerRecord(app, options);
-              if (current?.sessionId === record.sessionId && current.pid === record.pid)
-                yield* disposeAgentRelayWorker(claim, app, options, "stop");
+              if (current?.sessionId !== record.sessionId || current.pid !== record.pid) return;
+              yield* disposeAgentRelayWorker(claim, app, options, "stop");
             }),
           ),
-        ),
-      ),
+        );
+      }),
     } satisfies AgentRelaySession;
   },
   Effect.catch(() => Effect.succeed(undefined)),

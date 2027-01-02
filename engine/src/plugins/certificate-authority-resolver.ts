@@ -1,14 +1,26 @@
 import { importAuthorModule } from "@lando/landofile/author-modules";
+import { mapFailures } from "@lando/sdk/command-result";
 import {
   AmbiguousCertificateAuthoritiesError,
   NoCertificateAuthorityError,
   PluginLoadError,
 } from "@lando/sdk/errors";
-import type { CertificateAuthorityContributionLayer } from "@lando/sdk/plugins";
+import type { CertificateAuthorityContribution } from "@lando/sdk/plugins";
 import { type HostPlatform, type PluginManifest, hostPlatformFamily } from "@lando/sdk/schema";
-import { CertificateAuthority, Downloader, PathsService, ProcessRunner } from "@lando/sdk/services";
-import { Context, Effect, Layer, Result, Scope } from "effect";
+import {
+  CertificateAuthority,
+  Downloader,
+  ManagedFileService,
+  PathsService,
+  ProcessRunner,
+  StateStore,
+} from "@lando/sdk/services";
+import { preparePluginStateRoot } from "@lando/state-store/plugin";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Cause, Context, Effect, Layer, Option, Predicate, Result, Scope } from "effect";
+import * as HttpClient from "effect/http/HttpClient";
 
+import { makeLandoPluginContext } from "./context.ts";
 import { type GraphCertificateAuthorityCandidate, PluginContributionGraph } from "./contribution-graph.ts";
 
 export interface CertificateAuthorityCandidateDefinition {
@@ -117,31 +129,75 @@ export class CertificateAuthorityResolver extends Context.Service<
       const paths = yield* PathsService;
       const downloader = yield* Downloader;
       const processRunner = yield* ProcessRunner;
+      const managedFileService = yield* ManagedFileService;
+      const stateStore = yield* StateStore;
+      const privateFileAccess = yield* PrivateFileAccessService;
+      const httpClient = yield* HttpClient.HttpClient;
       const scope = yield* Scope.Scope;
       const selected = selectContributedCertificateAuthority(graph, paths.platform, () => []);
-      const acquire: Effect.Effect<
-        Context.Service.Shape<typeof CertificateAuthority>,
-        SelectionError | PluginLoadError
-      > = Result.match(selected, {
-        onFailure: Effect.fail,
-        onSuccess: (selection) =>
-          loadContributionLayer(selection).pipe(
-            Effect.flatMap((layer) =>
-              Layer.buildWithScope(
-                layer.pipe(
-                  Layer.provide(
-                    Layer.mergeAll(
-                      Layer.succeed(PathsService, paths),
-                      Layer.succeed(Downloader, downloader),
-                      Layer.succeed(ProcessRunner, processRunner),
-                    ),
-                  ),
-                ),
-                scope,
-              ),
+      const layerDependencies = Layer.mergeAll(
+        Layer.succeed(PathsService, paths),
+        Layer.succeed(Downloader, downloader),
+        Layer.succeed(ProcessRunner, processRunner),
+      );
+      const loadAuthority = Effect.fnUntraced(function* (candidate: GraphCertificateAuthorityCandidate) {
+        const { id, pluginName, acquisition } = candidate;
+        if (acquisition.kind === "service") return acquisition.service;
+        const loadError = (message: string, cause?: unknown) =>
+          new PluginLoadError({
+            message,
+            pluginName,
+            remediation: `Repair plugin ${pluginName} so its make(ctx) factory provides certificate authority ${id}.`,
+            ...(cause === undefined ? {} : { cause }),
+          });
+        const factory = yield* Effect.tryPromise({
+          try: () => loadFactoryExport(acquisition),
+          catch: (cause) =>
+            loadError(
+              `Failed to import certificate authority ${id}${acquisition.kind === "module" ? ` from ${acquisition.module}` : ""}.`,
+              cause,
             ),
-            Effect.map((context) => Context.get(context, CertificateAuthority)),
+        });
+        if (!isCertificateAuthorityFactory(factory)) {
+          return yield* Effect.fail(loadError(`Certificate authority ${id} does not export a make factory.`));
+        }
+        const layer = yield* Effect.try({
+          try: () =>
+            factory.make(
+              makeLandoPluginContext({
+                id: pluginName,
+                managedFileService,
+                stateStore,
+                pluginStateRoot: () => preparePluginStateRoot(paths, pluginName),
+                privateFileAccess,
+                httpClient,
+              }),
+            ),
+          catch: (cause) => loadError(`Certificate authority factory ${id} threw an error.`, cause),
+        }).pipe(
+          Effect.filterOrFail(
+            (value): boolean => Layer.isLayer(value),
+            () => loadError(`Certificate authority factory ${id} did not return a Layer.`),
           ),
+        );
+        const buildError = (cause: unknown) =>
+          loadError(`Failed to construct certificate authority ${id}.`, cause);
+        const context = yield* Layer.buildWithScope(layer.pipe(Layer.provide(layerDependencies)), scope).pipe(
+          mapFailures(buildError),
+          Effect.catchCauseIf(
+            (cause) => Cause.hasDies(cause) && !Cause.hasFails(cause) && !Cause.hasInterrupts(cause),
+            (cause) => Effect.fail(buildError(cause)),
+          ),
+        );
+        const authority = Context.getOption(context, CertificateAuthority);
+        if (Option.isNone(authority) || authority.value.id !== id) {
+          return yield* Effect.fail(loadError(`Certificate authority factory did not provide ${id}.`));
+        }
+        return authority.value;
+      });
+      const acquire: CertificateAuthorityResolverShape["resolve"] = Result.match(selected, {
+        onFailure: Effect.fail,
+        onSuccess: loadAuthority,
       });
       const cached = yield* Effect.cached(acquire);
       return CertificateAuthorityResolver.of({
@@ -152,43 +208,14 @@ export class CertificateAuthorityResolver extends Context.Service<
   );
 }
 
-const isModuleRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null;
+const isCertificateAuthorityFactory = (value: unknown): value is CertificateAuthorityContribution =>
+  Predicate.isObject(value) && "make" in value && typeof value.make === "function";
 
-const isCertificateAuthorityLayer = (value: unknown): value is CertificateAuthorityContributionLayer =>
-  Layer.isLayer(value);
-
-const loadContributionLayer = (
-  candidate: GraphCertificateAuthorityCandidate,
-): Effect.Effect<CertificateAuthorityContributionLayer, PluginLoadError> => {
-  const acquisition = candidate.acquisition;
-  if (acquisition.kind === "layer") return Effect.succeed(acquisition.layer);
-  if (acquisition.kind === "service") {
-    return Effect.succeed(Layer.succeed(CertificateAuthority, acquisition.service));
-  }
-  return Effect.tryPromise({
-    try: () => importAuthorModule(acquisition.module),
-    catch: (cause) =>
-      new PluginLoadError({
-        message: `Failed to import certificate authority ${candidate.id} from ${acquisition.module}.`,
-        pluginName: candidate.pluginName,
-        cause,
-        remediation: `Repair plugin ${candidate.pluginName} so certificate authority ${candidate.id} loads from ${acquisition.module}.`,
-      }),
-  }).pipe(
-    Effect.flatMap((loaded) => {
-      const candidateLayer = isModuleRecord(loaded)
-        ? (loaded.ca ?? loaded.default ?? loaded.layer)
-        : undefined;
-      return isCertificateAuthorityLayer(candidateLayer)
-        ? Effect.succeed(candidateLayer)
-        : Effect.fail(
-            new PluginLoadError({
-              message: `Certificate authority module ${acquisition.module} does not export a ca Layer.`,
-              pluginName: candidate.pluginName,
-              remediation: `Export a ca Layer from ${acquisition.module} in plugin ${candidate.pluginName}.`,
-            }),
-          );
-    }),
-  );
+const loadFactoryExport = async (
+  acquisition: Exclude<GraphCertificateAuthorityCandidate["acquisition"], { readonly kind: "service" }>,
+): Promise<unknown> => {
+  if (acquisition.kind === "contribution") return acquisition.contribution;
+  const loaded = await importAuthorModule(acquisition.module);
+  if (isCertificateAuthorityFactory(loaded)) return loaded;
+  return Predicate.isObject(loaded) ? (loaded.certificateAuthority ?? loaded.default) : undefined;
 };

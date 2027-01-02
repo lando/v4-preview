@@ -448,14 +448,21 @@ That key is `contributes.renderers`. Core still owns plain, JSON, and verbose fa
 ## Certificate authority plugins
 
 `@lando/ca-mkcert` is the bundled example. Declare yours under
-`contributes.certificateAuthorities` and implement the five members of
-`CertificateAuthority` from `@lando/sdk/services`:
+`contributes.certificateAuthorities`. From the module named in the manifest,
+export `certificateAuthority` as a `{ make(ctx) }` factory. Return a layer that provides
+`CertificateAuthority` from `@lando/sdk/services`. If you provide a
+`LandoPluginModule` descriptor, put the same factory in its `certificateAuthorities`
+map under the declared authority id. Lando calls the factory only when it
+needs the selected authority and passes the plugin's scoped `LandoPluginContext`.
+
+Implement these `CertificateAuthority` members:
 
 | Member | What it does |
 | --- | --- |
 | `id` | The id from your manifest. |
 | `setup(options)` | Installs what you need, creates your root, and trusts it on the host. After it succeeds, `root` must work. Honor `skipTrustInstall` by writing to no trust store. Return `{ trustStores }`: one `TrustStoreChange` row per host trust store you manage, with its `state` after setup and `changed` when this run added your root. `lando setup` prints the rows and turns every store that still doesn't trust your root into a warning; setup fails only when you return a `CaError`. |
 | `trustStores` | Yields the same rows as `TrustStoreStatus`, without `changed`. Read only: inspect, never install or prompt. Report a store you can't inspect as `unknown` instead of failing; fail with a `CaError` only when you have no root. `lando doctor` warns about every row that isn't `trusted`. Return an empty list if you manage no stores. |
+| [`refreshTrust`](https://github.com/lando/v4-preview/blob/main/sdk/src/services/certificate-authority.ts) (optional) | Runs on every start that serves local HTTPS with a system-trusted root, so keep it quick and interruptible until it writes, and never re-add a certificate the user removed. |
 | `root` | Yields `{ certificate, trusted }`: the PEM of the root that signs your leaves, and whether the host's system trust store already contains it. Keep it cheap, because every HTTPS start reads it. Fail with a `CaError` and a remediation when setup hasn't run or there is no root yet. |
 | `issueCert(spec)` | Issues a leaf for `spec.cn` and `spec.sans` and returns PEM values: `{ certificate, privateKey, root: { certificate } }`, with `privateKey` wrapped in `Redacted`. |
 

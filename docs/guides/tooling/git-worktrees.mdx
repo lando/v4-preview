@@ -11,7 +11,7 @@ One command adds a `git worktree` so you can run a feature branch alongside your
 
 **Run only code you trust in a linked worktree.** Linked worktrees share the main checkout's Git repository, including its configuration and hooks. A container with write access to those files can change what Git does when you later run it in the main checkout.
 
-Use a standalone clone if you need separate Git metadata. Neither a worktree nor a clone is a security sandbox.
+Use a standalone clone if you need separate Git metadata. Each clone has its own stash list. In linked worktrees, adding a stash from any checkout renumbers the entries for all of them. Check the contents before dropping a stash, even if you copied its position a moment ago. Neither a worktree nor a clone is a security sandbox.
 
 You need Lando 4 with a ready provider and Git on your `PATH`. The default provider is `lando` (managed Podman).
 
@@ -175,6 +175,8 @@ For `--seed-data`, keep the main app running, then run this from `shop`:
 lando worktree:create feature --seed-data --start
 ```
 
+If a source database is stopped, Lando leaves the worktree [staged](#retry-an-interrupted-create) before building the target. Run `lando start` in the main checkout and repeat the same `worktree:create` command. Lando checks the databases again after the build, before writing data.
+
 Lando fills the worktree's fresh data stores before anything else in the worktree writes to them. Both apps must use the same provider. Lando copies a running database with a logical dump, the way [`db:seed --from-path`](./db-import-export.mdx#seed-a-fresh-database) does. The database families must match: MySQL can't seed MariaDB, for example. SQL Server and SQLite don't support `--seed-data`.
 
 Lando copies other data volumes directly. It stops the main checkout's services that use those volumes, such as Redis, until it finishes copying them, then restarts the services it stopped. Nothing lands in either checkout, and credentials never hit the command line.
@@ -210,7 +212,7 @@ Both `shop-index-a` and `shop-index-b` should show as `active`. They start with 
 
 If the checkpoint is [pending removal](./app-checkpoints.mdx#remove-old-checkpoints) or Lando can't read its removal record, `--from-checkpoint` stops before creating the checkout. Choose another checkpoint. Creating a worktree never finishes an interrupted removal.
 
-If the checkpoint refers to a native volume snapshot, seed the worktree on the same provider and container engine that recorded it.
+If the checkpoint refers to a native volume snapshot, seed the worktree on the same provider and container engine that recorded it. On Podman, Lando checks the engine's [storage marker](../setup/provider-selection.mdx#keep-the-podman-storage-marker) right before it seeds, so a renamed host or another socket path to the same store works. A snapshot with no engine on record, or one saved before Lando used the marker, is refused even on the engine that holds it. Take a new checkpoint in the main app and seed from that.
 
 A checkpoint holds the database's files, not a dump. For a server database, the worktree's service must be the same kind of database and use the exact image the checkpoint was taken on. The checkpoint must record the server version that actually ran. A different patch release of the image is refused. Where the service type ties its data to a version series, that has to match too.
 
@@ -330,7 +332,9 @@ Each flag removes one more thing:
 
 With `--format=json`, check `result.outcome` for the app and `result.removedGitWorktree` for the folder. If you never started the app, the outcome can be `unchanged` even when Git removed the folder. `dataVolumesRemoved` tells you whether Lando removed at least one data volume, and `snapshotsRemoved` counts the snapshots it deleted. Check `skipped` for resources Lando left in place and why.
 
-`--force` doesn't answer the confirmation prompt. Only `--yes` does. It doesn't get past the other refusals either. A worktree you locked with `git worktree lock`, one whose Git record is stale with no removal folder to restore, and one that contains another worktree are refused with or without `--force`. Unlock, repair, or move them with Git first. If an interrupted removal left the checkout in its hidden removal folder and Git still lists the worktree, retrying `worktree:destroy --remove-git-worktree` restores the folder before confirmation and continues; otherwise the error names the folder holding the files. The name is the one you gave `worktree:create`, the app name, or the worktree's exact path. A partial name never matches.
+`--force` doesn't answer the confirmation prompt. Only `--yes` does. It doesn't get past the other refusals either. A worktree you locked with `git worktree lock`, one whose Git record is stale with no removal folder to restore, and one that contains another worktree are refused with or without `--force`. Unlock, repair, or move them with Git first. The name is the one you gave `worktree:create`, the app name, or the worktree's exact path. A partial name never matches.
+
+If removal stops while the checkout is in a hidden folder and Git still lists it, repeat the same command. Lando restores the checkout before confirmation and checks your files again. Even if the checkout reached the temporary folder also used during creation, Lando can restore it when its removal record still matches the original folder and Git registration. If the destination is occupied or the record no longer matches, keep both folders and inspect `git worktree list --porcelain` before moving anything. Use the exact checkout path if the name no longer matches.
 
 `worktree:destroy` never works on the main checkout, with or without `--force`. To tear down the main app, run `lando destroy` in it. It also won't remove the folder you're standing in, which is why you run it from another checkout.
 
@@ -406,7 +410,7 @@ Lando keeps the newest image it built for each service for up to seven days. For
     </Step>
   </Scenario>
 
-  <Scenario id="worktree-workspace-host-proxy" render={false} reason="The workspace commands do not exist yet; the managed override already plans no host-proxy and says why">
+  <Scenario id="worktree-workspace-host-proxy" render={false} reason="The workspace override disables the host proxy and reports why. The companion workspace-export-patch case checks the saved patch against the receipt and verifies that a second export leaves it intact.">
     <Step name="scaffold">
       <UseFixture name="shop-workspace" />
     </Step>

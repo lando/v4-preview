@@ -1,10 +1,13 @@
 import type { AppPlan } from "@lando/sdk/schema";
-import { RouterService } from "@lando/sdk/services";
+import { RouterService, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
-import { globalCreateProviderId } from "../global-app/placement.ts";
 import { routerBackingServices } from "../global-app/routing.ts";
-import { loadGlobalActivation } from "../global-app/startup-admission.ts";
+import {
+  type VerifyGlobalStorage,
+  loadGlobalActivation,
+  withGlobalActivationStorage,
+} from "../global-app/startup-admission.ts";
 import { prepareDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
 import { includeAvailableDependencies, selectGlobalServices } from "./global-common.ts";
 import { requireSelectableGlobalRouter } from "./global-consumer-admission.ts";
@@ -18,23 +21,24 @@ const admitExplicit = Effect.fn("GlobalApp.admitExplicit")(function* <E>(
   requested: readonly string[] | undefined,
   select: (plan: AppPlan) => Effect.Effect<readonly string[], E>,
 ) {
-  const activation = yield* loadGlobalActivation(requested);
-  const { loaded } = activation;
   const router = yield* RouterService;
-  const selectedIds = yield* select(loaded.plan);
-  const available = Object.values(loaded.plan.services);
-  const backing = routerBackingServices(loaded.plan, router.id).filter((id) =>
-    available.some((service) => service.name === id),
-  );
-  const close = (ids: ReadonlySet<string>): Set<string> => {
-    const selected = includeAvailableDependencies(ids, available);
-    return routerEnabled(loaded.plan) && loaded.plan.routes.some((route) => selected.has(route.service))
-      ? includeAvailableDependencies([...selected, ...backing], available)
-      : selected;
-  };
-  yield* requireSelectableGlobalRouter(loaded.plan, close(new Set(selectedIds)));
-
-  return { ...activation, router, selectedIds, close, available };
+  const admitPlan = Effect.fnUntraced(function* (plan: AppPlan) {
+    const selectedIds = yield* select(plan);
+    const available = Object.values(plan.services);
+    const backing = routerBackingServices(plan, router.id).filter((id) =>
+      available.some((service) => service.name === id),
+    );
+    const close = (ids: ReadonlySet<string>): Set<string> => {
+      const selected = includeAvailableDependencies(ids, available);
+      return routerEnabled(plan) && plan.routes.some((route) => selected.has(route.service))
+        ? includeAvailableDependencies([...selected, ...backing], available)
+        : selected;
+    };
+    yield* requireSelectableGlobalRouter(plan, close(new Set(selectedIds)));
+    return { selectedIds, close, available };
+  });
+  const activation = yield* loadGlobalActivation(requested, (plan) => admitPlan(plan).pipe(Effect.as(true)));
+  return { ...activation, router, ...(yield* admitPlan(activation.loaded.plan)) };
 });
 
 export const admitGlobalStart = Effect.fn("GlobalApp.admitStart")(function* (
@@ -42,7 +46,6 @@ export const admitGlobalStart = Effect.fn("GlobalApp.admitStart")(function* (
     | { readonly operation: "start"; readonly services?: readonly string[] }
     | { readonly operation: "restart" },
 ) {
-  if (options.operation === "restart") yield* globalCreateProviderId();
   const requested = options.operation === "start" ? options.services : undefined;
   const { loaded, router, selectProvider, verifyAdmission, selectedIds, close, available } =
     yield* admitExplicit(requested, (plan) =>
@@ -54,9 +57,6 @@ export const admitGlobalStart = Effect.fn("GlobalApp.admitStart")(function* (
       }).pipe(Effect.map((services) => services.map((service) => String(service.name)))),
     );
   const selectedProvider = yield* selectProvider;
-  // Resolve the regenerated plan before halt, including any newly enabled debugger consumer.
-  const preparedOverlays =
-    options.operation === "restart" ? yield* prepareDebuggerOverlay(loaded.plan) : undefined;
   const prepare = Effect.gen(function* () {
     yield* verifyAdmission;
     const retained = requested?.length
@@ -75,7 +75,17 @@ export const admitGlobalStart = Effect.fn("GlobalApp.admitStart")(function* (
 
     return { provider, replacement, prior, strictPlan, services, retained };
   });
-  return { [admitted]: true as const, loaded, router, preparedOverlays, verifyAdmission, prepare };
+  const activate = <A, E, R>(body: (verifyStorage: VerifyGlobalStorage) => Effect.Effect<A, E, R>) =>
+    verifyAdmission.pipe(
+      Effect.andThen(
+        withGlobalActivationStorage(
+          loaded.plan,
+          { provider: selectedProvider, intent: selectedIds.length > 0 ? "activate" : "observe" },
+          body,
+        ),
+      ),
+    );
+  return { [admitted]: true as const, loaded, router, verifyAdmission, prepare, activate };
 });
 
 export type AdmittedGlobalStart = Effect.Success<ReturnType<typeof admitGlobalStart>>;
@@ -86,10 +96,10 @@ export const admitGlobalRebuild = Effect.fn("GlobalApp.admitRebuild")(function* 
     (plan) => Effect.succeed(Object.keys(plan.services)),
   );
   // Empty rebuilds with no prior realization only withdraw routes.
-  const prepare = Effect.gen(function* () {
+  const prepare = Effect.fnUntraced(function* (provider: RuntimeProviderShape) {
     const preparedOverlays = yield* prepareDebuggerOverlay(loaded.plan);
-    const replacement = yield* prepareGlobalReplacement(loaded.plan, yield* selectProvider, "rebuild");
+    const replacement = yield* prepareGlobalReplacement(loaded.plan, provider, "rebuild");
     return { ...replacement, preparedOverlays };
   });
-  return { loaded, router, services: available, verifyAdmission, prepare };
+  return { loaded, router, services: available, verifyAdmission, selectProvider, prepare };
 });

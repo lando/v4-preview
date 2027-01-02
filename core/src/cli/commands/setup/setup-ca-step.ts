@@ -7,6 +7,11 @@
  * authority still issues certificates.
  */
 
+import {
+  publishTrustStoreChanges,
+  trustStoreDisplayText,
+  trustStoreSentence,
+} from "@lando/engine/http/local-ca-trust";
 import { CertificateAuthorityResolver } from "@lando/engine/plugins/certificate-authority-resolver";
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import { MessageInfoEvent } from "@lando/sdk/events";
@@ -30,36 +35,30 @@ export interface CaSetupHostChanges {
 
 const SKIP_CA_TRUST_EVIDENCE = "Certificate authority trust installation skipped by --skip-install-ca.";
 
-const sentence = (text: string): string => (/[.!?]$/u.test(text) ? text : `${text}.`);
-
 type TrustWarning = Extract<LandoCommandWarning, { code: "LANDO_CA_TRUST_INCOMPLETE" }>;
 
-/** One warning per store a trust-installing run left without the local CA. */
-const trustIncompleteWarning = (store: TrustStoreChange): TrustWarning => {
-  const where = store.location === undefined ? "" : ` at ${store.location}`;
-  const why = store.detail === undefined ? "" : `: ${store.detail}`;
-  return {
-    code: "LANDO_CA_TRUST_INCOMPLETE",
-    message: sentence(`${store.name}${where} does not trust the local CA${why}`),
-    ...(store.remediation === undefined ? {} : { remediation: store.remediation }),
-    context: {
-      store: store.id,
-      ...(store.location === undefined
-        ? {}
-        : ({ location: store.location } satisfies Partial<TrustWarning["context"]>)),
-      state: store.state,
-      ...(store.reason === undefined
-        ? {}
-        : ({ reason: store.reason } satisfies Partial<TrustWarning["context"]>)),
-    },
-  };
-};
+/** One warning per store a trust-installing run did not confirm as trusted. */
+const trustIncompleteWarning = (store: TrustStoreChange): TrustWarning => ({
+  code: "LANDO_CA_TRUST_INCOMPLETE",
+  message: trustStoreSentence(store),
+  ...(store.remediation === undefined ? {} : { remediation: store.remediation }),
+  context: {
+    store: store.id,
+    ...(store.location === undefined
+      ? {}
+      : ({ location: store.location } satisfies Partial<TrustWarning["context"]>)),
+    state: store.state,
+    ...(store.reason === undefined
+      ? {}
+      : ({ reason: store.reason } satisfies Partial<TrustWarning["context"]>)),
+  },
+});
 
 const trustSummary = (stores: ReadonlyArray<TrustStoreChange>): string =>
   stores
     .map(
       ({ name, location, state, changed }) =>
-        `${name}${location === undefined ? "" : ` (${location})`}: ${state}${changed ? ", updated" : ""}.`,
+        `${trustStoreDisplayText(name)}${location === undefined ? "" : ` (${trustStoreDisplayText(location)})`}: ${state}${changed ? ", updated" : ""}.`,
     )
     .join(" ");
 
@@ -151,11 +150,7 @@ export const runCaSetupStep = Effect.fn("SetupCommand.runCaSetupStep")(function*
       ...(skipTrustInstall ? { skipTrustInstall: true } : {}),
     })
     .pipe(Effect.tapError((cause) => recorder.recordFailure("ca", cause)));
-  for (const { name, location, detail } of trustStores.filter(({ changed }) => changed)) {
-    const where = location === undefined ? "" : ` (${location})`;
-    const body = `Trusted the local CA in ${name}${where}.${detail === undefined ? "" : ` ${detail}`}`;
-    yield* narrate(MessageInfoEvent.make({ body, timestamp: yield* DateTime.now }));
-  }
+  if (Option.isSome(events)) yield* publishTrustStoreChanges(trustStores, events.value);
   // Skipping trust installation leaves stores untrusted on purpose; only an installing run warns.
   const warnings = skipTrustInstall
     ? []

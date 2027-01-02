@@ -325,7 +325,7 @@ export const migrateDatabase = Effect.fn("AppActivation.migrateDatabase")(functi
         }
       : {
           occupant: { kind: "none", proven: context.proven.get(upgrade.service) },
-          adoptionReceipts: (locator) => planAdoptionReceipts(volumePlan, store, locator, provider.id),
+          adoptionReceipts: (locator) => planAdoptionReceipts(volumePlan, store, locator, provider),
         }),
   });
   if (proof.kind !== "quiet") return yield* quietVolumeError(plan.name, upgrade, proof);

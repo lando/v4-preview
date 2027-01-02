@@ -32,7 +32,7 @@ export const isolatedNameOverridden = (path: AbsolutePath) =>
 type WorktreeStartMode = "start" | "check";
 
 /** Worktree activation consumes profiles before handing a create request to the provider. */
-const selectWorktreeStart = Effect.fnUntraced(function* (
+export const selectWorktreeStart = Effect.fnUntraced(function* (
   root: AbsolutePath,
   profiles: readonly string[],
   mode: WorktreeStartMode = "start",
@@ -43,7 +43,7 @@ const selectWorktreeStart = Effect.fnUntraced(function* (
   return { preview, selected, mode };
 });
 
-const planWorktreeStart = Effect.fnUntraced(function* ({
+export const planWorktreeStart = Effect.fnUntraced(function* ({
   preview,
   selected,
   mode,

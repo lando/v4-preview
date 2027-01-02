@@ -1,15 +1,14 @@
 import type { Stats } from "node:fs";
-import { chmod, mkdir, open, readFile, readdir, rename, rm, stat } from "node:fs/promises";
+import { chmod, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
 import { errnoCode } from "@lando/sdk/errno";
 import { ContainerPlanError } from "./container-plan-error.ts";
 
-/** The filesystem operations publication and pruning use; tests inject interleavings and host quirks. */
+/** The filesystem operations publication uses; tests inject interleavings and host quirks. */
 export interface PrivateCopyFs {
   readonly stat: (path: string) => Promise<Pick<Stats, "mode" | "isFile">>;
   readonly readFile: (path: string) => Promise<Uint8Array>;
-  readonly readdir: (path: string) => Promise<readonly string[]>;
   /** Create `path` exclusively, write `contents`, fsync, and close. */
   readonly writeSynced: (path: string, contents: Uint8Array) => Promise<void>;
   readonly mkdir: (
@@ -27,7 +26,6 @@ export interface PrivateCopyFs {
 export const nodePrivateCopyFs: PrivateCopyFs = {
   stat,
   readFile,
-  readdir,
   writeSynced: async (path, contents) => {
     const handle = await open(path, "wx", 0o600);
     try {
@@ -147,28 +145,5 @@ export const publishPrivateCopy = async (
   } catch (cause) {
     if (cause instanceof PrivateCopyPublicationError) throw cause;
     throw new PrivateCopyPublicationError(errnoCode(cause));
-  }
-};
-
-/**
- * Best-effort removal of superseded copies and stale staging entries in one container's directory.
- * Any failure is ignored: leftovers are cleaned up on the next start of that service or at destroy.
- */
-export const pruneContainerPrivateCopies = async (
-  directory: string,
-  keepKeys: ReadonlySet<string>,
-  fs: Pick<PrivateCopyFs, "readdir" | "chmod" | "rm"> = nodePrivateCopyFs,
-): Promise<void> => {
-  const entries = await fs.readdir(directory).catch(() => undefined);
-  if (entries === undefined) return;
-  for (const name of entries) {
-    if (keepKeys.has(name)) continue;
-    const target = join(directory, name);
-    await fs.rm(target, { recursive: true, force: true }).catch(async (cause) => {
-      if (process.platform !== "win32" || (errnoCode(cause) !== "EPERM" && errnoCode(cause) !== "EACCES"))
-        return;
-      await fs.chmod(target, 0o600).catch(() => undefined);
-      await fs.rm(target, { recursive: true, force: true }).catch(() => undefined);
-    });
   }
 };

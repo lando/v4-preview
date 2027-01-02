@@ -85,7 +85,7 @@ export const installNssCertutil = (
     owner: "@lando/ca-mkcert",
     stage: "ca",
     summary: `Install ${name} for browser certificate trust`,
-    reason: "A browser certificate database exists, but NSS's certutil is not on PATH.",
+    reason: "A browser certificate database needs a trust update, but NSS's certutil is not on PATH.",
     consent: "standard",
     persistent: true,
     requirement: "recommended",

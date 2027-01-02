@@ -9,3 +9,7 @@ export const starterFiles = (template: string) => {
     return Buffer.from(encoded, "base64").toString("utf8");
   };
 };
+
+/** Direct init uses the recipe renderer. Preserve its placeholder and snapshot digest. */
+export const starterPackageJson = (template: "mean" | "node-postgres"): string =>
+  starterFiles(template)("package.json.tmpl").replace("{{ json(instance) }}", '"{{ app.name }}"');

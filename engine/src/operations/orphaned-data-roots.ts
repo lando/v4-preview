@@ -1,6 +1,7 @@
 import { isAbsolute as isAbsolutePath, relative, resolve, sep } from "node:path";
 import { dataRootStateOf, isLocalEngineEndpoint } from "@lando/container-runtime/data-root-state";
 import { sha256Hex } from "@lando/sdk/digest";
+import { readCurrentEngine } from "@lando/sdk/engine-placement";
 import {
   type DataRootResourceRemoval,
   EngineIdentity,
@@ -231,7 +232,8 @@ export const scanOrphanedDataRoots = Effect.fn("OrphanedDataRoots.scan")(functio
       continue;
     }
     const runtime = selected.success;
-    const endpoint = runtime.engineIdentity?.endpoint;
+    const engine = yield* readCurrentEngine(runtime);
+    const endpoint = engine?.endpoint;
     if (runtime.capabilities.dataRootResources !== true) {
       scans.push({
         provider,
@@ -241,7 +243,7 @@ export const scanOrphanedDataRoots = Effect.fn("OrphanedDataRoots.scan")(functio
       });
       continue;
     }
-    if (runtime.engineIdentity === undefined || !isLocalEngineEndpoint(runtime.engineIdentity.endpoint)) {
+    if (engine === undefined || !isLocalEngineEndpoint(engine.endpoint)) {
       scans.push({
         provider,
         status: "skipped",
@@ -266,7 +268,7 @@ export const scanOrphanedDataRoots = Effect.fn("OrphanedDataRoots.scan")(functio
         { list },
         {
           ownDataRoot: paths.roots.userDataRoot,
-          endpoint: runtime.engineIdentity.endpoint,
+          endpoint: engine.endpoint,
           platform: paths.platform,
         },
       ),
@@ -275,13 +277,13 @@ export const scanOrphanedDataRoots = Effect.fn("OrphanedDataRoots.scan")(functio
       scans.push({
         provider,
         status: "failed",
-        endpoint: runtime.engineIdentity.endpoint,
+        endpoint: engine.endpoint,
         errorTag: groups.failure._tag,
         message: groups.failure.message,
       });
       continue;
     }
-    scans.push({ provider, status: "scanned", endpoint: runtime.engineIdentity.endpoint });
+    scans.push({ provider, status: "scanned", endpoint: engine.endpoint });
     for (const group of groups.success) {
       const containers = group.resources
         .filter((resource) => resource.kind === "container")
@@ -299,7 +301,7 @@ export const scanOrphanedDataRoots = Effect.fn("OrphanedDataRoots.scan")(functio
       const evidence = {
         dataRoot: group.dataRoot,
         provider,
-        engine: runtime.engineIdentity,
+        engine,
         containers,
         networks,
       };

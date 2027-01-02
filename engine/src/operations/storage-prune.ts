@@ -1,5 +1,7 @@
+import { withTeardownStorage } from "@lando/container-runtime/provider-assembly";
 import type { PruneStorageOptions, StoragePruneResult } from "@lando/sdk/app";
 import { annotateFailureContext } from "@lando/sdk/command-result";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import { planDataId } from "@lando/sdk/schema";
 import { EventService, StateStore } from "@lando/sdk/services";
@@ -16,8 +18,18 @@ import { interruptOnAbort } from "../subsystems/healthcheck/attempt.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import type { StorageOwner } from "./storage-holders.ts";
 import { observePruneTarget } from "./storage-prune-observe.ts";
-import { type PendingSkip, type RemovedContainer, releaseCandidate } from "./storage-prune-recheck.ts";
-import type { Candidate, ListedVolume } from "./storage-prune-target.ts";
+import {
+  type PendingSkip,
+  type RemovedContainer,
+  releaseCandidate,
+  unprovenPruneEngine,
+} from "./storage-prune-recheck.ts";
+import {
+  type Candidate,
+  type ListedVolume,
+  observeStorageEngine,
+  owningEngine,
+} from "./storage-prune-target.ts";
 
 type Removed = StoragePruneResult["removed"][number];
 type Outcome =
@@ -77,7 +89,24 @@ const removeCandidate = Effect.fnUntraced(function* (input: {
   // engine offers a generation-conditional delete, so a native Docker or Podman client that
   // replaces the volume between the last check and the engine's delete can still lose it.
   return yield* withHeldVolumesRemoved({
-    provider,
+    provider: {
+      ...provider,
+      removeVolume: (ref, generation) =>
+        owningEngine(provider).pipe(
+          Effect.flatMap((engine) =>
+            engine === candidate.identity.engine
+              ? provider.removeVolume(ref, generation)
+              : Effect.fail(
+                  new ProviderUnavailableError({
+                    providerId: provider.id,
+                    operation: "removeVolume",
+                    message: "The connected engine no longer matches the storage prune approval.",
+                    remediation: "Reconnect to the original engine and review the prune again.",
+                  }),
+                ),
+          ),
+        ),
+    },
     volumes: [
       { ref: { app: planDataId(plan), store: name, scope }, generation: candidate.identity.generation },
     ],
@@ -137,7 +166,11 @@ const keptRow = (
     case "removed-service":
     case "unheld":
       return approval === undefined
-        ? { ...reported, reason: "unproven", detail: "it is not a volume this Lando created" }
+        ? {
+            ...reported,
+            reason: "unproven",
+            detail: "its creation or storage engine identity was not proven",
+          }
         : { ...reported, reason: "not-approved" };
     default:
       return usage satisfies never;
@@ -155,12 +188,19 @@ const executePrune = Effect.fnUntraced(function* (input: {
   );
   const { plan, provider, rows } = owner;
   const unmatched = input.approved === undefined ? undefined : new Set(input.approved);
+  const engine = rows.some(({ candidate }) => candidate !== undefined)
+    ? yield* observeStorageEngine(provider)
+    : undefined;
   const skipped: PendingSkip[] = [];
   const candidates: Candidate[] = [];
   for (const { candidate, holders, listed } of rows) {
-    if (candidate !== undefined && (unmatched === undefined || unmatched.delete(listed.approval)))
+    if (candidate === undefined || (unmatched !== undefined && !unmatched.delete(listed.approval))) {
+      skipped.push(keptRow(listed, holders));
+    } else if (candidate.identity.engine !== engine?.key) {
+      skipped.push(unprovenPruneEngine(candidate));
+    } else {
       candidates.push(candidate);
-    else skipped.push(keptRow(listed, holders));
+    }
   }
   const removed: Removed[] = [];
   const removedContainers = new Map<string, RemovedContainer>();
@@ -174,16 +214,19 @@ const executePrune = Effect.fnUntraced(function* (input: {
           : 0,
     );
     const stores = candidates.map(({ store }) => store);
-    const outcomes = yield* withPlanVolumeCoordination({
-      plan: { ...plan, services: {}, stores },
-      provider,
-      stateStore: yield* StateStore,
-      ownershipTolerantStores: new Set(stores.map(({ name }) => name)),
-      body: () =>
-        Effect.forEach(candidates, (candidate) =>
-          removeCandidate({ owner, removedContainers, candidate, progress: input.progress }),
-        ),
-    });
+    const outcomes = yield* withTeardownStorage(
+      engine?.proof,
+      withPlanVolumeCoordination({
+        plan: { ...plan, services: {}, stores },
+        provider,
+        stateStore: yield* StateStore,
+        ownershipTolerantStores: new Set(stores.map(({ name }) => name)),
+        body: () =>
+          Effect.forEach(candidates, (candidate) =>
+            removeCandidate({ owner, removedContainers, candidate, progress: input.progress }),
+          ),
+      }),
+    );
     for (const outcome of outcomes) {
       switch (outcome.kind) {
         case "removed":
