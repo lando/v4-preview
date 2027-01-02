@@ -86,7 +86,11 @@ test.each(["unknown", "timed out"] as const)(
               observed = { runtime: "unknown" };
               return {
                 step: "activate",
-                activation: { enforcement: "per-container", trust: "none-required", services: ["app"] },
+                activation: {
+                  trust: "none-required",
+                  services: ["app"],
+                  limits: { provider: "test", applied: true },
+                },
               } as const;
             }),
           evidence: () =>

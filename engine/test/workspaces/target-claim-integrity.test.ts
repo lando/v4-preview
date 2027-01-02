@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
-import { WorkspaceUncertainError } from "@lando/sdk/errors";
+import { StateStoreError, WorkspaceUncertainError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { WORKSPACE_TARGET_VERSION, openWorkspaceTarget } from "../../src/workspaces/state.ts";
 import { fixture } from "./target-fixture.ts";
@@ -15,6 +15,8 @@ test.each([
   ["default", "receipt", { cpus: 1 }],
   ["default", "receipt", { memoryBytes: 2 * GiB }],
   ["default", "retired history", { cpus: 1 }],
+  ["explicit", "both", { cpus: 2, limits: { memoryBytes: 4 * GiB } }],
+  ["default", "both", { cpus: 2, limits: { cpus: 2 }, enforcement: "pending", enforcementReason: undefined }],
   ["default", "enforcement", { enforcement: "advisory", enforcementReason: "provider-unsupported" }],
 ] as const)("target validates the %s grant against changes to %s (%j)", (kind, changed, drift) =>
   Effect.runPromise(
@@ -77,7 +79,8 @@ test.each([
         if (changed === "enforcement") {
           expect((yield* bucket.get)?.workspaces[0]?.claim).toMatchObject({
             ...grant,
-            enforcement: "per-container",
+            enforcement: "advisory",
+            enforcementReason: "not-applied",
           });
         } else {
           const reopened = yield* Effect.result(bucket.get);
@@ -160,5 +163,103 @@ test("a refused remove preserves the original grant of a partial create", () =>
     expect(yield* Effect.result(h.target.status({ workspaceId, scope, origin: h.origin }))).toMatchObject({
       _tag: "Failure",
       failure: { _tag: "StateStoreError", reason: "decode" },
+    });
+  }).pipe(Effect.scoped, Effect.runPromise));
+
+test.each([
+  ["applies the limits", true, { enforcement: "per-container" }],
+  [
+    "can't apply them",
+    false,
+    { enforcement: "advisory", enforcementReason: "provider-unsupported", provider: "docker" },
+  ],
+] as const)("adopting an app that %s records what its own plan says", (_, applied, expected) =>
+  Effect.gen(function* () {
+    let outside = false;
+    const h = yield* fixture({
+      observe: () =>
+        outside
+          ? Effect.succeed({ runtime: "running", limits: { provider: "docker", applied } } as const)
+          : undefined,
+    });
+    const create = { ...h.create("one"), cpus: 1, memoryBytes: 2 * GiB };
+    const { workspaceId, name, scope, machine } = create;
+    yield* h.run(create);
+    yield* h.run({ workspaceId, name, scope, machine, method: "stop", generation: 1, requestId: "stop-one" });
+    outside = true;
+    yield* h.run(h.create("adopt"));
+
+    const bucket = yield* openWorkspaceTarget.pipe(Effect.provide(h.storeContext));
+    const adopted = (yield* bucket.get)?.workspaces.find(({ id }) => id === workspaceId);
+    expect(adopted?.state).toBe("running");
+    expect(adopted?.claim).toEqual({
+      cpus: 1,
+      memoryBytes: 2 * GiB,
+      limits: { cpus: 1, memoryBytes: 2 * GiB },
+      ...expected,
+    });
+  }).pipe(Effect.scoped, Effect.runPromise),
+);
+
+test.each([
+  ["before Lando saw that it had stopped", false],
+  ["after Lando saw that it had stopped", true],
+])("a partial workspace whose app runs again %s records what its own plan says", (_, sawStopped) =>
+  Effect.gen(function* () {
+    let outside = false;
+    const h = yield* fixture({
+      before: ({ entry }) =>
+        entry.step === "destroy"
+          ? Effect.fail(new StateStoreError({ reason: "io", operation: "destroy", remediation: "Retry." }))
+          : Effect.void,
+      observe: () =>
+        outside
+          ? Effect.succeed({ runtime: "running", limits: { provider: "docker", applied: false } } as const)
+          : undefined,
+    });
+    const create = { ...h.create("one"), cpus: 1 };
+    const { workspaceId, name, scope, machine } = create;
+    const subject = { workspaceId, name, scope, machine };
+    yield* h.run(create);
+    yield* h.run({ ...subject, method: "stop", generation: 1, requestId: "stop-one" });
+    yield* Effect.result(h.run({ ...subject, method: "remove", generation: 2, requestId: "remove-one" }));
+    if (sawStopped) yield* h.run(h.create("meanwhile"));
+    outside = true;
+    yield* h.run(h.create("other"));
+
+    const bucket = yield* openWorkspaceTarget.pipe(Effect.provide(h.storeContext));
+    const adopted = (yield* bucket.get)?.workspaces.find(({ id }) => id === workspaceId);
+    expect(adopted).toMatchObject({
+      state: "partial",
+      held: true,
+      claim: { enforcement: "advisory", enforcementReason: "provider-unsupported", provider: "docker" },
+    });
+  }).pipe(Effect.scoped, Effect.runPromise),
+);
+
+test("a row that was stored before limits stays readable", () =>
+  Effect.gen(function* () {
+    const h = yield* fixture();
+    yield* h.run({ ...h.create("one"), cpus: 1 });
+    const bucket = yield* openWorkspaceTarget.pipe(Effect.provide(h.storeContext));
+    const data = yield* bucket.get;
+    yield* Effect.promise(() =>
+      writeFile(
+        bucket.path,
+        JSON.stringify({ version: WORKSPACE_TARGET_VERSION, data }, (key, value) =>
+          key === "claim"
+            ? {
+                cpus: value.cpus,
+                memoryBytes: value.memoryBytes,
+                enforcement: "advisory",
+                enforcementReason: "provider-unsupported",
+              }
+            : value,
+        ),
+      ),
+    );
+    expect((yield* bucket.get)?.workspaces[0]?.claim).toMatchObject({
+      cpus: 1,
+      enforcementReason: "provider-unsupported",
     });
   }).pipe(Effect.scoped, Effect.runPromise));

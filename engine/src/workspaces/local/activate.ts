@@ -25,15 +25,9 @@ import {
   type UserLandofileError,
 } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
-import { withTargetPlan } from "../../landofile/app-resolution.ts";
-import type { StartExecution } from "../../operations/app-activation.ts";
 import { withAppMutationLock } from "../../operations/app-mutation-lock.ts";
 import { PinnedAppRoot } from "../../operations/app-root-identity.ts";
-import {
-  planWorktreeStart,
-  resolveWorktreeStart,
-  selectWorktreeStart,
-} from "../../operations/worktree-profile.ts";
+import { planWorktreeStart, selectWorktreeStart } from "../../operations/worktree-profile.ts";
 import { inWorktreeTarget, pinWorktreeTarget } from "../../operations/worktree-repository.ts";
 import { WORKTREE_ISOLATION_PLAN_KEY, decodeWorktreeIsolation } from "../../planner/worktree-isolation.ts";
 import {
@@ -46,7 +40,7 @@ import {
 import { planExposureGrants } from "../../project-approval/exposure.ts";
 import { makeHostApprovalStore } from "../../project-approval/store.ts";
 import { admitProjectTypeScript } from "../../project-approval/typescript.ts";
-import { prepareProvider } from "../../providers/prepared.ts";
+import { selectPreparedProvider } from "../../providers/prepared.ts";
 import { hostProxyEligibleServices } from "../../subsystems/host-proxy/worker-service-plan.ts";
 import type {
   CompletedStep,
@@ -60,13 +54,12 @@ import { localApprovalMessage } from "../guidance.ts";
 import type { TargetWorkspace } from "../state.ts";
 import { remediationOr } from "./errors.ts";
 import { appPluginsError } from "./git.ts";
-import { applyWorkspaceResourceCeiling, providerSupportsResourceCeilings } from "./resource-ceilings.ts";
+import { limitEvidence } from "./limits.ts";
 
-export type WorktreeStart = NonNullable<Effect.Success<ReturnType<typeof resolveWorktreeStart>>>;
+export type WorktreeStart = NonNullable<Effect.Success<ReturnType<typeof planWorktreeStart>>>;
 
 export type WorkspaceStartApp<R = never> = (
   launch: WorktreeStart,
-  execution?: StartExecution,
 ) => Effect.Effect<void, WorkspaceActivationError, R>;
 
 const rewriteApproval = (
@@ -193,23 +186,16 @@ const requireWorkspaceFolder = Effect.fnUntraced(function* (workspace: TargetWor
 
 const workspacePlanRefusal = (plan: AppPlan, workspace: TargetWorkspace) => {
   const slug = isolationSlug(workspace.name, workspace.id);
-  const markerRemediation = `Undo the change to .lando.local.yml in the workspace folder, then run \`lando workspace:start ${workspace.name}\` again.`;
   const { isolation } = decodeWorktreeIsolation(plan.extensions[WORKTREE_ISOLATION_PLAN_KEY]);
   if (isolation === undefined || isolation.workspace !== workspace.id || isolation.slug !== slug)
     return new LandoCommandError({
       message: "The workspace's .lando.local.yml no longer belongs to this workspace.",
-      remediation: markerRemediation,
+      remediation: `Undo the change to .lando.local.yml in the workspace folder, then run \`lando workspace:start ${workspace.name}\` again.`,
     });
   if (!plan.name.endsWith(`-${slug}`))
     return new LandoCommandError({
       message: "The workspace's Landofile gives the app another name.",
       remediation: `In the workspace folder, undo any change to \`name\` in .lando.local.yml and remove \`name\` from .lando.user.yml or .lando.user.ts, then run \`lando workspace:start ${workspace.name}\` again.`,
-    });
-  if (hostProxyEligibleServices(plan).length > 0)
-    return new LandoCommandError({
-      message:
-        "The workspace's containers would get access to lando on the host, which a workspace does not allow.",
-      remediation: markerRemediation,
     });
   return undefined;
 };
@@ -224,7 +210,15 @@ const planWorkspace = Effect.fnUntraced(function* (
   mode: "start" | "check",
 ) {
   yield* requireWorkspaceFolder(workspace);
-  const launch = yield* resolveWorktreeStart(root, [], mode);
+  const selection = yield* selectWorktreeStart(root, [], mode);
+  if (mode === "start" && Object.keys(selection.selected.services).length > 0) {
+    yield* requireWorkspaceFolder(workspace);
+    const refusal = workspacePlanRefusal(selection.preview.plan, workspace);
+    if (refusal !== undefined) return yield* refusal;
+    // An idle runtime can only predict whether it can limit containers. Launch it before the plan that counts.
+    yield* selectPreparedProvider(selection.preview.plan);
+  }
+  const launch = yield* planWorktreeStart(selection);
   yield* requireWorkspaceFolder(workspace);
   if (launch === undefined) return yield* new LandoCommandError(noServices(workspace.name));
   const refusal = workspacePlanRefusal(launch.target.plan, workspace);
@@ -272,6 +266,15 @@ export const activateEvidence = Effect.fnUntraced(
   Effect.orElseSucceed(() => ({ outcome: "unknown" }) as const),
 );
 
+/** Starting can plan again, so the applied plan says what the containers got. */
+const activatedLimits = Effect.fnUntraced(function* (root: AbsolutePath, planned: AppPlan) {
+  const registry = yield* RuntimeProviderRegistry;
+  const applied = yield* registry
+    .resolveAppliedPlan(root, undefined, "exact")
+    .pipe(Effect.orElseSucceed(() => undefined));
+  return limitEvidence(applied ?? planned);
+});
+
 export const performActivate = Effect.fnUntraced(function* <R>(
   command: StepCommand<"activate">,
   start: WorkspaceStartApp<R>,
@@ -281,63 +284,19 @@ export const performActivate = Effect.fnUntraced(function* <R>(
   const projectRoot = AbsolutePath.make(workspace.repository.root);
   const steps = Effect.gen(function* () {
     yield* admitTypeScriptLayers(root);
-    yield* requireWorkspaceFolder(workspace);
-    const selection = yield* selectWorktreeStart(root, [], "start");
-    yield* requireWorkspaceFolder(workspace);
-    if (Object.keys(selection.selected.services).length === 0)
-      return yield* new LandoCommandError(noServices(workspace.name));
-    const previewRefusal = workspacePlanRefusal(selection.preview.plan, workspace);
-    if (previewRefusal !== undefined) return yield* previewRefusal;
-
-    // Launch any idle runtime before observing live cgroup support and planning for create.
-    const registry = yield* RuntimeProviderRegistry;
-    const initialProvider = yield* registry.select(selection.preview.plan);
-    yield* prepareProvider(initialProvider);
-    const liveProvider = yield* registry.select(selection.preview.plan.provider);
-
-    const planned = yield* planWorktreeStart(selection);
-    yield* requireWorkspaceFolder(workspace);
-    if (planned === undefined) return yield* new LandoCommandError(noServices(workspace.name));
-    const refusal = workspacePlanRefusal(planned.target.plan, workspace);
-    if (refusal !== undefined) return yield* refusal;
-
-    const finalProvider =
-      planned.target.plan.provider === selection.preview.plan.provider
-        ? liveProvider
-        : yield* Effect.gen(function* () {
-            const switched = yield* registry.select(planned.target.plan.provider);
-            yield* prepareProvider(switched);
-            return yield* registry.select(planned.target.plan.provider);
-          });
-    const enforced = providerSupportsResourceCeilings(finalProvider.capabilities);
-    const ceiling = { cpus: workspace.claim.cpus, memoryBytes: workspace.claim.memoryBytes };
-    const launch = enforced
-      ? {
-          ...planned,
-          target: withTargetPlan(planned.target, applyWorkspaceResourceCeiling(planned.target.plan, ceiling)),
-        }
-      : planned;
-    yield* start(
-      launch,
-      enforced ? { transformPlan: (plan) => applyWorkspaceResourceCeiling(plan, ceiling) } : undefined,
-    );
+    const launch = yield* planWorkspace(root, workspace, "start");
+    yield* start(launch);
     const trust = yield* activatedTrust(root, launch.target.plan);
+    const limits = yield* activatedLimits(root, launch.target.plan);
     const services =
       launch.services ?? Object.values(launch.target.plan.services).map(({ name }) => String(name));
     return {
       step: "activate",
-      activation: enforced
-        ? {
-            enforcement: "per-container",
-            trust,
-            services,
-          }
-        : {
-            enforcement: "advisory",
-            enforcementReason: "provider-unsupported",
-            trust,
-            services,
-          },
+      activation: {
+        trust,
+        services,
+        ...(limits === undefined ? {} : { limits }),
+      },
     } satisfies CompletedStep;
   });
   return yield* pinWorktreeTarget(projectRoot, root).pipe(

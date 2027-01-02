@@ -89,7 +89,7 @@ const checkpoint = (intent: WorkspaceIntent): WorkspaceReceipt => ({
   ...settled(intent, {
     state: "partial",
     branch: intent.name,
-    claim: { cpus: 1, memoryBytes: 256 * 1024 * 1024, enforcement: "per-container" },
+    claim: { cpus: 1, memoryBytes: 256 * 1024 * 1024, enforcement: "pending" },
   }),
   delivery: "unfinished",
   next: [

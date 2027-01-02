@@ -119,8 +119,8 @@ test("create returns directory and routes, ignores the local override, and leave
     expect(workspace.services).toEqual(["web", "database"]);
     expect(workspace.claim).toMatchObject({
       ...smallClaim,
-      enforcement: "advisory",
-      enforcementReason: "provider-unsupported",
+      limits: smallClaim,
+      enforcement: "per-container",
     });
     expect(workspace.routes).toEqual([
       expect.stringMatching(/^http:\/\/shop--fix-cart-[0-9a-f]{8}\.lndo\.site:38080$/u),

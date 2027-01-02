@@ -1,18 +1,18 @@
+import type { WorkspaceClaim } from "@lando/sdk/schema";
+import { requestedLimits } from "./capacity.ts";
 import type { WorkspaceIntent } from "./intent.ts";
 import { sameScope } from "./selectors.ts";
-import type {
-  RecordedInfo,
-  TargetRequest,
-  TargetState,
-  TargetWorkspace,
-  WorkspaceResources,
-} from "./state.ts";
+import type { RecordedInfo, TargetRequest, TargetState, TargetWorkspace } from "./state.ts";
 
 type Create = Extract<WorkspaceIntent, { method: "create" }>;
 const accepted = ({ result }: TargetRequest) => result.state !== "settled" || result.verdict !== "refused";
-const matchesExplicitResources = (create: Create, claim: WorkspaceResources) =>
+const sameLimits = (left: WorkspaceClaim["limits"], right: WorkspaceClaim["limits"]) =>
+  left?.cpus === right?.cpus && left?.memoryBytes === right?.memoryBytes;
+/** A claim without limits can predate them. */
+const matchesExplicitResources = (create: Create, claim: WorkspaceClaim) =>
   (create.cpus === undefined || create.cpus === claim.cpus) &&
-  (create.memoryBytes === undefined || create.memoryBytes === claim.memoryBytes);
+  (create.memoryBytes === undefined || create.memoryBytes === claim.memoryBytes) &&
+  (claim.limits === undefined || sameLimits(claim.limits, requestedLimits(create)));
 const belongsTo = (info: RecordedInfo, create: Create) =>
   info.workspaceId === create.workspaceId &&
   info.name === create.name &&
@@ -59,7 +59,7 @@ export const consistentTargetIdentity = (
       return false;
     }
   }
-  const retiredGrants = new Map<string, WorkspaceResources>();
+  const retiredGrants = new Map<string, WorkspaceClaim>();
   for (const request of state.requests) {
     const { intent, result } = request;
     const id = intent.workspaceId;
@@ -97,7 +97,9 @@ export const consistentTargetIdentity = (
       if (
         !matchesExplicitResources(create, claim) ||
         (admitted !== undefined &&
-          (admitted.cpus !== claim.cpus || admitted.memoryBytes !== claim.memoryBytes))
+          (admitted.cpus !== claim.cpus ||
+            admitted.memoryBytes !== claim.memoryBytes ||
+            !sameLimits(admitted.limits, claim.limits)))
       ) {
         return false;
       }

@@ -277,58 +277,6 @@ describe("workspace human rendering", () => {
     ).not.toContain("Checked");
   });
 
-  test("status renders Resources row with enforcement mode for active claims", () => {
-    const GiB = 1024 ** 3;
-    const enforced = status({
-      workspace: {
-        state: "running",
-        claim: { cpus: 2, memoryBytes: 4 * GiB, enforcement: "per-container" },
-      },
-    });
-    expect(renderPlainWorkspaceStatusResult(enforced)).toContain(
-      "  Resources 2 CPUs, 4 GiB (per-container limits)",
-    );
-    expect(stripAnsi(formatRailDocument(buildWorkspaceStatusDocument(enforced), { columns: 80 }))).toContain(
-      "2 CPUs, 4 GiB (per-container limits)",
-    );
-
-    const unsupported = status({
-      workspace: {
-        state: "running",
-        claim: {
-          cpus: 1,
-          memoryBytes: 512 * 1024 ** 2,
-          enforcement: "advisory",
-          enforcementReason: "provider-unsupported",
-        },
-      },
-    });
-    expect(renderPlainWorkspaceStatusResult(unsupported)).toContain(
-      "  Resources 1 CPU, 512 MiB (advisory; provider does not enforce container limits)",
-    );
-
-    const advisory = status({
-      workspace: {
-        state: "running",
-        claim: {
-          cpus: 0.5,
-          memoryBytes: 256 * 1024 ** 2,
-          enforcement: "advisory",
-          enforcementReason: "not-applied",
-        },
-      },
-    });
-    expect(renderPlainWorkspaceStatusResult(advisory)).toContain("  Resources 0.5 CPUs, 256 MiB (advisory)");
-
-    const pending = status({
-      workspace: {
-        state: "starting",
-        claim: { cpus: 1, memoryBytes: GiB, enforcement: "pending" },
-      },
-    });
-    expect(renderPlainWorkspaceStatusResult(pending)).toContain("  Resources 1 CPU, 1 GiB (pending)");
-  });
-
   test("an approval-required status names only the start command in a terminal", () => {
     const value = status({
       workspace: { state: "stopped", reason: "approval-required" },
@@ -397,12 +345,13 @@ describe("workspace:create input and rendering", () => {
   test.each([
     ["1", 1],
     ["0.5", 0.5],
+    ["0.01", 0.01],
     ["1.234", 1.234],
   ])("accepts --cpus %s", async (raw, cpus) => {
     expect(await parseCreate({ name: "fix-cart" }, { cpus: raw })).toMatchObject({ cpus });
   });
 
-  test.each(["0", "1.2345", ".5", "1.", "-1", "two", "1e2", "9999999999"])(
+  test.each(["0", "0.009", "1.2345", ".5", "1.", "-1", "two", "1e2", "9999999999"])(
     "refuses --cpus %s with an input error naming the flag",
     async (raw) => {
       const error = await parseFailure({ name: "fix-cart" }, { cpus: raw });
@@ -550,7 +499,12 @@ describe("workspace:create input and rendering", () => {
           budget: { cpus: 4, memoryBytes: 8 * 1024 ** 3 },
           claimed: { cpus: 4, memoryBytes: 8 * 1024 ** 3 },
           reclaimable: { cpus: 2, memoryBytes: 4 * 1024 ** 3 },
-          requested: { cpus: 1, memoryBytes: 2 * 1024 ** 3 },
+          requested: {
+            cpus: 1,
+            memoryBytes: 2 * 1024 ** 3,
+            limits: { cpus: 1 },
+            enforcement: "pending",
+          },
           headroom: {
             detectedCpus: 8,
             detectedMemoryBytes: 16 * 1024 ** 3,
@@ -566,7 +520,7 @@ describe("workspace:create input and rendering", () => {
           budget: { cpus: 2, memoryBytes: 4 * 1024 ** 3 },
           claimed: { cpus: 2, memoryBytes: 4 * 1024 ** 3 },
           reclaimable: { cpus: 0, memoryBytes: 0 },
-          requested: { cpus: 1, memoryBytes: 2 * 1024 ** 3 },
+          requested: { cpus: 1, memoryBytes: 2 * 1024 ** 3, enforcement: "pending" },
         },
         {
           machine: "pressure-host",
@@ -575,7 +529,7 @@ describe("workspace:create input and rendering", () => {
           budget: { cpus: 4, memoryBytes: 8 * 1024 ** 3 },
           claimed: { cpus: 0, memoryBytes: 0 },
           reclaimable: { cpus: 0, memoryBytes: 0 },
-          requested: { cpus: 1, memoryBytes: 2 * 1024 ** 3 },
+          requested: { cpus: 1, memoryBytes: 2 * 1024 ** 3, enforcement: "pending" },
           headroom: { availableMemoryBytes: 512 * 1024 ** 2 },
         },
         {
@@ -600,6 +554,10 @@ describe("workspace:create input and rendering", () => {
     const plain = renderPlainWorkspacePlacementResult(placement);
     expect(plain).toContain("Dry run: nothing was written and no project configuration was read.");
     expect(plain).toContain("fits-after-reconcile");
+    const [first, second] = plain.split("Machine ").slice(1);
+    expect(first).toContain("Limits       1 CPU for each container, once the app starts");
+    expect(first).toContain("Needs        1 CPU and 2 GiB of the workspace budget");
+    expect(second).not.toContain("Limits");
     expect(plain).toContain("Fits after reclaiming expired or stopped workspace claims.");
     expect(plain).toContain("Exceeds the workspace budget (over-budget).");
     expect(plain).toContain("Not enough available host memory (host-pressure).");
@@ -616,7 +574,7 @@ describe("workspace:create input and rendering", () => {
     expect(boxed).toContain("Machine denied-peer");
   });
 
-  test("renders a running workspace with no claim or trust line and names the seed command", () => {
+  test("renders a running workspace with what it reserves and names the seed command", () => {
     const view = {
       receipt: receipt(),
       details: details(),
@@ -630,15 +588,58 @@ describe("workspace:create input and rendering", () => {
       "  App       shop-fix-cart-3f2a9c1e",
       "  Services  appserver, database",
       "  URL       https://shop--fix-cart-3f2a9c1e.lndo.site",
+      "  Reserved  2 CPUs and 4 GiB of the workspace budget",
       "  Database  empty",
       "To copy the project's data, start the project, then run this in the workspace folder:",
       "  lando db:seed --from-path ../../shop",
     ]);
-    expect(plain).not.toContain("Claim");
+    expect(plain).not.toContain("Limits");
     expect(plain).not.toContain("Trust");
     const terminal = stripAnsi(formatRailDocument(buildWorkspaceMutationDocument(view), { columns: 60 }));
     expect(terminal).toMatch(/^│ Database +: empty$/mu);
     expect(terminal).toMatch(/^│ lando db:seed --from-path \.\.\/\.\.\/shop$/mu);
+  });
+
+  const reserved = { cpus: 1, memoryBytes: 512 * 1024 ** 2 };
+  const unsupported = {
+    ...reserved,
+    limits: reserved,
+    enforcement: "advisory",
+    enforcementReason: "provider-unsupported",
+  } as const;
+  test.each([
+    [{ ...reserved, limits: reserved, enforcement: "per-container" }, "1 CPU and 512 MiB for each container"],
+    [{ ...reserved, limits: { cpus: 1 }, enforcement: "per-container" }, "1 CPU for each container"],
+    [
+      { ...reserved, limits: { memoryBytes: reserved.memoryBytes }, enforcement: "per-container" },
+      "512 MiB of memory for each container",
+    ],
+    [
+      { ...reserved, limits: reserved, enforcement: "pending" },
+      "1 CPU and 512 MiB for each container, once the app starts",
+    ],
+    [
+      { ...unsupported, provider: "lando" },
+      "Not applied. The lando provider can't limit this app's containers.",
+    ],
+    [{ ...reserved, enforcement: "advisory", enforcementReason: "not-applied" }, undefined],
+  ] as const)("create and status say what the claim %j limits", (claim, limits) => {
+    const value = receipt({ claim });
+    const expected = [
+      ...(limits === undefined ? [] : [`  Limits    ${limits}`]),
+      "  Reserved  1 CPU and 512 MiB of the workspace budget",
+    ];
+    const rows = (text: string) => text.split("\n").filter((line) => /^ {2}(?:Limits|Reserved) /u.test(line));
+    expect(rows(renderPlainWorkspaceMutationResult({ receipt: value }))).toEqual(expected);
+    expect(
+      rows(
+        renderPlainWorkspaceStatusResult({
+          workspaceId: value.workspaceId,
+          workspace: value.workspace,
+          next: [],
+        }),
+      ),
+    ).toEqual(expected);
   });
 
   test("prints one seed command per database that can be copied, and names it when there are several", () => {
@@ -1220,6 +1221,7 @@ describe("workspace:budget, --dry-run, and CLI recovery", () => {
       },
     };
     const overText = renderPlainWorkspaceBudgetResult(overcommitted);
+    expect(overText).toContain("Reserved   2 CPUs, 1 GiB");
     expect(overText).toContain("Expired    1 CPU, 512 MiB (reclaimable on next create/start)");
     expect(overText).toContain("Status     overcommitted");
     expect(overText).toContain("reclaimed on the next create or start");
@@ -1307,7 +1309,12 @@ describe("workspace:budget, --dry-run, and CLI recovery", () => {
             {
               machine: "local",
               verdict: "fits",
-              requested: { cpus: 0.25, memoryBytes: 256 * 1024 ** 2 },
+              requested: {
+                cpus: 0.25,
+                memoryBytes: 256 * 1024 ** 2,
+                limits: { cpus: 0.25, memoryBytes: 256 * 1024 ** 2 },
+                enforcement: "pending",
+              },
             },
           ],
         },
@@ -1418,8 +1425,7 @@ describe("workspace:budget, --dry-run, and CLI recovery", () => {
                     return Effect.succeed({
                       step: "activate",
                       activation: {
-                        enforcement: "advisory",
-                        enforcementReason: "provider-unsupported",
+                        limits: { provider: "test", applied: false },
                         trust: "none-required",
                         services: ["web"],
                       },

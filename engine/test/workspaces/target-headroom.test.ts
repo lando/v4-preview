@@ -23,7 +23,11 @@ const lifecycleFor = (running: Set<string>): WorkspaceLifecycleCapability => {
         running.add(workspace.id);
         return {
           step: "activate",
-          activation: { enforcement: "per-container", trust: "none-required", services: ["app"] },
+          activation: {
+            trust: "none-required",
+            services: ["app"],
+            limits: { provider: "test", applied: true },
+          },
         };
       }),
     authorizeStart: () => Effect.void,

@@ -14,6 +14,7 @@ import {
   type AppPlanBase,
   type FileSyncSessionInfo,
   LANDO_DATA_ROOT_LABEL,
+  type ProviderCapabilities,
   ProviderId,
   type ResourceOwnership,
   ServiceName,
@@ -58,6 +59,7 @@ import { Effect, Exit, Layer, Schema, Scope, Stream } from "effect";
 import { bundledPluginModules } from "../../src/composition.ts";
 import { makeGlobalAppServiceForRoot } from "../../src/global-app/service.ts";
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
+import { WORKSPACE_LIMITS_PLAN_KEY } from "../../src/planner/workspace-limits.ts";
 import { WORKTREE_ISOLATION_PLAN_KEY } from "../../src/planner/worktree-isolation.ts";
 import { FileSyncResolver } from "../../src/plugins/file-sync-resolver.ts";
 import { layerWith as registryLayer } from "../../src/plugins/registry.ts";
@@ -129,6 +131,9 @@ export type LocalFixtureOptions = {
   /** Publish routes through the test router when true; disable the router in the fixture Landofile when false. */
   readonly routes?: boolean;
   readonly onApply?: (phase: "before" | "after", plan: AppPlan) => Effect.Effect<void, ProviderError>;
+  readonly capabilities?: Partial<ProviderCapabilities>;
+  /** The runtime starts idle, and has these capabilities only once it was launched. */
+  readonly launchedCapabilities?: Partial<ProviderCapabilities>;
   readonly beforeBringDown?: Effect.Effect<void, ProviderError>;
   /** The runtime is not running, so it lists neither services nor volumes. */
   readonly idle?: () => boolean;
@@ -210,14 +215,16 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
         }
       : undefined;
   let observeCalls = 0;
+  let launched = false;
   const provider = {
     ...testProvider,
     id: ProviderId.make("test"),
     capabilities: {
       ...testProvider.capabilities,
       agentSocket: { delivery: "bind-directory" },
-      composeKnobs: { supported: ["cap_add"] },
+      composeKnobs: { supported: ["cap_add", "deploy.resources"] },
       composeServiceFields: { supported: ["labels", "configs"] },
+      ...options.capabilities,
     },
     apply: (plan: AppPlan, applyOptions: Parameters<typeof testProvider.apply>[1]) =>
       Effect.gen(function* () {
@@ -291,6 +298,17 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
       ? {}
       : { inspectAppliedFileSync: options.inspectAppliedFileSync }),
   } as const;
+  const { launchedCapabilities } = options;
+  const selected = () =>
+    launchedCapabilities === undefined
+      ? provider
+      : {
+          ...provider,
+          capabilities: { ...provider.capabilities, ...(launched ? launchedCapabilities : {}) },
+          ensureReady: Effect.sync(() => {
+            launched = true;
+          }),
+        };
   const { other } = options;
   const otherError = new ProviderUnavailableError({
     providerId: otherProviderId,
@@ -397,6 +415,8 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
   const defaultExtensions = {
     [WORKTREE_ISOLATION_PLAN_KEY]: { slug: isolationSlug, hostnames: [], ports: [], workspace: workspaceId },
   };
+  /** What the real planner says about a workspace that asked for limits. */
+  const appliedLimits = { [WORKSPACE_LIMITS_PLAN_KEY]: { applied: true } };
   const workspacePlan = () => {
     const overrides = workspaceOverrides.current;
     const name = overrides.name ?? expectedWorkspaceName;
@@ -405,7 +425,7 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
       root: AbsolutePath.make(workspaceRoot),
       name,
       slug: overrides.slug ?? name,
-      extensions: overrides.extensions ?? defaultExtensions,
+      extensions: { ...appliedLimits, ...(overrides.extensions ?? defaultExtensions) },
     });
   };
   const appliedPlan = () =>
@@ -416,6 +436,7 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
           root: AbsolutePath.make(workspaceRoot),
           name: appliedOverrides.name ?? expectedWorkspaceName,
           slug: appliedOverrides.slug ?? expectedWorkspaceName,
+          extensions: { ...appliedLimits, ...appliedOverrides.extensions },
         });
   const recordedPlan = (root: AbsolutePath) =>
     appliedPlans.find((plan) => plan.root === root) ??
@@ -559,7 +580,7 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([provider.id, ...(other === undefined ? [] : [otherProviderId])]),
-        select: (target) => Effect.succeed(target === otherProviderId ? otherProvider : provider),
+        select: (target) => Effect.sync(() => (target === otherProviderId ? otherProvider : selected())),
         ...(other === undefined
           ? {}
           : {

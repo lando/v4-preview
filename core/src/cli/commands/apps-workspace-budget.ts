@@ -22,13 +22,15 @@ export const formatWorkspaceBytes = (bytes: number): string => {
   return `${Math.round(bytes / MiB)} MiB`;
 };
 
+export const formatWorkspaceCpus = (cpus: number): string => `${cpus} ${cpus === 1 ? "CPU" : "CPUs"}`;
+
 export const formatWorkspaceResources = ({
   cpus,
   memoryBytes,
 }: {
   readonly cpus: number;
   readonly memoryBytes: number;
-}): string => `${cpus} ${cpus === 1 ? "CPU" : "CPUs"}, ${formatWorkspaceBytes(memoryBytes)}`;
+}): string => `${formatWorkspaceCpus(cpus)}, ${formatWorkspaceBytes(memoryBytes)}`;
 
 type Row = { readonly label: string; readonly value: string; readonly tone?: UiTone };
 
@@ -63,7 +65,7 @@ const budgetRows = (result: WorkspaceBudgetResult): readonly Row[] => [
     ...(result.budget === undefined ? { tone: "warn" as const } : {}),
   },
   {
-    label: "Claimed",
+    label: "Reserved",
     value: formatWorkspaceResources(result.claimed),
     ...(result.overcommitted ? { tone: "warn" as const } : {}),
   },

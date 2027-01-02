@@ -413,11 +413,14 @@ test.each(["readable", "broken", "replaced"] as const)(
     }),
 );
 
-test("a project, and a workspace whose folder has its own approvals, never read the workspace ledger", () =>
+test("a project never reads the workspace ledger, and a folder with its own approvals reads it only to plan", () =>
   withSharedMount(async (fixture, folder) => {
     await revoke(fixture, fixture.projectRoot);
     // The folder first: what the project has approved would leave it nothing to ask.
-    for (const root of [folder, fixture.projectRoot]) {
+    for (const [root, reads] of [
+      [folder, 1],
+      [fixture.projectRoot, 0],
+    ] as const) {
       await inTerminal(fixture, () => Effect.runPromise(plainStart(fixture, root)));
       const opened: string[] = [];
       await Effect.runPromise(
@@ -438,6 +441,6 @@ test("a project, and a workspace whose folder has its own approvals, never read 
         ),
       );
       expect(opened).toContain("host-approvals.json");
-      expect(opened).not.toContain("target.json");
+      expect(opened.filter((key) => key === "target.json")).toHaveLength(reads);
     }
   }));

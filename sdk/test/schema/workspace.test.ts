@@ -117,7 +117,7 @@ describe("workspace recovery contracts", () => {
             budget: { cpus: 2, memoryBytes: 4_294_967_296 },
             claimed: requested,
             reclaimable: requested,
-            requested,
+            requested: { ...requested, enforcement: "pending" },
             headroom: { availableMemoryBytes: 0, effectiveAvailableMemoryBytes: 0, loadAverage1m: 1.5 },
           },
         ],
@@ -239,15 +239,32 @@ describe("workspace recovery contracts", () => {
     "only advisory claims accept %s",
     (enforcementReason) => {
       const isClaim = Schema.is(WorkspaceClaim);
-      for (const enforcement of ["pending", "per-container"]) {
-        expect(isClaim({ ...requested, enforcement })).toBe(true);
-        expect(isClaim({ ...requested, enforcement, enforcementReason })).toBe(false);
+      for (const claim of [
+        { ...requested, enforcement: "pending" },
+        { ...requested, limits: requested, enforcement: "per-container" },
+      ]) {
+        expect(isClaim(claim)).toBe(true);
+        expect(isClaim({ ...claim, enforcementReason })).toBe(false);
       }
       expect(isClaim({ ...requested, enforcement: "advisory", enforcementReason })).toBe(true);
       expect(isClaim({ ...requested, enforcement: "advisory" })).toBe(false);
       expect(isClaim({ ...requested, enforcement: "advisory", enforcementReason: "unknown" })).toBe(false);
     },
   );
+
+  test.each([
+    ["a limit that differs from what is reserved", { limits: { cpus: 64 }, enforcement: "per-container" }],
+    ["empty limits", { limits: {}, enforcement: "per-container" }],
+    ["containers that are limited to nothing", { enforcement: "per-container" }],
+    [
+      "limits that nobody asked for",
+      { limits: requested, enforcement: "advisory", enforcementReason: "not-applied" },
+    ],
+    ["a provider that fails nothing", { limits: requested, enforcement: "per-container", provider: "lando" }],
+  ])("a claim can't hold %s", (_, claim) => {
+    const decode = Schema.decodeUnknownResult(WorkspaceClaim);
+    expect(decode({ ...requested, ...claim }, { onExcessProperty: "error" })._tag).toBe("Failure");
+  });
 
   test.each([{ cpus: 0 }, { cpus: 0.1234 }, { memoryBytes: requested.memoryBytes - 1 }])(
     "rejects out-of-range or imprecise claims: %j",

@@ -193,7 +193,6 @@ interface StartActivation {
   readonly noSnapshot?: boolean | undefined;
   readonly managed: StartManagedScope | undefined;
   readonly pendingStartPolicy?: StartExecution["pendingStartPolicy"];
-  readonly transformPlan?: StartExecution["transformPlan"];
   readonly resetStorage?: never;
   readonly reviewed?: never;
 }
@@ -252,9 +251,6 @@ function activate<A, E, R, TE, TR>(
             yield* requireDesiredTarget(yield* resolved),
             { capabilities: "live", purpose: "create" },
           );
-          if (request.operation === "start" && request.transformPlan !== undefined) {
-            target = withTargetPlan(target, request.transformPlan(target.plan));
-          }
           let plan = target.plan;
           // Reload and identity reconciliation can replace the plan. Check what will actually run
           // under the lock, before placement and activation.
@@ -401,12 +397,7 @@ function activate<A, E, R, TE, TR>(
                 },
                 target,
                 managed?.resume ?? managed,
-                {
-                  beforeStart: managed?.resume?.beforeStart ?? Effect.void,
-                  ...("transformPlan" in request && request.transformPlan !== undefined
-                    ? { transformPlan: request.transformPlan }
-                    : {}),
-                },
+                { beforeStart: managed?.resume?.beforeStart ?? Effect.void },
               ),
             );
             placement = yield* ensureAppPlacementState(target.app, plan.provider);
@@ -800,8 +791,6 @@ export const withStorageResetActivation = <A, E, R>(
 export interface StartExecution {
   readonly beforeStart?: Effect.Effect<void>;
   readonly pendingStartPolicy?: "same-scope";
-  /** Optional in-memory plan transform (e.g. workspace per-container ceilings) that never writes to app-plan cache. */
-  readonly transformPlan?: ((plan: AppPlan) => AppPlan) | undefined;
 }
 
 export const startAppForTarget = Effect.fn("AppOperation.startForTarget")(function* (
@@ -823,7 +812,6 @@ export const startAppForTarget = Effect.fn("AppOperation.startForTarget")(functi
       noSnapshot: options?.noSnapshot,
       managed,
       pendingStartPolicy: execution.pendingStartPolicy,
-      transformPlan: execution.transformPlan,
     },
     (admission) =>
       Effect.gen(function* () {

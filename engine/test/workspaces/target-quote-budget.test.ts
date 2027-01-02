@@ -74,7 +74,7 @@ test("quote uses the detected budget to default the same create request on a hea
             reason: "first-fit",
             budget: { cpus: 8, memoryBytes: 8 * GiB },
             claimed: { cpus: 1, memoryBytes: GiB },
-            requested: { cpus: 2, memoryBytes: 4 * GiB },
+            requested: { cpus: 2, memoryBytes: 4 * GiB, enforcement: "pending" },
           },
         ]);
       }),

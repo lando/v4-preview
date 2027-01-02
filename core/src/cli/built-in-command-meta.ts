@@ -1257,7 +1257,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     hidden: true,
     flags: {
       cpus: Flags.string({
-        description: "CPU budget, as a positive decimal with at most three places.",
+        description: "CPU budget, as a decimal of at least 0.01 with at most three places.",
       }),
       memory: Flags.string({
         description: "Memory budget, as a whole number of MiB or GiB (at least 256MiB).",
@@ -1297,10 +1297,12 @@ const RAW_BUILT_IN_COMMAND_META = [
         description: "Commit, branch, or tag to create the workspace from (default HEAD).",
       }),
       cpus: Flags.string({
-        description: "CPUs to claim, as a positive decimal with at most three places.",
+        description:
+          "Limit each container to this many CPUs, and count them against the workspace budget. A decimal of at least 0.01 with at most three places. Without it containers are not limited (the budget counts up to 2).",
       }),
       memory: Flags.string({
-        description: "Memory to claim, as a whole number of MiB or GiB (at least 256MiB).",
+        description:
+          "Limit each container to this much memory, and count it against the workspace budget. A whole number of MiB or GiB, at least 256MiB. Without it containers are not limited (the budget counts up to 4GiB).",
       }),
       ttl: Flags.string({
         description: "Auto-expiry duration while running, using s, m, h, or d (for example 2h).",

@@ -56,12 +56,10 @@ const identityFailure = (identity: AppIdentity, cause?: unknown) =>
     ),
   });
 
-export const readAppDataIdentity = Effect.fn("AppDataIdentity.read")(function* (
-  identity: AppIdentity,
-  roots?: LandoRoots,
-) {
+/** The store of a host that provides none, such as an embedder's planner. */
+export const planningStateStore = Effect.fnUntraced(function* (roots?: LandoRoots) {
   const provided = yield* Effect.serviceOption(StateStore);
-  const store = Option.isSome(provided)
+  return Option.isSome(provided)
     ? provided.value
     : yield* StateStore.pipe(
         Effect.provide(
@@ -70,6 +68,13 @@ export const readAppDataIdentity = Effect.fn("AppDataIdentity.read")(function* (
             : DiskStateStore.layerAt(roots, { writer: CORE_VERSION }),
         ),
       );
+});
+
+export const readAppDataIdentity = Effect.fn("AppDataIdentity.read")(function* (
+  identity: AppIdentity,
+  roots?: LandoRoots,
+) {
+  const store = yield* planningStateStore(roots);
   return yield* store.open(appDataIdentityBucketSpec(identity)).pipe(
     Effect.flatMap((bucket) => bucket.get),
     mapFailures((cause) => identityFailure(identity, cause)),

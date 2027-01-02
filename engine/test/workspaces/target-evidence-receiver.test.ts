@@ -33,7 +33,11 @@ class CreateOwner {
       case "activate":
         return {
           step: entry.step,
-          activation: { enforcement: "per-container", trust: "none-required", services: ["worker"] },
+          activation: {
+            trust: "none-required",
+            services: ["worker"],
+            limits: { provider: "test", applied: true },
+          },
         };
       case "stop":
         return { step: entry.step };

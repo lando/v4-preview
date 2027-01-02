@@ -642,7 +642,10 @@ export const cases: readonly GuideCase[] = [
         const receipt = yield* workspaceReceipt(context, shop, [
           "workspace:create",
           "demo",
-          ...smallWorkspaceClaim,
+          "--cpus",
+          "1",
+          "--memory",
+          "512MiB",
         ]);
         const workspace = receipt.workspace;
         if (workspace?.directory === undefined) return yield* Effect.die("Missing workspace directory.");
@@ -710,6 +713,55 @@ export const cases: readonly GuideCase[] = [
           Effect.ensuring(Effect.promise(() => rm(planted, { recursive: true, force: true }))),
         );
         expect(refused.error).toMatchObject({ _tag: "WorkspaceSourceError", reason: "app-plugins" });
+      }),
+  },
+  {
+    id: "workspace-limits-each-container",
+    reason:
+      "The requested CPUs and memory limit every container unless the Landofile sets less, and an ordinary start and rebuild in the folder keep them without replacing an unchanged container",
+    tags: ["workspace", "git"],
+    layer: "e2e",
+    timeout: 600_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const name = `workspace-${crypto.randomUUID().slice(0, 8)}`;
+        const service = (id: string) =>
+          `  ${id}:\n    type: lando\n    image: alpine:3.22\n    home: false\n    command: sleep infinity\n`;
+        const shop = yield* repository(context, name, {
+          landofile: `name: ${name}\nservices:\n${service("web")}${service("small")}    deploy:\n      resources:\n        limits:\n          cpus: 0.5\n          memory: 128M\n`,
+          ignoreLocal: false,
+        });
+        const limits = { cpus: 1, memoryBytes: 512 * 1024 ** 2 };
+        const claim = { ...limits, limits, enforcement: "per-container" } as const;
+        const { workspace } = yield* workspaceReceipt(context, shop, [
+          "workspace:create",
+          "capped",
+          "--cpus",
+          "1",
+          "--memory",
+          "512MiB",
+        ]);
+        const folder = workspace?.directory;
+        if (folder === undefined) return yield* Effect.die("Missing workspace directory.");
+        yield* registerWorkspaceCleanup(context, folder);
+        expect(workspace?.claim).toEqual(claim);
+
+        const check = (service: string, script: string) =>
+          succeed(context, folder, ["exec", service, "--", "sh", "-c", script]);
+        const expectLimits = Effect.gen(function* () {
+          yield* check("web", 'test "$(cat /sys/fs/cgroup/memory.max)" = 536870912');
+          yield* check("web", 'test "$(cat /sys/fs/cgroup/cpu.max)" = "100000 100000"');
+          yield* check("small", 'test "$(cat /sys/fs/cgroup/memory.max)" = 134217728');
+          yield* check("small", 'test "$(cat /sys/fs/cgroup/cpu.max)" = "50000 100000"');
+          expect((yield* workspaceStatus(context, shop, "capped")).workspace?.claim).toEqual(claim);
+        });
+        yield* expectLimits;
+        yield* check("web", "touch /kept");
+        yield* succeed(context, folder, ["start"]);
+        yield* check("web", "test -e /kept");
+        yield* expectLimits;
+        yield* succeed(context, folder, ["rebuild", "--yes"]);
+        yield* expectLimits;
       }),
   },
   {

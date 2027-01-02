@@ -26,6 +26,7 @@ import { unavailable } from "../receipts.ts";
 import { currentRequestIn, workspaceIn } from "../selectors.ts";
 import type { TargetState, TargetWorkspace } from "../state.ts";
 import { workspaceRuntimeRoot } from "./git.ts";
+import { limitEvidence } from "./limits.ts";
 
 export type WorkspaceDetails = {
   readonly appName?: string;
@@ -130,6 +131,19 @@ export const workspaceRuntime = Effect.fnUntraced(function* (
   return (yield* silentProviders(inventory, root)).length > 0 ? "unknown" : "absent";
 });
 
+/** What the plans behind the running containers say. One provider that can't limit them outweighs the rest. */
+const runningLimits = (inventory: HostInventory, root: string) => {
+  const running = workspaceServices(inventory, root).filter(({ status }) => isActiveRunStatus(status));
+  const evidence = inventory.appliedPlans
+    .filter(
+      (plan) =>
+        exactUserPlan(plan, root) &&
+        running.some(({ providerId, app }) => providerId === plan.provider && app === plan.id),
+    )
+    .flatMap((plan) => limitEvidence(plan) ?? []);
+  return evidence.find(({ applied }) => !applied) ?? evidence[0];
+};
+
 export const workspaceDetails = Effect.fnUntraced(function* (inventory: WorkspaceInventory, root: string) {
   const plans = inventory.appliedPlans.filter((plan) => exactUserPlan(plan, root));
   const runtime = workspaceServices(inventory, root);
@@ -182,10 +196,19 @@ export const workspaceObserver =
       if (result._tag === "Failure") return { runtime: "unknown" };
       const root = result.success;
       if (root === undefined) return { runtime: "absent", drained: true };
-      const runtime = yield* workspaceRuntime(yield* inventory, root);
-      return runtime === "stopped" || runtime === "absent"
-        ? { runtime, drained: yield* drained?.(root, workspace) ?? Effect.succeed(false) }
-        : { runtime };
+      const current = yield* inventory;
+      const runtime = yield* workspaceRuntime(current, root);
+      switch (runtime) {
+        case "stopped":
+        case "absent":
+          return { runtime, drained: yield* drained?.(root, workspace) ?? Effect.succeed(false) };
+        case "running": {
+          const limits = runningLimits(current, root);
+          return { runtime, ...(limits === undefined ? {} : { limits }) };
+        }
+        case "unknown":
+          return { runtime };
+      }
     });
 
 export const workspaceHead =

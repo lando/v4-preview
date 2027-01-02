@@ -1649,6 +1649,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/commands/apps-workspace-fetch.ts",
       "core/src/cli/commands/apps-workspace-remove.ts",
       "core/src/cli/commands/apps-workspace.ts",
+      "engine/src/planner/workspace-limits.ts",
       "engine/src/project-approval/workspace-access.ts",
       "engine/src/workspaces/folder.ts",
       "engine/src/workspaces/local.ts",

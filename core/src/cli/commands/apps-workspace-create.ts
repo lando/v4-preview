@@ -17,7 +17,14 @@ import {
 } from "@lando/sdk/ui";
 import { Schema } from "effect";
 import type { RendererMode } from "../renderer-selection";
-import { stateText, visibleActions, workspaceActionCommand } from "./apps-workspace";
+import {
+  budgetShareText,
+  claimLimitRows,
+  claimRows,
+  stateText,
+  visibleActions,
+  workspaceActionCommand,
+} from "./apps-workspace";
 import { formatWorkspaceResources, headroomRows } from "./apps-workspace-budget";
 
 export type WorkspaceMutationView = {
@@ -122,6 +129,7 @@ const receiptRows = (view: WorkspaceMutationView, hasSeedCommands: boolean): rea
     rows.push({ label: "Services", value: workspace.services.join(", ") });
   if (workspace.routes !== undefined && workspace.routes.length > 0)
     rows.push({ label: "URL", value: workspace.routes.join(", ") });
+  rows.push(...claimRows(workspace.claim));
   if (workspace.expiresAt !== undefined)
     rows.push({
       label: "Expires",
@@ -255,11 +263,14 @@ const candidateRows = (candidate: WorkspacePlacement["candidates"][number]): rea
     { label: "Reason", value: placementReasonText(candidate) },
   ];
   if ("requested" in candidate && candidate.requested !== undefined)
-    rows.push({ label: "Requested", value: formatWorkspaceResources(candidate.requested) });
+    rows.push(...claimLimitRows(candidate.requested), {
+      label: "Needs",
+      value: budgetShareText(candidate.requested),
+    });
   if ("budget" in candidate && candidate.budget !== undefined)
     rows.push({ label: "Budget", value: formatWorkspaceResources(candidate.budget) });
   if ("claimed" in candidate && candidate.claimed !== undefined)
-    rows.push({ label: "Claimed", value: formatWorkspaceResources(candidate.claimed) });
+    rows.push({ label: "Reserved", value: formatWorkspaceResources(candidate.claimed) });
   if ("reclaimable" in candidate && candidate.reclaimable !== undefined)
     rows.push({ label: "Reclaimable", value: formatWorkspaceResources(candidate.reclaimable) });
   if ("headroom" in candidate && candidate.headroom !== undefined)

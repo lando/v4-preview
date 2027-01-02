@@ -75,7 +75,11 @@ if (import.meta.main) {
             outcome: "complete",
             completed: {
               step: entry.step,
-              activation: { enforcement: "per-container", trust: "none-required", services: ["worker"] },
+              activation: {
+                trust: "none-required",
+                services: ["worker"],
+                limits: { provider: "test", applied: true },
+              },
             },
           };
         }),

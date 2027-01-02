@@ -543,7 +543,12 @@ export const workspaceBudgetAndDryRun: GuideCase["run"] = (context) =>
           machine: "local",
           verdict: "fits",
           budget: { cpus: 1, memoryBytes: 512 * 1024 ** 2 },
-          requested: { cpus: 0.5, memoryBytes: 256 * 1024 ** 2 },
+          requested: {
+            cpus: 0.5,
+            memoryBytes: 256 * 1024 ** 2,
+            limits: { cpus: 0.5, memoryBytes: 256 * 1024 ** 2 },
+            enforcement: "pending",
+          },
         },
       ],
     });

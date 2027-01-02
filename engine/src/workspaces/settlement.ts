@@ -1,6 +1,7 @@
 import { Clock, Effect } from "effect";
 import { save } from "./admission.ts";
 import type { WorkspaceObservation } from "./capabilities.ts";
+import { settledClaim } from "./capacity.ts";
 import { type TargetBucket, changeInFlight, journalInvariant, move, requestEdge } from "./journal.ts";
 import { info, iso, receipt, recoveryAccess } from "./receipts.ts";
 import { currentRequestIn, offerIn, sameOffer } from "./selectors.ts";
@@ -25,6 +26,13 @@ const observedClaim = (
 ) =>
   observation.runtime === "running" ||
   (workspace.held && !(requiresDrain ? quiesced(observation) : stopped(observation)));
+
+/** What the running app's own plan says replaces what the last start recorded. */
+export const observedLimits = (
+  { claim }: Pick<TargetWorkspace, "claim">,
+  observation: WorkspaceObservation,
+): TargetWorkspace["claim"] =>
+  (observation.runtime === "running" ? settledClaim(claim, observation.limits) : undefined) ?? claim;
 
 export const observedReconciliation = (
   workspace: TargetWorkspace,
@@ -180,6 +188,7 @@ export const reconcileRecord = Effect.fnUntraced(function* (
             { ...request, result: { ...request.result, state: "checkpoint" } },
             {
               ...(yield* move(workspace, "abandon")),
+              claim: observedLimits(workspace, observation),
               held,
               updatedAt: iso(now),
             },
@@ -196,6 +205,7 @@ export const reconcileRecord = Effect.fnUntraced(function* (
           : operation === "completeStop"
             ? clearExpiry(next)
             : next),
+        claim: observedLimits(next, observation),
         held,
         updatedAt: iso(now),
       };

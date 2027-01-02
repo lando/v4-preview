@@ -43,25 +43,74 @@ const claimResources = {
   }),
 };
 
+const claimLimits = Schema.Struct({
+  cpus: Schema.optionalKey(claimResources.cpus).annotate({
+    description: "CPU units each container may use.",
+  }),
+  memoryBytes: Schema.optionalKey(claimResources.memoryBytes).annotate({
+    description: "Memory each container may use, in bytes.",
+  }),
+})
+  .check(Schema.isMinProperties(1))
+  .annotate({ description: "The resources the create request named. Each is a limit for every container." });
+/** A limit is the requested size itself, so it can't differ from what is reserved. */
+const limitsMatchReservation = Schema.makeFilter(
+  (claim: {
+    readonly cpus: number;
+    readonly memoryBytes: number;
+    readonly limits?: typeof claimLimits.Type | undefined;
+  }) =>
+    (claim.limits?.cpus ?? claim.cpus) === claim.cpus &&
+    (claim.limits?.memoryBytes ?? claim.memoryBytes) === claim.memoryBytes,
+  { expected: "limits equal to the reserved resources" },
+);
+const noEnforcementReason = Schema.optionalKey(Schema.Never).annotate({
+  description: "Only advisory claims carry an enforcement reason.",
+});
+const noProvider = Schema.optionalKey(Schema.Never).annotate({
+  description: "Only a claim the provider can't enforce names it.",
+});
+
 export const WorkspaceClaim = Schema.Union([
   Schema.Struct({
     ...claimResources,
-    enforcement: Schema.Literals(["pending", "per-container"]).annotate({
-      description: "Whether the provider check is pending or each container has a ceiling.",
+    limits: Schema.optionalKey(claimLimits),
+    enforcement: Schema.Literal("pending").annotate({ description: "The app has not started yet." }),
+    enforcementReason: noEnforcementReason,
+    provider: noProvider,
+  }).check(limitsMatchReservation),
+  Schema.Struct({
+    ...claimResources,
+    limits: claimLimits,
+    enforcement: Schema.Literal("per-container").annotate({
+      description: "Each container of the app runs with the limits.",
     }),
-    enforcementReason: Schema.optionalKey(Schema.Never).annotate({
-      description: "Only advisory claims carry an enforcement reason.",
+    enforcementReason: noEnforcementReason,
+    provider: noProvider,
+  }).check(limitsMatchReservation),
+  Schema.Struct({
+    ...claimResources,
+    limits: Schema.optionalKey(Schema.Never).annotate({ description: "No limit was requested." }),
+    enforcement: Schema.Literal("advisory").annotate({ description: "Budget accounting only." }),
+    enforcementReason: Schema.Literal("not-applied").annotate({
+      description: "The create request named no resources, so nothing is limited.",
     }),
+    provider: noProvider,
   }),
   Schema.Struct({
     ...claimResources,
+    limits: Schema.optionalKey(claimLimits),
     enforcement: Schema.Literal("advisory").annotate({ description: "Budget accounting only." }),
-    enforcementReason: Schema.Literals(["provider-unsupported", "not-applied"]).annotate({
-      description:
-        "provider-unsupported: the provider cannot enforce container ceilings. not-applied: Lando applies no ceiling yet.",
+    enforcementReason: Schema.Literal("provider-unsupported").annotate({
+      description: "The provider can't limit containers, so the requested limits are not applied.",
     }),
-  }),
-]).annotate({ description: "Resources reserved at first admission and how the provider enforces them." });
+    provider: Schema.optionalKey(Schema.NonEmptyString).annotate({
+      description: "The provider that can't apply the limits.",
+    }),
+  }).check(limitsMatchReservation),
+]).annotate({
+  description: "Resources reserved at first admission, and which of them limit each container.",
+});
 export type WorkspaceClaim = typeof WorkspaceClaim.Type;
 
 const resources = Schema.Struct({
@@ -82,7 +131,9 @@ const capacity = {
   budget: resources.annotate({ description: "Installation-wide workspace budget." }),
   claimed: resources.annotate({ description: "Resources already reserved." }),
   reclaimable: resources.annotate({ description: "Resources reconciliation could release." }),
-  requested: Schema.Struct(claimResources).annotate({ description: "Claim with target defaults applied." }),
+  requested: WorkspaceClaim.annotate({
+    description: "The claim that admission would store, with target defaults applied.",
+  }),
   headroom: Schema.optionalKey(WorkspaceHeadroom),
 };
 const deniedCapacity = Schema.optionalKey(Schema.Never).annotate({
