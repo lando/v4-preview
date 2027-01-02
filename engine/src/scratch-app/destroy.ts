@@ -67,6 +67,7 @@ import { clearAppBuildResults } from "../services/build-results.ts";
 import { removeAppBuildOutput } from "../services/build-transcript-cleanup.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { InlineScratchInvocation } from "../services/event-command-executor.ts";
+import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import type { EventRuntimeError } from "../tooling/event-errors.ts";
 import { decodeScratchExtension } from "./identity.ts";
 import {
@@ -242,6 +243,7 @@ export const makeScratchReaper = Effect.gen(function* () {
           : inventoryOnly
             ? ("inventory" as const)
             : ("orphans" as const);
+      if (plan !== undefined) yield* registerPlanRedaction(plan);
       if (reason === "gc")
         yield* events.publish(PreScratchGcEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }));
       yield* events.publish(PreScratchDestroyEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }));

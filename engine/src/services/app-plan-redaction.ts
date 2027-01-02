@@ -10,6 +10,10 @@ import { isPlainRecord } from "@lando/sdk/landofile";
 import type { LoadScopedLandofile } from "@lando/sdk/schema";
 import { isPublicDefaultCredential, isUsableExactRedactionValue, isWholeReference } from "@lando/sdk/secrets";
 import { Effect, Option } from "effect";
+import {
+  type EventCommandRedactionOptions,
+  sensitiveEventCommandTokensForDocuments,
+} from "./event-command-redaction.ts";
 
 export type LandofileRedactionValues = {
   readonly substring: readonly string[];
@@ -78,6 +82,22 @@ export const registerLandofileRedaction = Effect.fnUntraced(function* (values: L
   return values;
 });
 
+/**
+ * Add the values these documents' event and tooling steps give sensitive inputs. They mask as
+ * substrings even when the same bytes are a committed literal elsewhere in the document.
+ */
+export const withEventCommandRedaction = Effect.fnUntraced(function* (
+  values: LandofileRedactionValues,
+  documents: Iterable<unknown>,
+  options: EventCommandRedactionOptions = {},
+): Effect.fn.Return<LandofileRedactionValues> {
+  const substring = new Set([
+    ...values.substring,
+    ...(yield* sensitiveEventCommandTokensForDocuments(documents, options)),
+  ]);
+  return finalizeTiers(substring, new Set(values.wholeToken), values.publicValues);
+});
+
 export const registerResolvedLandofileRedaction = Effect.fnUntraced(function* (loaded: LoadScopedLandofile) {
   const provenance = provenanceOf(loaded);
   const authored = yield* Effect.forEach(provenance?.documents ?? [], (document) =>
@@ -86,6 +106,10 @@ export const registerResolvedLandofileRedaction = Effect.fnUntraced(function* (l
     ),
   );
   return yield* registerLandofileRedaction(
-    mergeLandofileRedactionValues(collectAuthoredRedactionTokens(loaded.document, provenance), ...authored),
+    yield* withEventCommandRedaction(
+      mergeLandofileRedactionValues(collectAuthoredRedactionTokens(loaded.document, provenance), ...authored),
+      [loaded.document, ...(provenance?.documents ?? []).map(({ document }) => document)],
+      { appRoot: loaded.context.appRoot },
+    ),
   );
 });

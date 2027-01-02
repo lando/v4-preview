@@ -284,7 +284,7 @@ If you are looking for a public surface or policy:
 | Plugin identity, discovery, and manifest schema | 10 | §9.1 + §9.4 |
 | Plugin contribution surfaces | 10 | §9.5 |
 | Plugin install, loading, trust (`trustSource`, `trustScope`, `trustStatus`, `meta:plugin:remove --revoke-trust`), Git commit pins, and source-preserving updates | 10 | §9.6 + §9.7 |
-| Installed plugin command input projection (`plugin-command-inputs`): freshness, writers, and readers | 07 + 08 + 10 + 12 | §7.8 + §8.11.3 + §9.7 + §12.1 |
+| Installed plugin command input projection (`plugin-command-inputs`): freshness, writers, and readers | 03 + 07 + 08 + 10 + 12 | §3.7 + §7.8 + §8.11.3 + §9.7 + §12.1 |
 | `LandoPluginContext` capabilities, `PluginState` command service, and shared/exclusive plugin operation locks | 08 + 10 | §8.3 + §9.8 |
 | Durable `lando` grants, scope-local `lando-session`, and 1Password references | 10 | §9.5.1 |
 | Plugin authoring commands (`PluginLinkConflictError`, `PluginUnlinkNotLinkedError`) | 10 | §9.10 |

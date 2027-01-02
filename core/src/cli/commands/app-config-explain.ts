@@ -6,6 +6,7 @@ import { collectRecipeSites } from "@lando/engine/landofile/recipe-sites";
 import {
   collectAuthoredRedactionTokens,
   registerLandofileRedaction,
+  withEventCommandRedaction,
 } from "@lando/engine/services/app-plan-redaction";
 import { lando3Failure } from "@lando/landofile/legacy-load-failure";
 import { parseLandofile } from "@lando/landofile/parser";
@@ -322,7 +323,11 @@ export const appConfigExplain = Effect.fn("AppConfigExplain.explain")(function* 
   );
   const document = (typeof parsed === "object" && parsed !== null ? parsed : {}) as Record<string, unknown>;
 
-  yield* registerLandofileRedaction(collectAuthoredRedactionTokens(document, undefined));
+  yield* registerLandofileRedaction(
+    yield* withEventCommandRedaction(collectAuthoredRedactionTokens(document, undefined), [document], {
+      appRoot,
+    }),
+  );
 
   const { recipe: recipeField, ...authoring } = document;
   const { sites: currentSites } = collectRecipeSites(authoring, landofilePath);

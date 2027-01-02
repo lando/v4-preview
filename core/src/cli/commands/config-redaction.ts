@@ -69,13 +69,27 @@ const attachedTokens = (result: unknown): readonly string[] | undefined =>
     ? result.redactionTokens.filter((token): token is string => typeof token === "string")
     : undefined;
 
+const eventCommandTokens = (result: unknown): readonly string[] =>
+  typeof result === "object" &&
+  result !== null &&
+  "eventCommandRedactionTokens" in result &&
+  Array.isArray(result.eventCommandRedactionTokens)
+    ? result.eventCommandRedactionTokens.filter((token): token is string => typeof token === "string")
+    : [];
+
 export const configRedactionTokens = (result: unknown): readonly string[] => {
+  // Attached tokens are the complete set a masked selection collected from the whole document;
+  // walking the already-masked value again would register the definitions and counts it kept.
+  // Event-command tokens are a partial set the operation carries beside them, so they always
+  // join, and a result with no attached set still walks its document or selected value.
   const attached = attachedTokens(result);
-  if (attached !== undefined) return attached;
-  if (typeof result !== "object" || result === null) return [];
+  const event = eventCommandTokens(result);
+  if (attached !== undefined) return [...new Set([...attached, ...event])];
+  if (typeof result !== "object" || result === null) return event;
   const path =
     "key" in result && typeof result.key === "string" ? parseValidationIssuePath(result.key) : undefined;
   return [
+    ...event,
     ...collectDocument("config" in result ? result.config : undefined),
     ...collectDocument("raw" in result ? result.raw : undefined),
     ...collectConfigValues(
