@@ -164,9 +164,9 @@ elevationSuite("lando setup elevation", scenarios, (variant, runs) => {
     changedNothing(run);
     expect(run.paths[`${caroot}/rootCA.pem`]).toBeNull();
     expect(run.paths[mkcert]).toBeNull();
-    // Its one sudo use is the credential check, which can neither prompt nor run a command.
+    // Sudo may only check for non-interactive access, not run setup commands.
     expect(
-      run.sudoCalls.every((call) => call.join(" ") === "-n -v"),
+      run.sudoCalls.every((call) => ["-n -v", "-n /usr/bin/true"].includes(call.join(" "))),
       JSON.stringify(run.sudoCalls),
     ).toBe(true);
   });

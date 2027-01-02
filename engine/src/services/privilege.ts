@@ -4,8 +4,8 @@
  * The transport for a run is chosen once:
  * - euid 0 runs argv directly;
  * - an explicit `SUDO_ASKPASS` program uses `sudo -A`;
- * - anything else uses `sudo`: a valid ticket is reused, an interactive run with real terminals
- *   lets sudo ask once on the terminal, and any other run fails before a command runs.
+ * - anything else uses `sudo`: a valid ticket or passwordless access skips the prompt.
+ *   Otherwise a run with real terminals can let sudo prompt; an unattended run fails.
  *
  * Lando never writes password prompt text. Some sudoers policies (`targetpw`) ask for another
  * account's password, and only sudo knows which one. Session mechanics live in
@@ -29,13 +29,13 @@ import {
   type PrivilegeHandoff,
   type SudoSessionContext,
   canPrompt,
+  checkSudoAccess,
   commandPurpose,
   directSession,
   identityHandoff,
   openAskpassSession,
   openSudoSession,
   privilegeUnavailable,
-  refreshTicket,
 } from "./privilege-session.ts";
 
 export type { PrivilegeHandoff } from "./privilege-session.ts";
@@ -123,14 +123,14 @@ export const makePrivilegeService = (
         case "askpass":
           return { state: "askpass" };
         case "sudo": {
-          const cached = yield* refreshTicket(context, transport.sudo, "check sudo credentials").pipe(
+          const access = yield* checkSudoAccess(context, transport.sudo, "check sudo credentials").pipe(
             Effect.catchTag("PrivilegeUnavailableError", () => Effect.succeed(undefined)),
           );
-          if (cached === undefined) {
+          if (access === undefined) {
             const { message, remediation } = privilegeUnavailable("make host changes", "no-sudo");
             return { state: "unavailable", detail: `${message} ${remediation}` };
           }
-          if (cached) return { state: "cached" };
+          if (access !== "none") return { state: "cached" };
           if (yield* canPrompt(context)) return { state: "will-prompt" };
           return { state: "required", detail: PRIVILEGE_CREDENTIALS_REMEDIATION };
         }

@@ -14,7 +14,7 @@ export const PrivilegeCredentialState = Schema.Literals([
   "unavailable",
 ]).annotate({
   description:
-    "`not-needed`: nothing in the run needs administrator access. `root`: Lando already runs as root. `cached`: sudo holds a valid ticket. `askpass`: `SUDO_ASKPASS` supplies the password. `will-prompt`: sudo asks for the password once in this terminal. `required`: the run cannot ask and has no ticket or askpass. `unavailable`: this host has no way to elevate.",
+    "`not-needed`: nothing in the run needs administrator access. `root`: Lando already runs as root. `cached`: the sudo check found a valid ticket or passwordless access. `askpass`: `SUDO_ASKPASS` supplies the password. `will-prompt`: sudo asks for the password once in this terminal. `required`: the run cannot ask and found neither non-interactive access nor askpass. `unavailable`: this host has no way to elevate.",
 });
 export type PrivilegeCredentialState = typeof PrivilegeCredentialState.Type;
 
