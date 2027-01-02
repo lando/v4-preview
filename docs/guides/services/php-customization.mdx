@@ -325,7 +325,7 @@ Lando mounts the file read-only as `/usr/local/etc/php/conf.d/zz-config-files.in
 
 After you edit `php.ini`, run `lando restart`. The image isn't rebuilt.
 
-The path is relative to your app root, and the file has to be inside it. Like `ini:`, `configFiles.php` works on Lando's stock PHP images and official `php:<version>-<variant>-bookworm`, `-bullseye`, or `-trixie` images. With any other image, mount the file into your image's scan directory with `mounts:`.
+The path is relative to your app root, and the file has to be inside it. Like `ini:`, `configFiles.php` works on Lando's stock PHP images and official `php:` images with a tag ending in `-bookworm`, `-bullseye`, or `-trixie`. With any other image, mount the file into your image's scan directory with `mounts:`.
 
 ## Replace the image
 
@@ -660,6 +660,14 @@ Separate checks build the extension examples on real containers.
         <Run command={`lando app:config:set services.app.config '{"php":"./php.ini"}' --type json`} expectExit={1} />
         <Verify command={`lando app:config:set services.app.configs '{"php":"./php.ini"}' --type json --format=json`} expectExit={1} expect={{ stdout: { regex: "use configFiles\\." } }} />
         <Verify command={`lando app:config:set services.app.configFiles '["php.ini"]' --type json --format=json`} expectExit={1} expect={{ stdout: { regex: "use configs\\." } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="configFiles.php still applies when image names an official PHP image on another Debian release">
+      <Step name="official-image">
+        <Run command="lando app:config:set services.app.image php:8.3-apache-trixie" />
+        <Run command="lando app:cache:refresh" />
+        <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"target\":\\s*\"/usr/local/etc/php/conf\\.d/zz-config-files\\.ini\"" } }} />
+        <Run command="lando app:config:unset services.app.image" />
       </Step>
     </Hidden>
     <Hidden reason="configFiles.php is refused on a service type that isn't PHP and on an image Lando can't prove official">

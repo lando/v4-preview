@@ -172,6 +172,22 @@ non-PHP targets also fail planning. An app with no PHP services needs no opt-out
     </Step>
     <Step name="cleanup"><Cleanup /></Step>
   </Scenario>
+  <Scenario id="trixie-mail-delivery" layer="e2e" timeout={600000} render={false} reason="Mail from an official trixie image reaches Mailpit through the msmtp pinned for that Debian release">
+    <Step name="start">
+      <UseFixture name="selected-php" />
+      <Run command="lando app:config:set services.web.image php:8.3-cli-trixie" />
+      <Run command="lando app:config:set services.web.command 'sleep infinity'" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="send">
+      <Verify command={`lando exec web -- php -r 'exit(mail("you@example.test", "Hello from trixie", "Hi") ? 0 : 1);'`} />
+      <Verify command={`lando exec web -- php -r 'echo file_get_contents("http://inbox:8025/api/v1/messages");'`} expect={{ stdout: { regex: "\"Subject\":\"Hello from trixie\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --purge" />
+    </Step>
+  </Scenario>
   <Scenario id="moved-http-listener" render={false} reason="Permit SMTP on the old UI port when the Mailpit HTTP listener moves">
     <Step name="plan-listeners">
       <UseFixture name="moved-http-listener" />

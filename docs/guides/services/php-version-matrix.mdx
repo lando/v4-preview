@@ -165,8 +165,8 @@ services:
     image: php:8.3-fpm-trixie
 ```
 
-Lando recognizes official `php:<version>-<variant>-trixie` tags the way it
-recognizes `-bookworm` and `-bullseye` ones, so `ini:`, `configFiles.php`, and
+Lando recognizes official `php:` tags that end in `-bookworm`, `-bullseye`, or
+`-trixie`, so `ini:`, `configFiles.php`, and
 Mailpit's `mailFrom` still apply. The image is otherwise yours: Lando adds no
 extensions, Composer, database client, Xdebug, or web server setup, and it
 refuses `extensions:` and `xhprof:`. [Replace the image](./php-customization.mdx#replace-the-image)
