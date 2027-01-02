@@ -7,6 +7,8 @@ import { Effect, type Scope } from "effect";
 import { type OwnerOnlyFileAccess, PrivateFileAccessError } from "./private-file-access.ts";
 import { applyFileAccess, readFileAccess } from "./replaced-access.ts";
 
+export { publishPrivateCopy } from "./private-copy.ts";
+
 export const syncDirectory = async (path: string): Promise<void> => {
   // Windows does not support opening directories for fsync through this adapter.
   if (process.platform === "win32") return;
