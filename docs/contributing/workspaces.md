@@ -7,6 +7,8 @@ description: Carry Workspace requests, receipts, and status in a CLI, SSH, or ag
 
 For a CLI command, SSH peer, or agent tool on the Workspaces controller in [`engine/src/workspaces/`](../../engine/src/workspaces/), your adapter carries requests and receipts and never decides what happened; the controller owns every outcome. The public shapes are the `Workspace*` schemas in `@lando/sdk/schema`.
 
+For what a person sees, read [Work on a second branch in a workspace](../guides/tooling/workspaces.mdx). That guide is the home of the CLI tests, in `docs/guides/tooling/workspaces.cases.ts`. One case compares the output the guide shows with what Lando prints, so change both together.
+
 `workspaces/client.json` keeps the original request and its machine. `workspaces/target.json` holds the outcome and can replay it even when the client never saw the reply. Only the controller settles a request, and it reports `removed` only from the workspace tombstone, never from an owner's own receipt or error.
 
 ## Keep the frozen request ID and destination

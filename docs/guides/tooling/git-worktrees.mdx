@@ -11,7 +11,9 @@ One command adds a `git worktree` so you can run a feature branch alongside your
 
 **Run only code you trust in a linked worktree.** Linked worktrees share the main checkout's Git repository, including its configuration and hooks. A container with write access to those files can change what Git does when you later run it in the main checkout.
 
-Use a standalone clone if you need separate Git metadata. Each clone has its own stash list. In linked worktrees, adding a stash from any checkout renumbers the entries for all of them. Check the contents before dropping a stash, even if you copied its position a moment ago. Neither a worktree nor a clone is a security sandbox.
+If an agent does the work, or you haven't reviewed the code, [use a workspace](./workspaces.mdx) instead. It's a separate Git repository with its own running app, and you bring its commits into the project when they're ready. Neither a worktree nor a workspace is a security sandbox.
+
+Linked worktrees also share one stash list. Adding a stash from any checkout renumbers the entries for all of them. Check the contents before dropping a stash, even if you copied its position a moment ago.
 
 You need Lando 4 with a ready provider and Git on your `PATH`. The default provider is `lando` (managed Podman).
 
@@ -409,23 +411,11 @@ Lando keeps the newest image it built for each service for up to seven days. For
       <Run command="lando destroy -y" />
     </Step>
   </Scenario>
-
-  <Scenario id="worktree-workspace-host-proxy" render={false} reason="The workspace override disables the host proxy and reports why. The companion workspace-export-patch case checks the saved patch against the receipt and verifies that a second export leaves it intact.">
-    <Step name="scaffold">
-      <UseFixture name="shop-workspace" />
-    </Step>
-    <Step name="confirm-host-proxy-state">
-      <Verify command="lando info --format=json --jq '.result.hostProxy'" expect={{ stdout: "{\"runLando\":{\"availability\":\"unavailable\",\"reason\":\"The app is a workspace; host-proxy runLando is disabled.\"}}\n" }} />
-    </Step>
-    <Step name="cleanup">
-      <Cleanup />
-      <Run command="lando destroy -y" />
-    </Step>
-  </Scenario>
 </Guide>
 
 ## Next
 
+- [Work on a second branch in a workspace](./workspaces.mdx)
 - [Save and restore an app's data with checkpoints](./app-checkpoints.mdx)
 - [Import and export app databases](./db-import-export.mdx)
 - [Exclude paths from file sync](../setup/file-sync-excludes.mdx)

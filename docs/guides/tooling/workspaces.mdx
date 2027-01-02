@@ -1,0 +1,263 @@
+---
+id: workspaces
+provider: test
+timeout: 60000
+tags: [docs, tooling, git, workspace, agents]
+---
+
+# Work on a second branch in a workspace
+
+A workspace is a second copy of your project, on its own branch and with its own running app. You or an agent can work there while the project's app keeps running. When the work is done, you bring its commits into the project and remove the workspace.
+
+Use a workspace when an agent does the work, or when you run code you haven't reviewed. Its containers see a separate Git repository, so they can't change your project's branches, stashes, Git configuration, or hooks. Use a [linked worktree](./git-worktrees.mdx) for your own work on code you trust, when its commits should appear in the project right away or the new app should start with the project's data.
+
+**A workspace isn't a security sandbox.** Its containers reach the network and whatever else you approved for the project, and an agent you run directly on your computer can do anything you can.
+
+You need Lando 4 with a ready provider and Git. The commands below use a project in `~/code/shop`. Run them from that folder on your computer unless a step says otherwise.
+
+## Create a workspace
+
+Commit or stash your changes first, because a workspace starts from a commit. Then give it a name:
+
+```sh
+lando workspace:create fix-cart
+```
+
+Lando makes a new branch `fix-cart` at your current commit, puts the files in a new folder beside the project, and starts the app there. Your project keeps its branch, files, and running app. The command prints the workspace's folder and URLs. The folder's name ends in an ID, for example `~/code/shop.fix-cart-3f2a9c1e`.
+
+To start from another commit, branch, or tag, add `--ref`. With `--ref`, uncommitted changes in the project don't stop the command, and they stay out of the workspace:
+
+```sh
+lando workspace:create fix-cart --ref main
+```
+
+Run `workspace:create` in the project's main checkout, not in a linked worktree. The commit must have a Landofile at its root. It can't track `.lando.local.yml`, `.lando.local.ts`, or `.lando/plugins`.
+
+If the app uses access that you already approved for the project, such as a mount outside it, the workspace can use it too. Lando still asks before the workspace [runs its own code on your computer](#approve-what-a-workspace-runs-on-your-computer).
+
+### Fill its database
+
+The new app starts with an empty database. Keep the project's app running, then run the command that `workspace:create` printed in the workspace's folder:
+
+{/* lando-lint: not-e2e The case workspace-seed-and-remove runs it, because the folder's name has a random ID. */}
+```sh
+cd ../shop.fix-cart-3f2a9c1e
+lando db:seed --from-path ../shop
+```
+
+From then on the two databases are separate. [Seed a fresh database](./db-import-export.mdx#seed-a-fresh-database) lists which databases Lando can copy this way.
+
+### Add the files Git doesn't have
+
+Files that Git ignores, such as `vendor`, `node_modules`, or `.env`, don't come along. Install or copy what the app needs. If your project uses Git submodules or Git LFS, Lando prints the command that downloads their files.
+
+## Work in the workspace
+
+Open the folder in your editor, or start your agent there. `lando` commands in that folder act on the workspace's app, and Git commands act on its repository:
+
+```sh
+cd ../shop.fix-cart-3f2a9c1e
+lando info
+```
+
+Commit the work as usual. Git has your name, email, and remotes there, so you can also push from it:
+
+```sh
+git add cart.txt
+git commit -m "Fix the cart"
+```
+
+**Git on your computer reads the workspace's own Git configuration, and its containers can write to it.** That applies when you run Git in the folder, when your editor does, and to each `git -C <folder>` command Lando prints. After running code you don't trust, check `.git/config` and `.git/hooks` in the folder first. `lando workspace:fetch` and `lando workspace:remove` don't use that configuration.
+
+The app's containers can't run `lando` on your computer. They can use Git at `/app`, unless Lando [syncs the files with Mutagen](../setup/file-sync-excludes.mdx#keep-git-metadata-available), which is the default on Windows.
+
+## See what's running
+
+```sh
+lando workspace:list
+```
+
+```text
+NAME      STATE    BRANCH    FROM     CHECKED
+fix-cart  running  fix-cart  9b1c0f2  now
+```
+
+`FROM` is the commit the workspace started at. For its folder, URLs, and current commit, ask for its status:
+
+```sh
+lando workspace:status fix-cart
+```
+
+To free the CPU and memory without losing anything, stop the workspace. Start it again when you need it:
+
+```sh
+lando workspace:stop fix-cart
+lando workspace:start fix-cart
+```
+
+You can also run these from a linked worktree of the project or from the workspace's folder. `lando stop` and `lando start` in that folder work too.
+
+## Bring the work home
+
+Back in the project, fetch the workspace's commits:
+
+```sh
+cd ../shop
+lando workspace:fetch fix-cart
+```
+
+```text
+Fetched workspace fix-cart: 1 new commit.
+  Ref   refs/lando/workspaces/fix-cart-3f2a9c1e  (a41c9d2)
+  From  9b1c0f2
+Continue here:
+  git switch -c fix-cart refs/lando/workspaces/fix-cart-3f2a9c1e
+```
+
+Fetching changes no branch or file in the project. It brings only commits, including those on the workspace's other branches and in its stashes. You can fetch as often as you like, whether the workspace is running or stopped.
+
+To open a pull request without switching the project's branch, push the ref under a branch name:
+
+```sh
+git push origin refs/lando/workspaces/fix-cart-3f2a9c1e:refs/heads/fix-cart
+```
+
+To merge the work into the branch you're on instead:
+
+```sh
+git merge refs/lando/workspaces/fix-cart-3f2a9c1e
+```
+
+The `git switch` command that Lando printed makes the work a branch in your project. Switching and merging change the files that the project's running app uses.
+
+## Remove the workspace
+
+**This deletes the workspace's folder, containers, and database.** Run it from the project:
+
+```sh
+lando workspace:remove fix-cart
+```
+
+Lando lists what it will delete and asks first. Then it brings the commits home, as `workspace:fetch` does, before it deletes anything:
+
+```text
+Removed workspace fix-cart.
+  Kept  refs/lando/workspaces/fix-cart-3f2a9c1e  (a41c9d2)
+```
+
+`Kept` names the ref that still holds the workspace's last commit. If none of your branches has that commit, Lando also prints the `git switch` command that makes one.
+
+In a script, add `--yes`. If there are files that Git ignores, `--yes` alone refuses and names them. Add `--include-ignored` to delete them too. You also need that flag in a terminal when there are more than 20 of them. Agreeing to delete an ignored folder covers everything in it, including files added while the removal runs.
+
+If the workspace has changes or new files you didn't commit, `remove` stops, deletes nothing, and prints the Git commands that commit them. It does the same for other work it can't bring home, such as an unfinished merge. [Check the workspace's Git configuration](#work-in-the-workspace) before you run those commands if you don't trust the code that ran there.
+
+`remove` doesn't keep:
+
+- Commits that no branch, tag, or stash names, for example after a reset or an amend. Lando counts them in its question.
+- Git LFS files you never pushed. Push them from the workspace first.
+- The message of an annotated tag. The commit it points to is kept.
+- Tags and other refs that point to a file or a folder instead of a commit.
+
+Removing runs no [Landofile events](../landofile/events.mdx), so a `pre-destroy` backup step doesn't run. Snapshots and checkpoints you took in the workspace stay. If there are any, Lando prints the command that deletes them. It uses the folder's old path:
+
+```sh
+lando destroy --root ~/code/shop.fix-cart-3f2a9c1e --purge
+```
+
+## Limit CPU and memory
+
+Your computer has one budget that all workspaces share. By default it's every CPU and half the memory. Each running workspace reserves part of it, and Lando refuses to start one that doesn't fit:
+
+```sh
+lando workspace:budget
+```
+
+Without flags, a workspace reserves up to 2 CPUs and 4 GiB. That only counts against the budget and doesn't limit what the containers use. To set a limit, choose it when you create the workspace:
+
+```sh
+lando workspace:create fix-cart --cpus 1 --memory 512MiB
+```
+
+Now each container can use up to 1 CPU and 512 MiB. The limit applies to each container on its own, so an app with three services can use three times as much. Lando still reserves only 1 CPU and 512 MiB from the budget.
+
+Add `--dry-run` to see whether a workspace fits without creating it. Add `--wait 5m` to wait up to five minutes for room. To change the budget, or go back to the default:
+
+```sh
+lando workspace:budget --cpus 6 --memory 16GiB
+lando workspace:budget --reset
+```
+
+`--ttl 2h` lets a workspace's app run for two hours. Lando doesn't stop it at that moment, but the next time you create or start a workspace. Its folder, commits, and data stay.
+
+## Approve what a workspace runs on your computer
+
+A workspace uses the access you approved for its project, such as mounts outside the project, secret files, and environment variables. Lando asks again for:
+
+- Anything that runs on your computer, such as a TypeScript Landofile or a `:host` step.
+- Access that the workspace's own Landofile adds or widens.
+
+In a terminal, `workspace:create` asks. Where it can't ask, such as in a script, it creates the folder but doesn't start the app, and `workspace:status` shows `stopped (approval-required)`. Review the code, then start it in a terminal and answer the question:
+
+```sh
+lando workspace:start fix-cart
+```
+
+To take the project's approvals back, run `lando app:trust revoke` in the project. That covers its workspaces from their next start. To take back what you approved for one workspace, run the same command in its folder. Neither stops a running app. [Approve what a project can do on your computer](../config/project-approval.mdx) explains what Lando asks about.
+
+## Save the changes as a patch
+
+On Linux, you can save a workspace's work as one patch file instead of fetching commits. Stop it first:
+
+```sh
+lando workspace:stop fix-cart
+lando workspace:export fix-cart --output ~/fix-cart.patch
+```
+
+The patch holds every change to tracked files since the workspace was created, committed or not. New files count once you've run `git add` on them. Lando names the files it left out. The patch file must be new, in a folder that other users can't write to.
+
+Apply it in the project with `git apply ~/fix-cart.patch`.
+
+## Finish an interrupted command
+
+If a create or start was interrupted, ask for the status. It prints the command that finishes it, usually `lando workspace:start fix-cart`:
+
+```sh
+lando workspace:status fix-cart
+```
+
+If a removal was interrupted, run `lando workspace:remove fix-cart` again.
+
+## Clean up after a deleted folder
+
+If you moved the workspace's folder, move it back. If you deleted it, `workspace:list` says that the folder is missing. Remove the workspace to delete its containers, database, and record:
+
+```sh
+lando workspace:remove fix-cart
+```
+
+Commits you hadn't fetched or pushed are gone with the folder. If something else is in its place, Lando leaves that alone.
+
+## Where workspaces are tested
+
+Lando's own tests run workspaces with containers on Linux. On macOS and Windows they cover only the Git part, such as making the repository and fetching commits. `workspace:export` works only on Linux.
+
+<Guide>
+  <Scenario id="worktree-workspace-host-proxy" render={false} reason="The workspace override disables the host proxy and reports why. The companion workspace-export-patch case checks the saved patch against the receipt and verifies that a second export leaves it intact.">
+    <Step name="scaffold">
+      <UseFixture name="shop-workspace" />
+    </Step>
+    <Step name="confirm-host-proxy-state">
+      <Verify command="lando info --format=json --jq '.result.hostProxy'" expect={{ stdout: "{\"runLando\":{\"availability\":\"unavailable\",\"reason\":\"The app is a workspace; host-proxy runLando is disabled.\"}}\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+</Guide>
+
+## Next
+
+- [Run a git worktree as its own Lando app](./git-worktrees.mdx)
+- [Import and export app databases](./db-import-export.mdx)
+- [Let an agent run Lando commands](../agent-native/mcp.mdx)
