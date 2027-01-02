@@ -1,6 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
-
+import { StateStoreError } from "@lando/sdk/errors";
 import type { HostMaintenanceContribution } from "@lando/sdk/plugins";
 import { PluginManifest } from "@lando/sdk/schema";
 import { makeTestStateStore } from "@lando/state-store/testing";
@@ -24,8 +27,82 @@ const storage = {
   stateStore: makeTestStateStore().service,
   privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
 };
+const tempRoots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(tempRoots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+});
 
 describe("teardownHostMaintainers", () => {
+  test("does not migrate state for a maintainer that only stops a process", async () => {
+    const userDataRoot = await mkdtemp(join(tmpdir(), "lando-maintainer-state-"));
+    tempRoots.push(userDataRoot);
+    const testPaths = { ...paths, ...makeLandoPaths({ userDataRoot }) };
+    const legacyDir = join(testPaths.pluginsDir, "process-only");
+    const receipt = JSON.stringify({ version: 1, data: "existing process" });
+    await mkdir(legacyDir, { recursive: true });
+    await writeFile(join(legacyDir, "receipt.json"), receipt);
+
+    const result = await Effect.runPromise(
+      teardownHostMaintainers(
+        {
+          maintainers: [
+            {
+              id: "process-only",
+              pluginId: "process-only",
+              teardown: () => Effect.succeed({ state: "stopped", pid: 42 }),
+            },
+          ],
+        },
+        { paths: testPaths, platform: "linux", ...storage },
+      ),
+    );
+
+    expect(result.stopped).toEqual([{ plugin: "process-only", pid: 42 }]);
+    expect(await readFile(join(legacyDir, "receipt.json"), "utf8")).toBe(receipt);
+  });
+
+  test("lets a maintainer handle an unusable state root without opening it or taking a lock", async () => {
+    const userDataRoot = await mkdtemp(join(tmpdir(), "lando-maintainer-state-"));
+    tempRoots.push(userDataRoot);
+    const testPaths = { ...paths, ...makeLandoPaths({ userDataRoot }) };
+    const stateRoot = join(userDataRoot, "plugin-state");
+    await writeFile(stateRoot, "not a directory");
+
+    const result = await Effect.runPromise(
+      teardownHostMaintainers(
+        {
+          maintainers: [
+            {
+              id: "broken-state",
+              pluginId: "broken-state",
+              teardown: ({ stateStore }) =>
+                Effect.gen(function* () {
+                  const open = yield* Effect.flip(
+                    stateStore.open({ key: "receipt.json", version: 1, schema: Schema.String }),
+                  ).pipe(Effect.orDie);
+                  const lock = yield* Effect.flip(
+                    stateStore.withLock("process", Effect.die("entered the lock body")),
+                  ).pipe(Effect.orDie);
+                  for (const [error, operation] of [
+                    [open, "open"],
+                    [lock, "withLock"],
+                  ] as const) {
+                    expect(error).toBeInstanceOf(StateStoreError);
+                    expect(error).toMatchObject({ reason: "path", operation, path: stateRoot });
+                  }
+                  return { state: "running" as const, executable: "/opt/broken-state", pid: 42 };
+                }),
+            },
+          ],
+        },
+        { paths: testPaths, platform: "linux", ...storage },
+      ),
+    );
+
+    expect(result.notStopped).toEqual([{ plugin: "broken-state", executable: "/opt/broken-state", pid: 42 }]);
+  });
+
   test("each maintainer receives its contributing plugin's state subtree", async () => {
     const opened: string[] = [];
     const modules = ["@lando/a", "@lando/b"].map((name) => ({

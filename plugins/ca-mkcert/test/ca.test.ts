@@ -295,9 +295,9 @@ describe("mkcert CertificateAuthority issuance", () => {
       const hostChanges = await approveCaChanges(ca, makeFakeSession().session);
       await Effect.runPromise(ca.setup({ force: false, hostChanges }));
       await Effect.runPromise(ca.issueCert(SPEC));
-      // Then: the -CAROOT query and every issuance name no store
+      // Then: issuance is the only mkcert run, and it names no store
       const trustStores = runner.calls().map(({ args, env }) => [args[0], env?.TRUST_STORES]);
-      expect(new Set(trustStores.map(([command]) => command))).toEqual(new Set(["-CAROOT", "-cert-file"]));
+      expect(new Set(trustStores.map(([command]) => command))).toEqual(new Set(["-cert-file"]));
       for (const [command, stores] of trustStores)
         expect({ command, stores }).toEqual({ command, stores: "none" });
     });

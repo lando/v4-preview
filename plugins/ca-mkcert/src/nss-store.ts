@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { X509Certificate, createHash } from "node:crypto";
+import { lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { causeMessage } from "@lando/sdk/errors";
 
@@ -24,9 +25,12 @@ type NssContents =
       readonly modern: TrustRecord;
     };
 
-export type NssStore =
-  | (NssContents & { readonly files: DatabaseFiles })
-  | { readonly kind: "unreadable"; readonly reason: string };
+export type ReadableNssStore = NssContents & {
+  readonly files: DatabaseFiles;
+  readonly identity: { readonly cert9Identity: string; readonly saltSha256?: string };
+};
+
+export type NssStore = ReadableNssStore | { readonly kind: "unreadable"; readonly reason: string };
 
 const CERTIFICATE = Buffer.from("00000001", "hex");
 const LEGACY_TRUST = Buffer.from("ce534353", "hex");
@@ -76,6 +80,19 @@ const trustValue = (row: TrustRow, modern: boolean): Exclude<TrustRecord, "missi
 
 const sameBytes = (value: unknown, expected: Buffer): boolean =>
   value instanceof Uint8Array && expected.equals(value);
+
+const passwordSalt = (keys: Database): string | undefined => {
+  // item1 is NSS's global salt; item2 is the password check and is never read here.
+  const rows = keys
+    .query<{ salt: unknown }, []>(
+      `SELECT CASE WHEN typeof(item1) = 'blob' AND length(item1) BETWEEN 1 AND 4096 THEN item1 END AS salt
+       FROM metaData WHERE id = 'password' LIMIT 2`,
+    )
+    .all();
+  const [entry] = rows;
+  if (rows.length !== 1 || !(entry?.salt instanceof Uint8Array)) return undefined;
+  return createHash("sha256").update(entry.salt).digest("hex");
+};
 
 const inspectContents = (cert: Database, keys: Database, root: CertificateFields): NssContents => {
   const columns = plainTableColumns(cert, "nssPublic");
@@ -164,17 +181,38 @@ export const nssDisplayText = (text: string): string => text.replace(/[`\p{Cc}\p
 export const usableNssLabel = (store: Extract<NssContents, { kind: "present" }>): boolean =>
   store.uniqueLabel && store.label.length > 0 && nssDisplayText(store.label) === store.label;
 
+const fileIdentity = (path: string): string => {
+  const file = lstatSync(path, { bigint: true });
+  if (!file.isFile()) throw new BrowserDatabaseError("NSS database file is no longer regular");
+  return `${file.dev}:${file.ino}`;
+};
+
+export const sameNssStoreIdentity = (a: ReadableNssStore, b: ReadableNssStore): boolean =>
+  a.files.cert9 === b.files.cert9 &&
+  a.files.key4 === b.files.key4 &&
+  a.identity.cert9Identity === b.identity.cert9Identity;
+
 export const inspectNssStore = (database: NssDatabase, pem: string): NssStore => {
   try {
+    const directory = realpathSync(database.dir);
+    if (!database.allowed(directory)) throw new BrowserDatabaseError("Unsafe NSS database directory");
     const files = {
       cert9: scopedDatabaseFile(join(database.dir, "cert9.db"), database.allowed),
       key4: scopedDatabaseFile(join(database.dir, "key4.db"), database.allowed),
     };
+    const cert9Identity = fileIdentity(files.cert9);
     const root = certificateFields(pem);
-    const contents = readBrowserSqlite(files.cert9, (cert) =>
-      readBrowserSqlite(files.key4, (keys) => inspectContents(cert, keys, root)),
+    const { contents, saltSha256 } = readBrowserSqlite(files.cert9, (cert) =>
+      readBrowserSqlite(files.key4, (keys) => ({
+        contents: inspectContents(cert, keys, root),
+        saltSha256: passwordSalt(keys),
+      })),
     );
-    return { ...contents, files };
+    return {
+      ...contents,
+      files,
+      identity: { cert9Identity, ...(saltSha256 === undefined ? {} : { saltSha256 }) },
+    };
   } catch (cause) {
     return { kind: "unreadable", reason: causeMessage(cause) };
   }

@@ -1,9 +1,9 @@
 /** `lando doctor` certs findings for the per-store trust inventory of a trusted local CA root. */
+import { trustStoreSentence } from "@lando/engine/http/local-ca-trust";
 import type { TrustStoreStatus } from "@lando/sdk/schema";
 
 import { passCheckNamed, warnCheck } from "./doctor-check-builders";
 import type { DoctorFinding, DoctorSolution } from "./doctor-contract";
-import { trustStoreSentence } from "./trust-store-sentence";
 
 /** One manual fix for a store not confirmed to trust the root; only a plain rerun of setup is a command. */
 export const storeSolution = (store: TrustStoreStatus): DoctorSolution => ({

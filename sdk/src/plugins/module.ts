@@ -297,9 +297,12 @@ export interface FileSyncEngineContribution {
 }
 export type CertificateAuthorityContributionLayer = Layer.Layer<
   CertificateAuthority,
-  never,
+  unknown,
   PathsService | Downloader | ProcessRunner
 >;
+export interface CertificateAuthorityContribution {
+  readonly make: (ctx: LandoPluginContext) => CertificateAuthorityContributionLayer;
+}
 export type RouterServiceContributionLayer = Layer.Layer<
   RouterService,
   ProxyError,
@@ -331,7 +334,7 @@ export interface LandoPluginModule {
   readonly snapshotParticipants?: ReadonlyMap<string, () => Promise<SnapshotParticipant>>;
   readonly configTranslators?: ReadonlyMap<string, ConfigTranslatorLoader>;
   readonly fileSyncEngines?: ReadonlyMap<string, FileSyncEngineContribution>;
-  readonly certificateAuthorities?: ReadonlyMap<string, CertificateAuthorityContributionLayer>;
+  readonly certificateAuthorities?: ReadonlyMap<string, CertificateAuthorityContribution>;
   readonly templateEngines?: ReadonlyMap<string, TemplateEngine>;
   readonly routerServices?: ReadonlyMap<string, RouterServiceContribution>;
   readonly sshServices?: ReadonlyMap<string, SshServiceContributionLayer>;

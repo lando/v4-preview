@@ -158,6 +158,7 @@
       "id:string",
       "issueCert:(spec:CertificateSpec) => Effect.Effect<IssuedCertificate,CaError>",
       "planHostChanges?:Effect.Effect<ReadonlyArray<HostChangeProposal>,CaError>",
+      "refreshTrust?:Effect.Effect<ReadonlyArray<TrustStoreChange>,CaError>",
       "root:Effect.Effect<CaRootCertificate,CaError>",
       "setup:(options:CaSetupOptions) => Effect.Effect<CaSetupReport,CaError|HostChangeApplyError>",
       "trustStores:Effect.Effect<ReadonlyArray<TrustStoreStatus>,CaError>"

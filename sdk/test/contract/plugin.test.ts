@@ -68,6 +68,17 @@ describe("runPluginContract", () => {
     );
   });
 
+  test("rejects a declared certificate authority without its factory", async () => {
+    const manifest = {
+      ...TestPluginManifest,
+      contributes: { certificateAuthorities: [{ id: "local-ca", module: "./ca.ts" }] },
+    };
+
+    const result = await Effect.runPromise(Effect.result(runPluginContract({ manifest })));
+
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ContractFailure" } });
+  });
+
   test("validates declared service type static map entries", async () => {
     await expectPluginContractFailure(
       {

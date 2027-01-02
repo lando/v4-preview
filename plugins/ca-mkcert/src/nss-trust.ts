@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import type { PluginStateStore } from "@lando/sdk/plugins";
 import type { TrustStoreStatus } from "@lando/sdk/schema";
 import type { ProcessRunner } from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
@@ -7,8 +8,15 @@ import { type Context, Effect } from "effect";
 import type { HostEnv } from "./homebrew-trust.ts";
 import { parseCertificate } from "./host-trust.ts";
 import { failureDetail } from "./mkcert-command.ts";
+import { type NssImport, type NssTarget, makeNssChanges } from "./nss-changes.ts";
 import { type NssDatabase, inventoryNssDatabases } from "./nss-databases.ts";
-import { type NssStore, inspectNssStore, nssDisplayText, usableNssLabel } from "./nss-store.ts";
+import {
+  type NssStore,
+  type ReadableNssStore,
+  inspectNssStore,
+  nssDisplayText,
+  usableNssLabel,
+} from "./nss-store.ts";
 import {
   installNssCertutil,
   nssInstallLimit,
@@ -29,6 +37,10 @@ type NssVerdict = { readonly action: "add" | "repair" | "leave"; readonly status
 export interface NssInspection extends NssVerdict {
   readonly database: NssDatabase;
   readonly changed: boolean;
+}
+
+export interface NssInstallResult extends NssInspection {
+  readonly addition?: { readonly store: ReadableNssStore; readonly ownsNickname: boolean };
 }
 
 const verdict = (database: NssDatabase, store: NssStore): NssVerdict => {
@@ -115,12 +127,19 @@ const inspectDatabase = (database: NssDatabase, root: string): NssInspection => 
 
 export interface NssTrustOptions {
   readonly processRunner: Context.Service.Shape<typeof ProcessRunner>;
+  readonly stateStore: PluginStateStore;
   readonly env: HostEnv;
   readonly platform: string;
   readonly exists?: ((path: string) => boolean) | undefined;
 }
 
-export const makeNssTrust = ({ processRunner, env, platform, exists = existsSync }: NssTrustOptions) => {
+export const makeNssTrust = ({
+  processRunner,
+  stateStore,
+  env,
+  platform,
+  exists = existsSync,
+}: NssTrustOptions) => {
   const located = Effect.promise(async () =>
     (await inventoryNssDatabases(env, platform)).filter(({ inUse }) => inUse),
   );
@@ -130,18 +149,34 @@ export const makeNssTrust = ({ processRunner, env, platform, exists = existsSync
 
   const installInto = Effect.fnUntraced(function* (
     binary: string,
-    input: { readonly caroot: string; readonly root: string },
-    database: NssDatabase,
-  ) {
-    const before = inspectNssStore(database, input.root);
+    input: NssImport,
+    { entry: { database }, store: before, matches, timeoutMs }: NssTarget,
+  ): Effect.fn.Return<NssInstallResult> {
     const { action, status } = verdict(database, before);
     const unchanged = { database, action, status, changed: false };
-    if (action === "leave" || before.kind === "unreadable") return unchanged;
-    const path = join(input.caroot, "rootCA.pem");
+    if (action === "leave") return unchanged;
     const nickname = mkcertNickname(input.root);
-    const added = yield* write(binary, before.files, ["-A", "-t", "C,,", "-n", nickname, "-i", path]);
+    const added = yield* write(binary, before.files, { kind: "add", nickname, root: input.root, timeoutMs });
     const after = inspectNssStore(database, input.root);
-    if (added.exitCode !== 0) {
+    const inspected = verdict(database, after);
+    if (after.kind !== "unreadable" && !matches(after)) {
+      return {
+        ...unchanged,
+        status: {
+          ...status,
+          state: "unknown",
+          reason: "database-replaced",
+          detail: "The browser database moved or was replaced.",
+          remediation: "Run `lando setup` to review and install browser trust.",
+        },
+      };
+    }
+    const ownsNickname = after.kind === "present" && after.label === nickname && usableNssLabel(after);
+    const addition =
+      before.kind === "absent" && after.kind === "present" && inspected.status.state === "trusted"
+        ? { store: after, ownsNickname }
+        : undefined;
+    if (added.exitCode !== 0 && addition === undefined) {
       let detail = failureDetail(added);
       const lockedToken =
         detail.includes("SEC_ERROR_TOKEN_NOT_LOGGED_IN") || detail.includes("SEC_ERROR_BAD_PASSWORD");
@@ -150,13 +185,12 @@ export const makeNssTrust = ({ processRunner, env, platform, exists = existsSync
       if (
         before.kind === "absent" &&
         after.kind === "present" &&
-        after.label === nickname &&
-        usableNssLabel(after) &&
+        ownsNickname &&
         after.legacy === "missing" &&
         after.modern === "missing"
       ) {
         // certutil can insert the certificate before it discovers that it cannot set trust.
-        const removed = yield* write(binary, after.files, ["-D", "-n", after.label]);
+        const removed = yield* write(binary, after.files, { kind: "delete", nickname, timeoutMs });
         if (removed.exitCode !== 0)
           detail += ` Could not remove the incomplete import: ${failureDetail(removed)}`;
       } else if (before.kind === "absent" && after.kind === "unreadable") {
@@ -170,20 +204,27 @@ export const makeNssTrust = ({ processRunner, env, platform, exists = existsSync
           reason: "install-failed",
           detail,
           remediation: lockedToken
-            ? `In ${database.browser}'s certificate settings, unlock the certificate store, import ${path}, and trust it to identify websites.`
+            ? `In ${database.browser}'s certificate settings, unlock the certificate store, import ${join(input.caroot, "rootCA.pem")}, and trust it to identify websites.`
             : `Close ${database.browser} if it reports the database is locked, then run \`lando setup\` again.`,
         },
-      } satisfies NssInspection;
+      };
     }
-    const inspected = verdict(database, after);
-    return inspected.status.state === "trusted"
-      ? {
-          ...inspected,
-          database,
-          changed: true,
-          status: { ...inspected.status, detail: `Restart ${database.browser} to use it.` },
-        }
-      : { ...inspected, database, changed: false };
+    const changed = inspected.status.state === "trusted" && (before.kind === "present" || ownsNickname);
+    const result = { ...inspected, database, changed, ...(addition === undefined ? {} : { addition }) };
+    const detail = `Restart ${database.browser} to use it.`;
+    return changed ? { ...result, status: { ...result.status, detail } } : result;
+  });
+
+  const changes = makeNssChanges({
+    stateStore,
+    findCertutil,
+    setupToolRemediation: Effect.map(nssInstallLimit(exists), (limit) =>
+      toolMissingRemediation(env.PATH ?? "", limit),
+    ),
+    installInto,
+  });
+  const inspect = Effect.fn("Nss.inspect")(function* (root: string) {
+    return (yield* located).map((database) => inspectDatabase(database, root));
   });
 
   return {
@@ -202,35 +243,14 @@ export const makeNssTrust = ({ processRunner, env, platform, exists = existsSync
       const candidate = nssPackage(exists);
       return candidate === undefined ? [] : [installNssCertutil(candidate, findCertutil)];
     }),
-    inspect: Effect.fn("Nss.inspect")(function* (root: string) {
-      return (yield* located).map((database) => inspectDatabase(database, root));
-    }),
-    install: Effect.fn("Nss.install")(function* (
-      caroot: string,
-      root: string,
-      inspections: ReadonlyArray<NssInspection>,
-    ) {
-      const binary = findCertutil();
-      if (binary === null && inspections.some(({ action }) => action !== "leave")) {
-        const remediation = toolMissingRemediation(env.PATH ?? "", yield* nssInstallLimit(exists));
-        return inspections.map((entry) =>
-          entry.action === "leave"
-            ? entry
-            : {
-                ...entry,
-                status: {
-                  ...entry.status,
-                  detail: `${entry.status.detail} NSS's certutil is not installed, so setup could not update this database.`,
-                  remediation,
-                },
-              },
-        );
-      }
-      return yield* Effect.forEach(inspections, (entry) =>
-        binary !== null && entry.action !== "leave"
-          ? installInto(binary, { caroot, root }, entry.database)
-          : Effect.succeed(entry),
+    inspect,
+    install: (caroot: string, root: string, rows: ReadonlyArray<NssInspection>) =>
+      changes.install({ caroot, root }, rows),
+    refresh: Effect.fn("Nss.refresh")(function* (input: NssImport) {
+      const rows = yield* Effect.forEach(yield* located, (database) =>
+        Effect.yieldNow.pipe(Effect.andThen(Effect.sync(() => inspectDatabase(database, input.root)))),
       );
+      return yield* changes.refresh(input, rows);
     }),
   };
 };

@@ -131,9 +131,8 @@ export const COMMAND_WARNING_CODES = {
     owner: "@lando/engine",
   },
   LANDO_CA_TRUST_INCOMPLETE: {
-    summary:
-      "Setup attempted to install CA trust, but a host trust store is not confirmed to trust the local CA.",
-    remediation: "Follow the store-specific advice to install or verify the local CA in that store.",
+    summary: "Lando could not establish or verify local CA trust in one or more host trust stores.",
+    remediation: "Run lando setup or follow the store-specific advice to install or verify CA trust.",
     context: {
       store: "Trust store identifier.",
       location: "Location of the store, when known.",

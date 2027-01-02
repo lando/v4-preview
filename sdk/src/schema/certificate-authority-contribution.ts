@@ -7,7 +7,7 @@ export const CertificateAuthorityContribution = Schema.Struct({
     description: "Unique CertificateAuthority implementation id.",
   }),
   module: Schema.String.annotateKey({
-    description: "Contained plugin module exporting the CertificateAuthority Layer.",
+    description: "Contained plugin module exporting a CertificateAuthority factory with make(ctx).",
   }),
   defaultFor: Schema.optionalKey(
     Schema.Struct({

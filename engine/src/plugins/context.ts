@@ -10,25 +10,17 @@
 import { posix as pathPosix } from "node:path";
 import { EventError, ManagedFileError } from "@lando/sdk/errors";
 import type { RenderEvent } from "@lando/sdk/events";
-import type {
-  AbsolutePath,
-  ManagedFile,
-  ManagedFilePlan,
-  ManagedFileResult,
-  PortablePath,
-} from "@lando/sdk/schema";
-import type {
-  ManagedFileApplyOptions,
-  ManagedFileSelector,
-  ManagedFileService,
-  StateStoreShape,
-} from "@lando/sdk/services";
+import type { ManagedFile, ManagedFilePlan, ManagedFileResult, PortablePath } from "@lando/sdk/schema";
+import type { ManagedFileApplyOptions, ManagedFileSelector, ManagedFileService } from "@lando/sdk/services";
 import type { Context, Scope } from "effect";
 import { Effect } from "effect";
 import type * as HttpClient from "effect/http/HttpClient";
 
-import { CORE_VERSION } from "../version.ts";
-import { type PluginStateStore, makePluginStateStore } from "./context-state.ts";
+import {
+  type PluginStateContextInput,
+  type PluginStateStore,
+  makeContextStateStore,
+} from "./context-state.ts";
 
 type ManagedFileServiceImpl = Context.Service.Shape<typeof ManagedFileService>;
 
@@ -187,20 +179,17 @@ const publishRenderNotWired = () =>
   );
 
 /** Build a `LandoPluginContext` whose plugin host services are scoped to `id`. */
-export const makeLandoPluginContext = (input: {
-  readonly id: string;
-  readonly managedFileService: ManagedFileServiceImpl;
-  readonly stateStore: StateStoreShape;
-  readonly pluginStateRoot: AbsolutePath;
-  readonly privateFileAccess: import("@lando/state-store/private-file-access").PrivateFileAccess;
-  readonly httpClient: HttpClient.HttpClient;
-  readonly publishRender?: LandoPluginContext["events"]["publishRender"];
-}): LandoPluginContext => ({
+export const makeLandoPluginContext = (
+  input: PluginStateContextInput & {
+    readonly id: string;
+    readonly managedFileService: ManagedFileServiceImpl;
+    readonly httpClient: HttpClient.HttpClient;
+    readonly publishRender?: LandoPluginContext["events"]["publishRender"];
+  },
+): LandoPluginContext => ({
   id: input.id,
   managedFiles: makePluginManagedFiles(input.id, input.managedFileService),
-  stateStore: makePluginStateStore(input.stateStore, input.pluginStateRoot, input.privateFileAccess, {
-    writer: CORE_VERSION,
-  }),
+  stateStore: makeContextStateStore(input),
   httpClient: input.httpClient,
   events: {
     publishRender: input.publishRender ?? publishRenderNotWired,

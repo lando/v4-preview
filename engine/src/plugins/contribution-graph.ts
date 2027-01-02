@@ -5,7 +5,7 @@ import {
   PluginLoadError,
 } from "@lando/sdk/errors";
 import type {
-  CertificateAuthorityContributionLayer,
+  CertificateAuthorityContribution as CertificateAuthorityFactory,
   ExecutableCommandLoader,
   LandoPluginModule,
 } from "@lando/sdk/plugins";
@@ -49,7 +49,7 @@ export interface LoadedPluginContribution extends DiscoveredPlugin {
 
 export type CertificateAuthorityAcquisition =
   | { readonly kind: "service"; readonly service: Context.Service.Shape<typeof CertificateAuthority> }
-  | { readonly kind: "layer"; readonly layer: CertificateAuthorityContributionLayer }
+  | { readonly kind: "contribution"; readonly contribution: CertificateAuthorityFactory }
   | { readonly kind: "module"; readonly module: string };
 
 export interface GraphCertificateAuthorityCandidate {
@@ -375,9 +375,11 @@ export const pluginCertificateAuthorities = (
 ): ReadonlyArray<GraphCertificateAuthorityCandidate> =>
   plugins.flatMap((plugin) =>
     (plugin.manifest.contributes?.certificateAuthorities ?? []).map((contribution) => {
-      const layer = plugin.entry?.certificateAuthorities?.get(contribution.id);
+      const factory = plugin.entry?.certificateAuthorities?.get(contribution.id);
       const acquisition: CertificateAuthorityAcquisition =
-        layer === undefined ? { kind: "module", module: contribution.module } : { kind: "layer", layer };
+        factory === undefined
+          ? { kind: "module", module: contribution.module }
+          : { kind: "contribution", contribution: factory };
       return {
         id: contribution.id,
         pluginName: plugin.manifest.name,

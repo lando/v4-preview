@@ -31,6 +31,7 @@ export const layer = Layer.effect(
       setup: (options) => Effect.flatMap(resolve, (authority) => authority.setup(options)),
       root: Effect.flatMap(resolve, (authority) => authority.root),
       trustStores: Effect.flatMap(resolve, (authority) => authority.trustStores),
+      refreshTrust: Effect.flatMap(resolve, (authority) => authority.refreshTrust ?? Effect.succeed([])),
       issueCert: (spec) => Effect.flatMap(resolve, (authority) => authority.issueCert(spec)),
     });
   }),

@@ -9,6 +9,7 @@ import { Effect } from "effect";
 import { readBrowserSqlite } from "../src/browser-sqlite.ts";
 import { inventoryNssDatabases } from "../src/nss-databases.ts";
 import { makeNssTrust } from "../src/nss-trust.ts";
+import { browserTrustState } from "./support/browser-trust-state.ts";
 import { type NssEntry, makeFakeCertutil } from "./support/fake-certutil.ts";
 
 const { rootA } = TEST_CERTIFICATES;
@@ -27,11 +28,16 @@ beforeEach(async () => {
 });
 afterEach(() => rm(home, { recursive: true, force: true }));
 
-const fixture = (entries: readonly NssEntry[], options?: { readonly addError: string }) => {
+const fixture = (entries: readonly NssEntry[], options?: Parameters<typeof makeFakeCertutil>[1]) => {
   const fake = makeFakeCertutil({ [dir]: entries }, options);
   return {
     fake,
-    trust: makeNssTrust({ processRunner: fake.service, env: { HOME: home, PATH: bin }, platform: "linux" }),
+    trust: makeNssTrust({
+      processRunner: fake.service,
+      stateStore: browserTrustState(home),
+      env: { HOME: home, PATH: bin },
+      platform: "linux",
+    }),
   };
 };
 

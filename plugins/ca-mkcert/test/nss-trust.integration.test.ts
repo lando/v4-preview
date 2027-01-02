@@ -1,15 +1,19 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readlink, rm, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ProcessResult, ProcessRunner, ProcessSpawnOptions } from "@lando/sdk/services";
+import type { ProcessResult } from "@lando/sdk/services";
 import { TEST_CERTIFICATES } from "@lando/sdk/test";
-import { type Context, Effect, Stream } from "effect";
+import { Effect } from "effect";
 
+import { openBrowserTrust } from "../src/browser-trust-record.ts";
 import { makeNssTrust } from "../src/nss-trust.ts";
 import { makeLocalCaHostMaintainer } from "../src/uninstall-trust.ts";
+import { browserTrustState } from "./support/browser-trust-state.ts";
+import { type NssContainerExec as Exec, containerWriter } from "./support/nss-container-writer.ts";
 
 const socket = process.env.LANDO_TEST_DOCKER_SOCKET;
 const docker = (args: readonly string[]): Promise<ProcessResult> => {
@@ -69,31 +73,6 @@ const CASES = [
   { name: "primary-password", password: true, listed: undefined, state: "untrusted", reason: "missing" },
 ] as const;
 
-type Exec = (args: ReadonlyArray<string>) => Promise<ProcessResult>;
-
-// The host-side writer gives certutil a private view. Recreate only those two links in the
-// container, where the database and root are bind-mounted at the same absolute paths.
-// A foreground timeout lets certutil reach the TTY rather than stopping on SIGTTIN.
-const containerWriter = (exec: Exec): Context.Service.Shape<typeof ProcessRunner> => ({
-  run: ({ args, env }: ProcessSpawnOptions) =>
-    Effect.promise(async () => {
-      const dir = args[2]?.replace(/^sql:/u, "") ?? "";
-      return exec([
-        "sh",
-        "-ec",
-        `db=$(mktemp -d); trap 'rm -r "$db"' EXIT
-       ln -s "$1" "$db/cert9.db"; ln -s "$2" "$db/key4.db"; shift 2
-       cmd=$1; shift; timeout --foreground --kill-after=1s 5s certutil "$cmd" -d "sql:$db" "$@"`,
-        "sh",
-        await readlink(join(dir, "cert9.db")),
-        await readlink(join(dir, "key4.db")),
-        ...(env?.NSS_TRUST_TYPE === "NSS" ? [args[0] ?? "", ...args.slice(3)] : ["unsupported-trust-mode"]),
-      ]);
-    }),
-  stream: () => Stream.die("unused"),
-  streamWithExit: () => Stream.die("unused"),
-});
-
 const removePrintedEntry = async (exec: Exec, home: string, caroot: string) => {
   const maintainer = makeLocalCaHostMaintainer({ env: { HOME: home, CAROOT: caroot, PATH: "" } });
   const plan = await Effect.runPromise(
@@ -149,14 +128,14 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
           const tty: Exec = (args) =>
             docker(["exec", "-t", "--user", `${uid}:${gid}`, "-e", "NSS_TRUST_TYPE=NSS", name, ...args]);
           const list = (dir: string) => checked(exec(["certutil", "-L", "-d", `sql:${dir}`]));
-          const trustFor = (home: string, path = "") =>
+          const trustFor = (home: string, path = "", stateStore = browserTrustState(home)) =>
             makeNssTrust({
-              processRunner: containerWriter(tty),
+              processRunner: containerWriter(tty, root),
+              stateStore,
               env: { HOME: home, PATH: path },
               platform: "linux",
             });
-          const install = async (home: string) => {
-            const trust = trustFor(home, bin);
+          const install = async (home: string, trust = trustFor(home, bin)) => {
             const before = await Effect.runPromise(trust.inspect(ROOT));
             return Effect.runPromise(trust.install(root, ROOT, before));
           };
@@ -215,6 +194,33 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
               entry.state,
               entry.reason,
             ]);
+            if (entry.name === "absent") {
+              const state = browserTrustState(home);
+              const trust = trustFor(home, bin, state);
+              const [after] = await install(home, trust);
+              expect(after).toMatchObject({ changed: true, status: { state: "trusted" } });
+              {
+                using key = new Database(join(dir, "key4.db"), { readonly: true });
+                const password = key
+                  .query<{ item1: Uint8Array }, []>("SELECT item1 FROM metaData WHERE id = 'password'")
+                  .get();
+                if (password === null) throw new Error("NSS did not create the password metadata");
+                const receipt = await Effect.runPromise(
+                  openBrowserTrust(state).pipe(Effect.flatMap((bucket) => bucket.get)),
+                );
+                expect(receipt?.additions[0]?.saltSha256).toBe(
+                  createHash("sha256").update(password.item1).digest("hex"),
+                );
+              }
+              const old = join(home, "old-db");
+              await rename(dir, old);
+              await cp(old, dir, { recursive: true });
+              const nickname = "mkcert development CA 4096";
+              await checked(exec(["certutil", "-D", "-d", `sql:${dir}`, "-n", nickname]));
+
+              expect(await Effect.runPromise(trust.refresh({ caroot: root, root: ROOT }))).toEqual([]);
+              expect(await list(dir)).not.toContain(nickname);
+            }
             if (entry.name === "primary-password") {
               const [after] = await install(home);
               expect(after?.status).toMatchObject({

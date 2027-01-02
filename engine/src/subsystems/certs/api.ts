@@ -15,6 +15,7 @@
  *   install-to-trust-store path is plugin-implemented.
  * - Trust-store install is `PrivilegeService`-aware on platforms that
  *   require elevation.
+ * - An authority may refresh browser trust at activation without elevation.
  */
 
 import { CaError } from "@lando/sdk/errors";
