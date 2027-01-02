@@ -53,7 +53,7 @@ export const source = {
   },
   messages: [
     {
-      text: "After 'lando start', run 'lando info' for the Ghost and inbox URLs. Open /ghost/ on the Ghost site to activate your theme.",
+      text: "After 'lando start', run 'lando open --path /ghost/' to activate your theme. Run 'lando info' for the site and inbox URLs.",
     },
   ],
 } as const satisfies RecipeSource;
