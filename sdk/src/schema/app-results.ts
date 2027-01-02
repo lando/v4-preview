@@ -5,7 +5,7 @@ import { FileSyncInfo } from "./file-sync-policy.ts";
 import { AppLifecycleEventName } from "./landofile-events.ts";
 import { StorageScope } from "./mounts.ts";
 import { CheckResult } from "./networking.ts";
-import { PagePlan } from "./pages.ts";
+import { PagePlan } from "./page-plan.ts";
 import { OwnedResourcesCleanupResult } from "./resource-ownership.ts";
 import { ServiceInfo, StartedService } from "./service-info.ts";
 import { ContainerBringDownReceipt, ServiceShutdownObservation } from "./service-shutdown.ts";

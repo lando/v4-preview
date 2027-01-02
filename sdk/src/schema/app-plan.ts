@@ -26,7 +26,7 @@ import {
   RouteRef,
   ScanPlan,
 } from "./networking.ts";
-import { PagePlan } from "./pages.ts";
+import { PagePlan } from "./page-plan.ts";
 import { landoNativeAppSlug, landoSharedCrossAppNetworkName, normalizeAppSlug } from "./physical-names.ts";
 import {
   AbsoluteContainerPath,
