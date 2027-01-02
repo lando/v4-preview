@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withPathEntries } from "@lando/container-runtime/environment-path-entries";
 import { ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
+import { php83ServiceType } from "../src/services/php.ts";
 import { planMysqlApp as planApp } from "./support/mysql-planner.ts";
 import { refusedIssues } from "./support/refused-plan.ts";
 
@@ -113,6 +114,34 @@ describe("where PHP ini files go", () => {
     const plan = await planWeb({ image: "ghcr.io/acme/php:8.3", ...input }, services);
     expect(iniFiles(plan)).toEqual([`${LANDO}/${file}`]);
     expect(scanDir(plan)).toBe(`:${LANDO}`);
+    expect(scanDir(plan, ["PHP_INI_SCAN_DIR=:/image"])).toBe(`:/image:${LANDO}`);
+  });
+});
+
+describe("the lando xdebug switch", () => {
+  const switchFile = async (input: Input) => {
+    const { tooling } = await Effect.runPromise(
+      php83ServiceType.resolve({
+        appName: "myapp",
+        name: "web",
+        service: config({ type: "php:8.3", xdebug: true, ...input }),
+        appRoot: "/srv/app",
+        metadata: { resolvedAt: "2026-10-28T00:00:00Z", source: "php-ini-delivery", runtime: 4 },
+      }),
+    );
+    return String(tooling?.xdebug?.cmd?.[2]).match(/^ini="(.+)"$/mu)?.[1];
+  };
+
+  test.each([
+    { input: {}, directory: STOCK },
+    { input: { environment: { PHP_INI_SCAN_DIR: "/custom" } }, directory: LANDO },
+  ])("writes to $directory on a stock image with $input", async ({ input, directory }) => {
+    expect(await switchFile(input)).toBe(`${directory}/zz-lando-xdebug.ini`);
+  });
+
+  test.each(authorOwned)("writes to Lando's directory, which %j reads last", async (runtime) => {
+    expect(await switchFile(runtime)).toBe(`${LANDO}/zz-lando-xdebug.ini`);
+    const plan = await planWeb({ ...runtime, xdebug: true });
     expect(scanDir(plan, ["PHP_INI_SCAN_DIR=:/image"])).toBe(`:/image:${LANDO}`);
   });
 });

@@ -107,7 +107,8 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
     composerStepId: PHP_COMPOSER_STEP_ID,
   });
   if (packages !== undefined) ctx.addBuildStep(packages);
-  if (hasPhpIniFiles(service)) {
+  // `lando xdebug on|off` writes its settings to the same directory.
+  if (hasPhpIniFiles(service) || xdebug !== false) {
     const directory = phpIniDirectory(policy, service.environment);
     scanPhpIniDirectory(ctx, directory);
     addPhpConfigFileMount(ctx, directory);
