@@ -1685,6 +1685,10 @@
       "digest": "1e714e8c8c890cdb12076f1c8cd02849aeb4d4af7c494514d303d1667e4d7048"
     },
     {
+      "fixture": "docs/guides/open-your-app/fixtures/open-your-app",
+      "digest": "e3fbb22a5f4078c47f6970a440cf9c3e0c1ea03014cca3e6d2955941e020769b"
+    },
+    {
       "fixture": "docs/guides/opensearch/fixtures/opensearch-demo",
       "digest": "d3c56e3f0c881c2f6f158d600bad70287b305c66739cac7753024ea1d03892b3"
     },
@@ -2571,7 +2575,7 @@
     },
     {
       "fixture": "docs/guides/wordpress-multisite/fixtures/wp-network",
-      "digest": "10c1c736ba31bfdeb20d6d45d31de97338466512fcdfbd8e1aedd5b1f89d65bb"
+      "digest": "aecc8d1a080803515c929046d2c9e19f1518130da86f0faa7c8ab9fded926819"
     },
     {
       "fixture": "docs/guides/wordpress-vite/fixtures/wordpress-vite",

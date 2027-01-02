@@ -90,7 +90,7 @@ lando mariadb -e 'SELECT username, email FROM users;'
 
 `lando craft help` prints `Welcome to Craft CMS version` with the installed 5.x version, then lists the CLI commands. Craft has no `--help` or `--version` flag, so use `lando craft help <command>` for one command's options. The query's output includes `admin`. If you init with `--answer=database=mysql:8.0`, use `lando mysql` instead of `lando mariadb`.
 
-Run `lando open`. A fresh install serves "Welcome to Craft CMS". Run `lando open --path admin` for the control panel and sign in with the admin username and password you chose.
+Run `lando open`. A fresh install serves "Welcome to Craft CMS". Run `lando open admin` for the control panel and sign in with the admin username and password you chose.
 
 ## Add a plugin
 

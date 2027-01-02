@@ -363,7 +363,7 @@ lando open docs.route-order.lndo.site
 Give only the hostname. Lando adds the scheme, the router port, and the route's
 path prefix. With the router on the default HTTPS port, this opens the `wild`
 service at `https://docs.route-order.lndo.site`. Add `--print` to see the URL without
-opening a browser. You can't combine a hostname with `--service` or `--all`.
+opening a browser. You can't combine a hostname with `--service` or `--all`. For everything else `lando open` does, see [Open your app in a browser](../cli/open-your-app.mdx).
 
 A wildcard matches a hostname by three rules:
 
@@ -400,6 +400,8 @@ lando open --path user/login
 lando open --service api --path users
 lando open docs.route-order.lndo.site --path 'search?q=lando#results'
 ```
+
+If you open the same page often, [give it a name](../cli/open-your-app.mdx#give-a-page-a-name) and run `lando open <name>`.
 
 Lando puts the path after the route's own path prefix. The `api` service above is
 routed at `app.route-order.lndo.site/api`, so the second command opens

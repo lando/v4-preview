@@ -75,6 +75,10 @@ line and the lower layer's value applies again. Run `lando app:config:lint` to
 catch a name that doesn't match a service; a typo is an error, not a reason
 to fall back to `web`.
 
+## Name the pages you open
+
+List pages such as an admin screen under `pages:`, then run `lando open admin`. See [Give a page a name](../cli/open-your-app.mdx#give-a-page-a-name).
+
 ## Type and quote values
 
 Lando types an unquoted value only when it is spelled exactly `true`, `false`, `null`, or a decimal number such as `8080`, `-1`, or `1.5`. Quotes always make text.

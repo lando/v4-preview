@@ -52,6 +52,7 @@ test("Ghost runs the existing theme with persistent SQLite and local SMTP", asyn
     },
   });
   expect(document.services?.[ServiceName.make("inbox")]?.type).toBe("mailpit");
+  expect(document.pages).toEqual({ admin: "ghost/" });
 });
 
 test("gscan uses the image's scanner and checks the theme root from any directory", async () => {
