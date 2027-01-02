@@ -1,5 +1,5 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import { DataTransferError, VolumeOperationError } from "@lando/sdk/errors";
+import { DataTransferError, StateStoreError, VolumeOperationError } from "@lando/sdk/errors";
 import { ProviderId, type SnapshotHandle, type VolumeSnapshotRef } from "@lando/sdk/schema";
 import type { RuntimeProviderShape, StateBucket } from "@lando/sdk/services";
 import { Context, Effect, Schema } from "effect";
@@ -118,13 +118,30 @@ export const removeNativeSnapshot = Effect.fnUntraced(function* (
   }
   const proof = yield* checkpointReceipt(persistence, info);
   const confirmed = { ...info, nativeRemovalProof: proof };
-  const save = bucket
-    .mutate((current) =>
-      current !== null && sameSidecar(current, info)
+  const writeReceipt = (retry: boolean) =>
+    bucket.mutate((current) =>
+      current !== null && (sameSidecar(current, info) || (retry && sameSidecar(current, confirmed)))
         ? Effect.succeed({ _tag: "Set", value: confirmed, result: undefined } as const)
         : Effect.fail(stateFailure("verify-sidecar", info.id)),
-    )
-    .pipe(mapFailures((cause) => stateFailure("confirm-removal", cause)));
+    );
+  const failedWrite = (cause: unknown) =>
+    cause instanceof StateStoreError && cause.reason === "io" && cause.operation === "set";
+  // Only this attempt has the provider's acknowledgement. Retry the write once under
+  // the member lock. A failed directory sync can leave the exact receipt visible.
+  const save = writeReceipt(false).pipe(
+    Effect.catchIf(failedWrite, () => writeReceipt(true)),
+    mapFailures((cause) =>
+      failedWrite(cause)
+        ? new DataTransferError({
+            operation: "confirm-removal",
+            message: `The provider confirmed deletion of snapshot ${info.id}, but Lando could not confirm saving the receipt.`,
+            remediation:
+              "Keep the snapshot record. Check disk space and permissions before retrying cleanup. An empty image list cannot replace a missing receipt.",
+            cause,
+          })
+        : stateFailure("confirm-removal", cause),
+    ),
+  );
   yield* Effect.uninterruptibleMask((restore) => restore(remove(native, true)).pipe(Effect.andThen(save)));
   return confirmed;
 });

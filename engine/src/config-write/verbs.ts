@@ -1,18 +1,22 @@
-import type { LandofileWriteValidationError } from "@lando/sdk/errors";
+import { mapFailures } from "@lando/sdk/command-result";
+import { emitLandofileYamlEither, isPlainRecord } from "@lando/sdk/landofile";
 import {
   type ValidationIssue,
   type ValidationIssuePath,
   formatValidationIssuePath,
   validationIssue,
 } from "@lando/sdk/schema";
+import { REDACTED } from "@lando/sdk/secrets";
 import { Effect, Result } from "effect";
 import { captureCommandWarnings } from "../services/command-warnings.ts";
+import { safeSetAffectedPaths } from "./definition-edit.ts";
 import {
   type ConfigDocument,
   persistMutation,
   resolveDocumentEffect as resolve,
   validateWrite,
 } from "./document.ts";
+import { getAtPath, unsetAtPath } from "./dot-path.ts";
 import { prepareConfigEdit } from "./prepare-edit";
 import { selectedEntryRefusal } from "./selected-entry.ts";
 import {
@@ -26,14 +30,17 @@ import type { UnsupportedEdit } from "./unsupported-edit.ts";
 import { type variantTarget, variantUnsetPath } from "./variant-target.ts";
 import { replacementSuggestion } from "./write-advice.ts";
 import { type ValueType, writeValidationErrorFromIssues } from "./write-core";
-import { setCandidates, writeIntent, writePathRefusal } from "./write-intent";
+import { type WritePathPolicy, setCandidates, writeIntent, writePathRefusal } from "./write-intent";
 import {
   type DecodeAttempt,
   failureRemediation,
   interpretationLabel,
   mergeAttemptIssues,
+  redactDecodeAttempts,
+  redactSerializationFailure,
 } from "./write-issues.ts";
 import { locateYamlEdit, readEditDocument } from "./yaml-locate";
+import { canExcludeYamlSelection } from "./yaml-reference.ts";
 
 export {
   type ConfigDocument,
@@ -42,8 +49,6 @@ export {
   noEditorError,
 } from "./document.ts";
 export { runEditVerb } from "./edit.ts";
-
-type WritePathPolicy = (path: ValidationIssuePath) => LandofileWriteValidationError | undefined;
 
 interface WriteSelection<D, A> {
   readonly key: string;
@@ -67,6 +72,8 @@ export const runSetVerb = Effect.fnUntraced(function* <
       readonly raw: string;
       readonly checkedValue?: unknown;
       readonly type?: ValueType | undefined;
+      /** The raw text came from a file or stdin and must not be echoed. */
+      readonly redactValue?: boolean | undefined;
       readonly masking?: ConfigMasking;
     },
 ) {
@@ -82,7 +89,18 @@ export const runSetVerb = Effect.fnUntraced(function* <
   const key = selection?.key ?? input.key;
   const target = yield* Effect.fromResult(resolveSetPath(tree, key, input.file));
   const document = readEditDocument(source, input.syntax.policy);
-  const setPath = Effect.fnUntraced(function* (path: ValidationIssuePath, preview: boolean) {
+  const withoutSelection = (path: ValidationIssuePath) => {
+    if (Result.isFailure(document)) return undefined;
+    if (getAtPath(tree, path) === undefined) return source;
+    if (document.success.anchors.size !== 0 && !canExcludeYamlSelection(document.success, path))
+      return undefined;
+    const { changed, next } = unsetAtPath(tree, path);
+    if (!changed || !isPlainRecord(next)) return undefined;
+    const comparison = emitLandofileYamlEither(next);
+    return Result.isSuccess(comparison) ? comparison.success : undefined;
+  };
+  const attemptSet = Effect.fnUntraced(function* (path: ValidationIssuePath, preview: boolean) {
+    const issueTarget = { file: input.file, key: input.key, path };
     const denied = input.checkPath?.(path);
     if (denied) return yield* Effect.fail(denied);
     const candidates = yield* Effect.fromResult(
@@ -104,7 +122,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
           continue;
         }
       }
-      const pathRefusal = writePathRefusal(paths, input);
+      const pathRefusal = writePathRefusal(paths, input, input.redactValue ? path : undefined);
       if (pathRefusal) return yield* Effect.fail(pathRefusal);
       const text = changed
         ? yield* prepareConfigEdit({
@@ -124,23 +142,32 @@ export const runSetVerb = Effect.fnUntraced(function* <
           original: { text: source, tree },
           candidate: { text, tree: candidate.next },
           paths: [path, ...paths],
+          ...(input.redactValue && {
+            redactDiagnostics: { path, comparisonText: () => withoutSelection(path) },
+          }),
         },
         baseline,
       );
       const { remainingIssues, blocking } = evaluated;
       baseline = evaluated.baseline;
       if (blocking.length === 0) {
+        const changedPaths = paths.map(formatValidationIssuePath);
+        const affectedPaths = input.redactValue
+          ? safeSetAffectedPaths(paths, path, candidate.value)
+          : changedPaths;
         yield* persistMutation(input, {
           text,
           shouldWrite: changed && !input.dryRun && !preview,
           ...evaluated,
+          indexedWarningSelectors: input.redactValue && input.schema === "LandofileShape",
           warnings: [...evaluated.warnings, ...(selection?.warnings ?? [])],
         });
         return Result.succeed({
           key,
-          value: (yield* SelectionReader)(candidate.next, path, input.masking),
+          value: input.redactValue ? REDACTED : (yield* SelectionReader)(candidate.next, path, input.masking),
           changed,
-          affectedPaths: paths.map(formatValidationIssuePath),
+          affectedPaths,
+          ...(input.redactValue && { changedPaths }),
           dryRun: input.dryRun,
           ...(input.project && { projection: input.project(evaluated.decoded, path) }),
           ...(remainingIssues.length > 0 ? { remainingIssues } : {}),
@@ -159,16 +186,26 @@ export const runSetVerb = Effect.fnUntraced(function* <
         ),
     );
     const reported = kindAccepted.length > 0 ? kindAccepted : attempts;
-    const issues = mergeAttemptIssues(reported);
+    const visible = input.redactValue ? redactDecodeAttempts(reported, path) : reported;
     return yield* Effect.fail(
       writeValidationErrorFromIssues({
         file: input.file,
         path: input.key,
-        issues,
-        remediation: failureRemediation(reported, { file: input.file, key: input.key, path }, input.schema),
+        issues: mergeAttemptIssues(visible),
+        remediation: failureRemediation(visible, issueTarget, input.schema),
       }),
     );
   });
+  const setPath = (path: ValidationIssuePath, preview: boolean) => {
+    const attempt = attemptSet(path, preview);
+    return input.redactValue
+      ? attempt.pipe(
+          mapFailures((error) =>
+            redactSerializationFailure(error, { file: input.file, key: input.key, path }),
+          ),
+        )
+      : attempt;
+  };
   const result = yield* setPath(target.path, false);
   if (Result.isSuccess(result)) return result.success;
   const { definitionPath: path } = result.failure;

@@ -8,6 +8,8 @@ const remedies = {
   "unsupported-runtime":
     "Request node20 or node24 explicitly for Linux x64 or arm64 with glibc and a pinned source. Alpine and musl are unverified.",
   "unsupported-image": "Select an explicit pinned Linux image candidate id with its matching architecture.",
+  "image-metadata-mismatch":
+    "Provide the exact pinned OCI index, platform manifest and config bytes for this image candidate.",
   "no-reviewed-default":
     "No image default has passed provider acceptance; select a candidate for inspection only.",
   "provider-acceptance-unverified":
@@ -17,7 +19,7 @@ const remedies = {
   "download-receipt-mismatch":
     "Ask the trusted host downloader to acquire the exact pinned file and return its matching receipt.",
   "offline-artifact-missing":
-    "Provision and verify the pinned artifact through the host downloader before retrying offline.",
+    "Have the host cache the pinned archive or OCI metadata before retrying offline.",
   "artifact-missing":
     "Acquire the pinned artifact through the host downloader before validating its receipt.",
 } as const;
@@ -29,6 +31,7 @@ export class GithubActionsPinError extends Schema.TaggedError<GithubActionsPinEr
       "invalid-catalog",
       "unsupported-runtime",
       "unsupported-image",
+      "image-metadata-mismatch",
       "no-reviewed-default",
       "provider-acceptance-unverified",
       "invalid-download-request",
