@@ -74,6 +74,8 @@ export interface ConfigOptions {
   readonly subcommand?: Exclude<(typeof CONFIG_SUBCOMMANDS)[number], "describe">;
   readonly key?: string;
   readonly value?: string;
+  /** Keep the value out of write results and diagnostics. */
+  readonly redactValue?: boolean;
   readonly type?: ValueType;
   readonly format?: "json" | "yaml" | "table";
   readonly path?: string;
@@ -337,7 +339,8 @@ const metaConfigSet = Effect.fnUntraced(function* (
         message: "`lando config set` requires a <key.path> and a <value>.",
         file: "",
         issues: [validationIssue([], "Missing key path or value.")],
-        remediation: "Usage: `lando config set <key.path> <value> [--type string|number|boolean|json|yaml]`.",
+        remediation:
+          "Usage: `lando config set <key.path> <value> [--type string|number|boolean|json|yaml]`, or --value-file <path> instead of <value>.",
       }),
     );
   }
@@ -346,11 +349,21 @@ const metaConfigSet = Effect.fnUntraced(function* (
     runSetVerb({
       ...installationDocument(path, attempt),
       key,
-      checkPath: (target) => {
+      checkPath: (target, safeIssuePath) => {
         const [root] = target;
         if (root === "hostEvents") return hostEventsWriteError(key, path);
         const unknown = unknownConfigKey(target);
         if (unknown === undefined) return undefined;
+        if (safeIssuePath !== undefined) {
+          const message = "The change would introduce an unsupported config.yml key.";
+          return new LandofileWriteValidationError({
+            message,
+            file: path,
+            path: key,
+            issues: [validationIssue(safeIssuePath, message)],
+            remediation: "Run `lando config describe` to list the valid keys.",
+          });
+        }
         if (typeof root !== "string" || !isAppOnlyConfigKey(root))
           return unknownKeyError("set", { path: target, unknown }, path);
         return new LandofileWriteValidationError({
@@ -363,6 +376,7 @@ const metaConfigSet = Effect.fnUntraced(function* (
       },
       raw,
       type: options.type,
+      redactValue: options.redactValue,
       dryRun,
       masking: configMasking,
     }),

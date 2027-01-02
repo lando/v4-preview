@@ -92,7 +92,7 @@ import { confirmCommand } from "../require-confirmation";
 import { extractSpecParsedArgv } from "../spec/command-boundary";
 import { EmptyResultSchema, type LandoCommandSpec, notImplementedErrorForMeta } from "../spec/command-spec";
 import { booleanFlag, specArgsOf, specFlagsOf, stringArrayFlag, stringFlag } from "../spec/input-coercion";
-import { configWriteOptionsFromInput, validateConfigInput } from "./shared";
+import { configWriteOptionsFromInput, resolveConfigWriteOptions, validateConfigInput } from "./shared";
 
 const extractRawArgv = (input: unknown): ReadonlyArray<string> => {
   if (typeof input !== "object" || input === null || !("argv" in input)) return [];
@@ -137,7 +137,12 @@ export const metaConfigSpec: LandoCommandSpec<ConfigResult> = withMaskedSelectio
   validateInput: (input) => validateConfigInput("meta:config", input),
   redactionTokens: configRedactionTokens,
   run: Effect.fn("ConfigCommand.run")(function* (input: unknown) {
-    const result = yield* runConfig(metaConfigOptionsFromInput(input, yield* CliInvocation));
+    const options = metaConfigOptionsFromInput(input, yield* CliInvocation);
+    const resolved = yield* resolveConfigWriteOptions(input, options, {
+      command: "meta:config",
+      label: "config",
+    });
+    const result = yield* runConfig(resolved);
     // A view carries host-event tokens from the operation; merge the name-based document tokens
     // a view without them would compute, so neither set displaces the other. A get needs no
     // merge here: the masked selection attaches the document tokens and the boundary adds the
