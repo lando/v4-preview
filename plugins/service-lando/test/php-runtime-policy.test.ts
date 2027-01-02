@@ -72,6 +72,10 @@ test.each([
 });
 
 const aliases = ["php", "docker.io/library/php", "index.docker.io/php", "registry-1.docker.io/library/php"];
+const externalFamilies = [
+  ["bullseye", "8.2"],
+  ["trixie", "8.3"],
+] as const;
 for (const via of ["apache", "fpm", "cli"] satisfies readonly PhpVia[]) {
   test.each(aliases)(`preserves the catalog Apache stamp for ${via} through %s`, (repository) => {
     // Given
@@ -101,14 +105,18 @@ for (const via of ["apache", "fpm", "cli"] satisfies readonly PhpVia[]) {
       reference: phpImageFor("8.3", via),
     });
   });
-  test.each(aliases)(
-    `proves external bullseye family without claiming ${via} process authority through %s`,
-    (repository) => {
+  test.each(
+    aliases.flatMap((repository) =>
+      externalFamilies.map(([suite, tagVersion]) => [suite, tagVersion, repository] as const),
+    ),
+  )(
+    `proves external %s family without claiming ${via} process authority through %s`,
+    (suite, tagVersion, repository) => {
       // Given
       const service = Schema.decodeUnknownSync(ServiceConfig)({
         type: "php:8.3",
         via,
-        image: `${repository}:8.2-${via}-bullseye`,
+        image: `${repository}:${tagVersion}-${via}-${suite}`,
       });
       // When
       const policy = resolvePhpRuntimePolicy(service, "8.3", via);
@@ -117,23 +125,7 @@ for (const via of ["apache", "fpm", "cli"] satisfies readonly PhpVia[]) {
         artifactSource: "image",
         processAuthority: "image-default",
         logMode: "console-only",
-        baseFamily: { kind: "known", family: "debian-bullseye", evidence: "canonical-reference" },
-      });
-    },
-  );
-  test.each(aliases)(
-    `proves external trixie family without claiming ${via} process authority through %s`,
-    (repository) => {
-      const service = Schema.decodeUnknownSync(ServiceConfig)({
-        type: "php:8.3",
-        via,
-        image: `${repository}:8.3-${via}-trixie`,
-      });
-      expect(resolvePhpRuntimePolicy(service, "8.3", via)).toMatchObject({
-        artifactSource: "image",
-        processAuthority: "image-default",
-        logMode: "console-only",
-        baseFamily: { kind: "known", family: "debian-trixie", evidence: "canonical-reference" },
+        baseFamily: { kind: "known", family: `debian-${suite}`, evidence: "canonical-reference" },
       });
     },
   );

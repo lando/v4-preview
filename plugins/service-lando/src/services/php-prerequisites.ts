@@ -74,7 +74,10 @@ const PHP_APT_MANIFEST_PATH = "/usr/local/share/lando/php-apt-manifest.txt";
 const VERSIONS_WITHOUT_MBSTRING: ReadonlyArray<SupportedPhpVersion> = ["8.6"];
 
 /** Debian packages and extensions Lando adds to the official image of one PHP version. */
-const prerequisitesFor = (version: SupportedPhpVersion, suite: PhpDebianSuite) =>
+const prerequisitesFor = (
+  version: SupportedPhpVersion,
+  suite: PhpDebianSuite = PHP_STOCK_DEBIAN_SUITE[version],
+) =>
   VERSIONS_WITHOUT_MBSTRING.includes(version)
     ? {
         aptPackages: [...phpAptPackages(suite), "libonig-dev"].sort(),
@@ -142,11 +145,8 @@ export const PHP_PREREQUISITES_STEP_ID = "service-lando.php:prerequisites" as co
 
 export const PHP_COMPOSER_STEP_ID = "service-lando.php:composer" as const;
 
-export const phpPrerequisitesBuildKeyInputs = (
-  version: SupportedPhpVersion,
-  suite: PhpDebianSuite = PHP_STOCK_DEBIAN_SUITE[version],
-) => ({
-  aptPackages: prerequisitesFor(version, suite).aptPackages,
+export const phpPrerequisitesBuildKeyInputs = (version: SupportedPhpVersion) => ({
+  aptPackages: prerequisitesFor(version).aptPackages,
   extensions: PHP_COMMON_EXTENSIONS,
 });
 
@@ -216,14 +216,13 @@ export const assertPhpComposerCompatible = (phpVersion: string, composerValue: u
 export const phpPrerequisiteBuildSteps = (
   version: SupportedPhpVersion,
   composer: unknown = undefined,
-  suite: PhpDebianSuite = PHP_STOCK_DEBIAN_SUITE[version],
 ): ReadonlyArray<ServiceBuildStepIntent> => {
   const prerequisites: ServiceBuildStepIntent = {
     id: PHP_PREREQUISITES_STEP_ID,
     phase: "build",
-    command: phpPrerequisitesCommand(version, suite),
+    command: phpPrerequisitesCommand(version),
     user: "root",
-    buildKeyInputs: phpPrerequisitesBuildKeyInputs(version, suite),
+    buildKeyInputs: phpPrerequisitesBuildKeyInputs(version),
   };
   const release = resolvePhpComposer(composer);
   if (release === false) return [prerequisites];

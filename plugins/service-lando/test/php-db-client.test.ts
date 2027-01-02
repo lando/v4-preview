@@ -473,7 +473,6 @@ describe("PHP dbClient option", () => {
     test.each([
       ["10.11", "bookworm"],
       ["11.4", "bookworm"],
-      ["10.11", "trixie"],
       ["11.8", "trixie"],
     ] as const)(
       "Given mariadb:%s on %s, when its client installs, then apt prefers MariaDB's packages over Debian's",

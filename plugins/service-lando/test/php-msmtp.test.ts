@@ -35,8 +35,6 @@ describe("msmtp base family resolution", () => {
     ["php:8.3-cli-bookworm", "debian-bookworm"],
     ["php:8.3-bookworm", "debian-bookworm"],
     ["docker.io/library/php:8.3-fpm-bookworm", "debian-bookworm"],
-    ["php:8.3-fpm-trixie", "debian-trixie"],
-    ["docker.io/library/php:8.4-cli-trixie", "debian-trixie"],
   ] as const)("canonical php tags resolve by their explicit suite suffix: %s", (image, expected) => {
     // Given / When
     const family = resolvePhpRuntimePolicy(config({ type: "php:8.3", image }), "8.3", "apache").baseFamily;

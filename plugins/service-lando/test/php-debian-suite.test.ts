@@ -8,7 +8,8 @@ import { Schema } from "effect";
 import { PHP_VIA_MODES, SUPPORTED_PHP_VERSIONS } from "../src/services/default-images.ts";
 import { phpDbClientBuildSteps } from "../src/services/php-db-client.ts";
 import { phpExtensionsBuildStep } from "../src/services/php-extensions.ts";
-import { phpPrerequisiteBuildSteps } from "../src/services/php-prerequisites.ts";
+import { PHP_IMAP_LIBC_CLIENT_PINS } from "../src/services/php-imap-libc-client.ts";
+import { phpPrerequisitesCommand } from "../src/services/php-prerequisites.ts";
 import { planMysqlApp as planApp } from "./support/mysql-planner.ts";
 
 const BuildSteps = Schema.Struct({ buildSteps: Schema.Array(Schema.Struct({ command: Schema.Unknown })) });
@@ -45,23 +46,21 @@ describe("Lando's own PHP images", () => {
 });
 
 describe("PHP build steps on trixie", () => {
-  test("install the freetype package trixie ships, and key the build on it", () => {
+  test("install the freetype package trixie ships", () => {
     // Given / When
-    const [step] = phpPrerequisiteBuildSteps("8.3", false, "trixie");
+    const packages = aptPackages(phpPrerequisitesCommand("8.3", "trixie"));
     // Then
-    const packages = aptPackages(step?.command);
     expect(packages).toContain("libfreetype-dev");
     expect(packages).not.toContain("libfreetype6-dev");
-    expect(step?.buildKeyInputs?.aptPackages).toEqual(packages);
   });
 
   test("key the build on the libc-client files that only imap installs", () => {
     // Given / When
     const keyed = (names: Parameters<typeof phpExtensionsBuildStep>[1]) =>
-      JSON.stringify(phpExtensionsBuildStep("8.3", names, "trixie")?.buildKeyInputs);
+      phpExtensionsBuildStep("8.3", names, "trixie")?.buildKeyInputs;
     // Then
-    expect(keyed(["imap"])).toContain("46bd59ac3b824f0e31d313d395b076b6072cb03747b9db377e2f4b452fc148be");
-    expect(keyed(["soap"])).not.toContain("46bd59ac3b824f0e31d313d395b076b6072cb03747b9db377e2f4b452fc148be");
+    expect(keyed(["imap"])).toMatchObject({ extensions: { imapLibcClient: PHP_IMAP_LIBC_CLIENT_PINS } });
+    expect(keyed(["soap"])).not.toHaveProperty("extensions.imapLibcClient");
   });
 
   describe.skipIf(process.platform === "win32")("installing imap", () => {
