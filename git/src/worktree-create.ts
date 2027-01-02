@@ -354,6 +354,13 @@ export const gitAddWorktree = Effect.fnUntraced(function* <E = never>(
         );
         yield* Effect.uninterruptible(
           Effect.gen(function* () {
+            // Placement through a pinned parent can succeed after its name was redirected.
+            if (!(yield* parent.isCurrent))
+              return yield* worktreeProblem(path, {
+                reason: "changed",
+                message: "The worktree destination parent changed before registration.",
+                remediation: "Check the destination parent and retry from the original checkout.",
+              });
             yield* publishWorktreeGitdir(admin, path);
             published = true;
           }),

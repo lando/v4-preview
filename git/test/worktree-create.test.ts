@@ -1959,9 +1959,11 @@ for (const change of ["checkout", "registration", "redirect", "parent"] as const
                   await expectDirectoryHandles([path, admin], true);
                   await writeFile(join(path, "late.txt"), "keep\n");
                   if (change === "parent") {
+                    const parked = join(parent, "parked");
+                    await rename(path, parked);
                     await rename(destination, aside);
                     await mkdir(destination);
-                    await rename(join(aside, "published"), path);
+                    await rename(parked, path);
                   } else if (change === "redirect") {
                     await fs.cp(admin, alternate, { recursive: true });
                     await writeFile(join(path, ".git"), `gitdir: ${gitPath(alternate)}\n`);
