@@ -145,27 +145,28 @@ test("start honors a removal from a database setup recorded; explicit setup adds
   }
 });
 
-test.each(["recreated database", "new root"] as const)(
-  "a %s does not inherit a removal decision",
-  async (change) => {
-    const f = await fixture();
-    try {
-      await f.setup();
-      if (change === "recreated database") {
-        await rm(f.dir, { recursive: true });
-        f.certutil.replaceEntries(f.dir);
-      } else {
-        f.certutil.replaceEntries(f.dir);
-        await writeFile(f.rootFile, rootB);
-      }
-
-      expect(await f.refresh()).toMatchObject([{ state: "trusted", changed: true }]);
-      expect(f.certutil.calls()).toHaveLength(2);
-    } finally {
-      await f.cleanup();
+test.each([
+  { change: "recreated database", recorded: 1 },
+  { change: "new root", recorded: 2 },
+] as const)("a $change does not inherit a removal decision", async ({ change, recorded }) => {
+  const f = await fixture();
+  try {
+    await f.setup();
+    if (change === "recreated database") {
+      await rm(f.dir, { recursive: true });
+      f.certutil.replaceEntries(f.dir);
+    } else {
+      f.certutil.replaceEntries(f.dir);
+      await writeFile(f.rootFile, rootB);
     }
-  },
-);
+
+    expect(await f.refresh()).toMatchObject([{ state: "trusted", changed: true }]);
+    expect(f.certutil.calls()).toHaveLength(2);
+    expect((await f.record())?.additions).toHaveLength(recorded);
+  } finally {
+    await f.cleanup();
+  }
+});
 
 test("a replaced cert9 file with the same database salt keeps the user's removal", async () => {
   const f = await fixture();

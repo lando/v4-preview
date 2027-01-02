@@ -62,7 +62,7 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
       {
         directory: "/tmp/home/.zen/custom",
         saltSha256: "b".repeat(64),
-        rootSha256: SHA256_HEX,
+        root: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n",
         addedAt: ISO_TIMESTAMP,
       },
     ],

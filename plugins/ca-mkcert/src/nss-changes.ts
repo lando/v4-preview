@@ -84,13 +84,13 @@ export const makeNssChanges = ({
         },
       };
     }
-    const sha = parseCertificate(input.root)?.fingerprint256.replaceAll(":", "").toLowerCase();
-    if (sha === undefined) return entry;
+    const root = parseCertificate(input.root);
+    if (root === undefined) return entry;
     const { database } = entry;
     const locate = () => {
       const store = inspectNssStore(database, input.root);
       if (store.kind === "unreadable" || (mode === "refresh" && store.kind !== "absent")) return undefined;
-      return { store, key: browserTrustKey(database, store, sha) };
+      return { store, key: browserTrustKey(database, store, root) };
     };
     const recorded = (current: BrowserTrustRecord | null, key: ReturnType<typeof browserTrustKey>) =>
       current?.additions.some((row) => sameBrowserTrustKey(row, key)) ?? false;
@@ -160,7 +160,7 @@ export const makeNssChanges = ({
               if (addition?.ownsNickname !== true) return keep(result);
               const value = yield* recordBrowserTrustAddition(
                 current,
-                browserTrustKey(database, addition.store, sha),
+                browserTrustKey(database, addition.store, root),
               );
               return value === undefined ? keep(result) : ({ _tag: "Set", value, result } as const);
             }),

@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+import { X509Certificate } from "node:crypto";
 import { AbsolutePath } from "@lando/sdk/schema";
+import { TEST_CERTIFICATES } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect } from "effect";
 import { openBrowserTrust, sameBrowserTrustKey } from "../src/browser-trust-record.ts";
@@ -7,7 +9,7 @@ import { browserTrustState } from "./support/browser-trust-state.ts";
 
 const base = {
   directory: AbsolutePath.make("/tmp/browser-trust-test/nssdb"),
-  rootSha256: "a".repeat(64),
+  root: new X509Certificate(TEST_CERTIFICATES.rootA).toString(),
 };
 const saltSha256 = "b".repeat(64);
 const addedAt = "2026-01-01T00:00:00.000Z";
