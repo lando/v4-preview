@@ -830,6 +830,18 @@ describe("RuntimeProvider contract", () => {
     ).resolves.toBeUndefined();
   });
 
+  test("data-plane contract does not infer storage for an unbound snapshot", async () => {
+    await Effect.runPromise(
+      runProviderDataPlaneContract({
+        factory: () =>
+          Effect.succeed({
+            ...TestRuntimeProvider,
+            inspectVolumeSnapshot: () => Effect.die("No recorded engine to check"),
+          }),
+      }),
+    );
+  });
+
   test.each([true, false])(
     "data-plane contract requires a typed failure from unsupported snapshots: %s",
     async (rejects) => {
