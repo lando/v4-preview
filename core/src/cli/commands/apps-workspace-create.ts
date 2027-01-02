@@ -225,19 +225,19 @@ const verdictTone = (verdict: WorkspacePlacement["candidates"][number]["verdict"
 const placementReasonText = (candidate: WorkspacePlacement["candidates"][number]): string => {
   if (candidate.verdict === "unreachable") return `Machine did not answer (${candidate.reason}).`;
   if (candidate.verdict === "fits-after-reconcile")
-    return "Fits after reclaiming expired or stopped workspace claims.";
+    return "It fits once Lando releases what expired or stopped workspaces still reserve.";
   switch (candidate.reason) {
     case "first-fit":
     case "fits":
-      return "Fits within budget and available memory.";
+      return "It fits.";
     case "over-budget":
-      return "Exceeds the workspace budget (over-budget).";
+      return "It doesn't fit in the workspace budget.";
     case "host-pressure":
-      return "Not enough available host memory (host-pressure).";
+      return "There isn't enough free memory.";
     case "budget-unknown":
-      return "Host budget could not be determined (budget-unknown).";
+      return "Lando couldn't tell how much CPU and memory there is.";
     case "name-in-use":
-      return "A workspace with this name already exists (name-in-use).";
+      return "A workspace with this name already exists.";
     default:
       return candidate.verdict === "refused" ? `Refused (${candidate.reason}).` : candidate.reason;
   }
@@ -259,8 +259,7 @@ const placementHint = (candidate: WorkspacePlacement["candidates"][number]): str
 
 const candidateRows = (candidate: WorkspacePlacement["candidates"][number]): readonly PlacementRow[] => {
   const rows: PlacementRow[] = [
-    { label: "Verdict", value: candidate.verdict, tone: verdictTone(candidate.verdict) },
-    { label: "Reason", value: placementReasonText(candidate) },
+    { label: "Result", value: placementReasonText(candidate), tone: verdictTone(candidate.verdict) },
   ];
   if ("requested" in candidate && candidate.requested !== undefined)
     rows.push(...claimLimitRows(candidate.requested), {
@@ -271,28 +270,37 @@ const candidateRows = (candidate: WorkspacePlacement["candidates"][number]): rea
     rows.push({ label: "Budget", value: formatWorkspaceResources(candidate.budget) });
   if ("claimed" in candidate && candidate.claimed !== undefined)
     rows.push({ label: "Reserved", value: formatWorkspaceResources(candidate.claimed) });
-  if ("reclaimable" in candidate && candidate.reclaimable !== undefined)
+  if (
+    "reclaimable" in candidate &&
+    candidate.reclaimable !== undefined &&
+    (candidate.reclaimable.cpus > 0 || candidate.reclaimable.memoryBytes > 0)
+  )
     rows.push({ label: "Reclaimable", value: formatWorkspaceResources(candidate.reclaimable) });
   if ("headroom" in candidate && candidate.headroom !== undefined)
     rows.push(...headroomRows(candidate.headroom));
   return rows;
 };
 
+const dryRunNote = "Dry run: nothing was created.";
+
+const candidateTitle = ({ machine }: WorkspacePlacement["candidates"][number]): string =>
+  machine === "local" ? "This computer" : `Machine ${machine}`;
+
+/** Which machine gets the workspace matters only when there was a choice. */
+const chosenRows = ({ mode, chosen }: WorkspacePlacement): readonly PlacementRow[] =>
+  mode === "local"
+    ? []
+    : [{ label: "Chosen", value: chosen ?? "none", tone: chosen === undefined ? "warn" : "ok" }];
+
 export const buildWorkspacePlacementDocument = (placement: WorkspacePlacement): UiDocument => {
+  const chosen = chosenRows(placement);
   const blocks: UiBlock[] = [
-    uiText("Dry run: nothing was written and no project configuration was read.", { dim: true }),
-    uiKv([
-      { label: "Mode", value: placement.mode },
-      {
-        label: "Chosen",
-        value: placement.chosen ?? "none",
-        tone: placement.chosen === undefined ? "warn" : "ok",
-      },
-    ]),
+    uiText(dryRunNote, { dim: true }),
+    ...(chosen.length === 0 ? [] : [uiKv([...chosen])]),
   ];
   const sections = placement.candidates.map((candidate) => {
     const hint = placementHint(candidate);
-    return uiSection(`Machine ${candidate.machine}`, [
+    return uiSection(candidateTitle(candidate), [
       uiKv(
         candidateRows(candidate).map((row) => ({
           label: row.label,
@@ -304,21 +312,16 @@ export const buildWorkspacePlacementDocument = (placement: WorkspacePlacement): 
     ]);
   });
   return uiDocument({
-    title: "Workspace placement (dry run)",
+    title: "Workspace dry run",
     blocks,
     ...(sections.length === 0 ? {} : { sections }),
   });
 };
 
 export const renderPlainWorkspacePlacementResult = (placement: WorkspacePlacement): string => {
-  const lines = [
-    "Workspace placement (dry run)",
-    "Dry run: nothing was written and no project configuration was read.",
-    `  ${"Mode".padEnd(12)} ${placement.mode}`,
-    `  ${"Chosen".padEnd(12)} ${placement.chosen ?? "none"}`,
-  ];
+  const lines = [dryRunNote, ...chosenRows(placement).map((row) => `  ${row.label.padEnd(12)} ${row.value}`)];
   for (const candidate of placement.candidates) {
-    lines.push(`Machine ${candidate.machine}:`);
+    lines.push(`${candidateTitle(candidate)}:`);
     for (const row of candidateRows(candidate)) lines.push(`  ${row.label.padEnd(12)} ${row.value}`);
     const hint = placementHint(candidate);
     if (hint !== undefined) lines.push(`  ${hint}`);

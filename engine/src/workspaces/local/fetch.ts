@@ -24,7 +24,7 @@ export type WorkspaceFetchDetails = {
   readonly directory: string;
   /** Branch and tag names the project already uses, which no printed command may create again. */
   readonly takenNames: readonly string[];
-  /** Whether the project's branch with the workspace's name contains the fetched `HEAD`. */
+  /** `current` when a branch of the project has the fetched `HEAD`. Else whether one has the workspace's name. */
   readonly branch: "absent" | "behind" | "current";
   /** What a stopped workspace holds that is not a commit. */
   readonly uncommitted?: {

@@ -15,7 +15,7 @@ import {
 import { DateTime } from "effect";
 import { formatWorkspaceBytes, formatWorkspaceCpus } from "./apps-workspace-budget";
 
-const LIST_COLUMNS = ["NAME", "STATE", "BRANCH", "COMMIT", "CHECKED"] as const;
+const LIST_COLUMNS = ["NAME", "STATE", "BRANCH", "FROM", "CHECKED"] as const;
 
 export const stateText = (row: Pick<WorkspaceInfo, "state" | "reason">): string =>
   row.reason === undefined ? row.state : `${row.state} (${row.reason})`;
@@ -128,6 +128,19 @@ export const budgetShareText = ({ cpus, memoryBytes }: WorkspaceClaim): string =
 export const claimRows = (claim: WorkspaceClaim | undefined): readonly StatusRow[] =>
   claim === undefined ? [] : [...claimLimitRows(claim), { label: "Reserved", value: budgetShareText(claim) }];
 
+const approvalText = (trust: NonNullable<WorkspaceInfo["trust"]>): string => {
+  switch (trust) {
+    case "none-required":
+      return "nothing needed it";
+    case "inherited":
+      return "for the project";
+    case "workspace-approved":
+      return "for this workspace";
+    case "approval-required":
+      return "not yet";
+  }
+};
+
 const statusRows = (status: WorkspaceStatus): readonly StatusRow[] => {
   const workspace = status.workspace;
   if (workspace === undefined)
@@ -142,12 +155,15 @@ const statusRows = (status: WorkspaceStatus): readonly StatusRow[] => {
     { label: "State", value: stateText(workspace), tone: stateTone(workspace.state) },
     ...(workspace.directory === undefined ? [] : [{ label: "Folder", value: workspace.directory }]),
     ...(workspace.branch === undefined ? [] : [{ label: "Branch", value: workspace.branch }]),
-    { label: "Commit", value: shortCommit(workspace.commit) },
+    { label: "From", value: shortCommit(workspace.commit) },
+    ...(workspace.headCommit === undefined
+      ? []
+      : [{ label: "Commit", value: shortCommit(workspace.headCommit) }]),
     ...(checked === "-" ? [] : [{ label: "Checked", value: checked }]),
     ...(workspace.routes === undefined || workspace.routes.length === 0
       ? []
       : [{ label: "URL", value: workspace.routes.join(", ") }]),
-    ...(workspace.trust === undefined ? [] : [{ label: "Trust", value: workspace.trust }]),
+    ...(workspace.trust === undefined ? [] : [{ label: "Approved", value: approvalText(workspace.trust) }]),
     ...(workspace.services === undefined || workspace.services.length === 0
       ? []
       : [{ label: "Services", value: workspace.services.join(", ") }]),

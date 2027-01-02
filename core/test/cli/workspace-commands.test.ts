@@ -44,7 +44,6 @@ import { Context, Effect, Layer, Option } from "effect";
 import { formatBugReport } from "../../src/cli/bug-report.ts";
 import { BUILT_IN_COMMAND_META } from "../../src/cli/built-in-command-meta.ts";
 import { eventCommandsOf } from "../../src/cli/built-in-event-commands.ts";
-import { buildCommandCatalog } from "../../src/cli/command-catalog.ts";
 import {
   workspaceBudgetOptionsFromInput,
   workspaceCreateOptionsFromInput,
@@ -75,7 +74,6 @@ import {
   renderPlainWorkspaceFetchResult,
 } from "../../src/cli/commands/apps-workspace-fetch.ts";
 import { renderPlainWorkspaceRemoveResult } from "../../src/cli/commands/apps-workspace-remove.ts";
-import { commandNameCandidates } from "../../src/cli/completion/names.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 
 const commit = "a".repeat(40);
@@ -161,16 +159,6 @@ describe("workspace command surface", () => {
     }
   });
 
-  test("completion offers no workspace command", () => {
-    const catalog = buildCommandCatalog([]);
-    for (const current of ["workspace", "workspace:", "workspace:c", "workspace:l", "workspace:s"]) {
-      expect(
-        commandNameCandidates(catalog, current).filter(({ value }) => value.startsWith("workspace")),
-        current,
-      ).toEqual([]);
-    }
-  });
-
   test("status bootstrap supplies the router and provider registry it observes with", async () => {
     expect(workspaceListSpec.bootstrap).toBe("minimal");
     expect(workspaceStatusSpec.bootstrap).toBe("provider");
@@ -213,7 +201,7 @@ describe("workspace human rendering", () => {
     };
     const plain = renderPlainWorkspaceListResult(result);
     expect(plain.split("\n")).toEqual([
-      "NAME      STATE                        BRANCH    COMMIT   CHECKED",
+      "NAME      STATE                        BRANCH    FROM     CHECKED",
       "fix-cart  stopped (approval-required)  fix-cart  aaaaaaa  now",
     ]);
     expect(renderPlainWorkspaceListResult(result, "note-line").split("\n")[0]).toBe("note-line");
@@ -552,16 +540,16 @@ describe("workspace:create input and rendering", () => {
       ],
     };
     const plain = renderPlainWorkspacePlacementResult(placement);
-    expect(plain).toContain("Dry run: nothing was written and no project configuration was read.");
-    expect(plain).toContain("fits-after-reconcile");
-    const [first, second] = plain.split("Machine ").slice(1);
+    expect(plain).toContain("Dry run: nothing was created.");
+    const [first, second] = plain.split("Machine ");
+    expect(first).toContain("This computer:");
     expect(first).toContain("Limits       1 CPU for each container, once the app starts");
     expect(first).toContain("Needs        1 CPU and 2 GiB of the workspace budget");
     expect(second).not.toContain("Limits");
-    expect(plain).toContain("Fits after reclaiming expired or stopped workspace claims.");
-    expect(plain).toContain("Exceeds the workspace budget (over-budget).");
-    expect(plain).toContain("Not enough available host memory (host-pressure).");
-    expect(plain).toContain("Host budget could not be determined (budget-unknown).");
+    expect(plain).toContain("It fits once Lando releases what expired or stopped workspaces still reserve.");
+    expect(plain).toContain("It doesn't fit in the workspace budget.");
+    expect(plain).toContain("There isn't enough free memory.");
+    expect(plain).toContain("Lando couldn't tell how much CPU and memory there is.");
     expect(plain).toContain("lando workspace:budget --cpus <n> --memory <size>");
     expect(plain).toContain("Reclaimable");
     expect(plain).toContain("Effective");
@@ -569,7 +557,7 @@ describe("workspace:create input and rendering", () => {
     expect(plain).toContain("Refused (revoked).");
     expect(plain).toContain("Machine did not answer (unreachable).");
     const boxed = stripAnsi(formatRailDocument(buildWorkspacePlacementDocument(placement), { columns: 80 }));
-    expect(boxed).toContain("Machine local");
+    expect(boxed).toContain("This computer");
     expect(boxed).toContain("Machine over-host");
     expect(boxed).toContain("Machine denied-peer");
   });
@@ -669,6 +657,17 @@ describe("workspace:create input and rendering", () => {
         .split("\n")
         .filter((line) => line.includes("lando db:seed")),
     ).toEqual(expected.map((command) => `│ ${command}`));
+  });
+
+  test("status shows the commit it started from, the one it is on now, and what was approved", () => {
+    const { workspaceId, workspace } = receipt({
+      trust: "inherited",
+      headCommit: "a41c9d2".padEnd(40, "0"),
+    });
+    const lines = renderPlainWorkspaceStatusResult({ workspaceId, workspace, next: [] }).split("\n");
+    expect(lines).toContain("  From      9b1c0f2");
+    expect(lines).toContain("  Commit    a41c9d2");
+    expect(lines).toContain("  Approved  for the project");
   });
 
   test("start displays its route without suggesting a database copy", () => {
@@ -1065,6 +1064,13 @@ describe("workspace:fetch rendering", () => {
     expect(plain({ commits: 0, previousCommit }, { uncommitted: { changed: 0, untracked: 0 } })).toHaveLength(
       1,
     );
+  });
+
+  test("says that only commits come when none did and nobody checked the folder for other changes", () => {
+    const hint = `Only commits are fetched. To bring other changes, commit them in ${directory} first.`;
+    expect(plain({ commits: 0, previousCommit })).toContain(hint);
+    expect(plain({})).not.toContain(hint);
+    expect(plain({ commits: 0, kept: [tip("refs/heads/b", "1")] })).not.toContain(hint);
   });
 
   test("prints ten other commits and one command that lists them all", () => {

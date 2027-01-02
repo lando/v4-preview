@@ -281,7 +281,10 @@ export const keptWorkspaceRefs = (host: InertGitHost, project: GitWorktreePin, r
     }),
   ).pipe(inRepository("project", project));
 
-/** The short names of the project's branches and tags, and whether its branch `name` contains the commit. */
+/**
+ * The short names of the project's branches and tags, and whether the commit still needs a branch: one of
+ * them has it (`current`), its branch `name` lacks it (`behind`), or there is no branch `name` (`absent`).
+ */
 export const projectNames = (
   host: InertGitHost,
   project: GitWorktreePin,
@@ -296,11 +299,12 @@ export const projectNames = (
         );
       return {
         takenNames: yield* list("refs/heads", "refs/tags"),
-        branch: (yield* list(`--contains=${commit}`, "refs/heads")).includes(name)
-          ? ("current" as const)
-          : (yield* list(`refs/heads/${name}`)).includes(name)
-            ? ("behind" as const)
-            : ("absent" as const),
+        branch:
+          (yield* list(`--contains=${commit}`, "refs/heads")).length > 0
+            ? ("current" as const)
+            : (yield* list(`refs/heads/${name}`)).includes(name)
+              ? ("behind" as const)
+              : ("absent" as const),
       };
     }),
   ).pipe(inRepository("project", project));
