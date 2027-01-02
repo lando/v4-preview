@@ -437,7 +437,7 @@ Lando applies changes under `creds:` to the database only when `image:` is absen
 
 Each MySQL service keeps its data in its own `lando-<data-name>--<service>--mysql-data` volume, independent of the server version. The data-name slug stays fixed when you rename the app.
 
-Oracle MySQL clients installed into PHP services use Oracle's signed APT repository on amd64 and SHA256-pinned Oracle EL9 RPM payloads on Linux arm64 for all three series (8.0, 8.4, and 9.7). The arm64 support policy covers default `caching_sha2_password` authentication, not LDAP/SASL plugins. Live arm64 build, connection, and dump/restore verification is still pending. See [Customize PHP](./php-customization.mdx).
+Oracle MySQL clients installed into PHP services use Oracle's signed APT repository on amd64 and SHA256-pinned Oracle EL9 RPM payloads on Linux arm64 for all three series (8.0, 8.4, and 9.7). On arm64, the client supports the default `caching_sha2_password` authentication, not LDAP/SASL plugins. See [Install a database client](./php-customization.mdx#install-a-database-client).
 
 ## Change versions
 
