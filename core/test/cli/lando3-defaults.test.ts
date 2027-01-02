@@ -504,7 +504,7 @@ test("a later file's other type leaves the settings file of the old one behind",
   }
 });
 
-test("a later file's own image takes the app's PHP settings file as a mount", async () => {
+test("a later file's own image keeps the app's PHP settings file", async () => {
   const main = 'name: app\nservices: {web: {type: "php:8.3", config: {php: my.ini}}}\n';
   const local = "services: {web: {overrides: {image: acme/php:1}}}\n";
   const base = await convert({ ".lando.yml": main });
@@ -513,10 +513,10 @@ test("a later file's own image takes the app's PHP settings file as a mount", as
   const both = await convert({ ".lando.yml": main, ".lando.local.yml": local });
   const other = "services: {web: {config: {php: other.ini}, overrides: {image: acme/php:1}}}\n";
   const replaced = await convert({ ".lando.local.yml": other }, base.outputs);
-  expect(replaced.services.web).toMatchObject({ mounts: [{ source: "other.ini" }] });
+  expect(replaced.services.web).toMatchObject({ configFiles: { php: "other.ini" } });
   for (const { services } of [later, both]) {
-    expect(services.web).toMatchObject({ image: "acme/php:1", mounts: [{ source: "my.ini" }] });
-    expect(services.web).not.toHaveProperty("configFiles");
+    expect(services.web).toMatchObject({ image: "acme/php:1", configFiles: { php: "my.ini" } });
+    expect(services.web).not.toHaveProperty("mounts");
   }
 });
 
