@@ -5,7 +5,12 @@ import { completeCommit } from "./commits.ts";
 import { openWorktreeView } from "./git-view.ts";
 import { incompleteSource } from "./incomplete-history.ts";
 import { type InertGitHost, gitFs, gitOutput, optionalStat } from "./inert-git.ts";
-import { type OwnedDirectory, openOwnedDirectory } from "./owned-directory.ts";
+import {
+  type OwnedDirectory,
+  directoryIdentityOf,
+  openOwnedDirectory,
+  sameDirectoryIdentity,
+} from "./owned-directory.ts";
 import { hiddenFolderFor } from "./placement.ts";
 import {
   type PrivateBuild,
@@ -207,6 +212,7 @@ export const gitAddWorktree = Effect.fnUntraced(function* <E = never>(
       let destinationParent: OwnedDirectory | undefined;
       let build: PrivateBuild | undefined;
       let moved = false;
+      let publicationAttempted = false;
       let removedDestination:
         | { readonly parent: OwnedDirectory; readonly name: string; readonly mode: number }
         | undefined;
@@ -220,9 +226,11 @@ export const gitAddWorktree = Effect.fnUntraced(function* <E = never>(
       const cleanup = Effect.uninterruptible(
         Effect.gen(function* () {
           if (createdAdmin !== undefined) {
-            yield* removeWorktreeAdmin(createdAdmin).pipe(Effect.ignore);
+            if (!publicationAttempted) yield* removeWorktreeAdmin(createdAdmin).pipe(Effect.ignore);
             yield* createdAdmin.close;
           }
+          if (publicationAttempted) return;
+          if (moved && build !== undefined) yield* build.directory.close;
           if (build !== undefined && destinationParent !== undefined)
             yield* rollbackPrivateBuild({ build, destinationParent, destinationName, moved }).pipe(
               Effect.ignore,
@@ -311,6 +319,7 @@ export const gitAddWorktree = Effect.fnUntraced(function* <E = never>(
             removedDestination = yield* prepareDestination(path, parent, destinationName);
             yield* placePrivateBuild({
               build: active,
+              retainHandle: true,
               destinationParent: parent,
               destinationName,
               ...(removedDestination === undefined ? {} : { mode: removedDestination.mode }),
@@ -342,31 +351,65 @@ export const gitAddWorktree = Effect.fnUntraced(function* <E = never>(
             });
           }),
         );
-        yield* publishWorktreeGitdir(admin, path);
+        yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            // Placement through a pinned parent can succeed after its name was redirected.
+            if (!(yield* parent.isCurrent))
+              return yield* worktreeProblem(path, {
+                reason: "changed",
+                message: "The worktree destination parent changed before registration.",
+                remediation: "Check the destination parent and retry from the original checkout.",
+              });
+            // An exclusive write can fail after creating the backlink or encounter another writer.
+            // Neither a failed write nor a later absence proves rollback is safe.
+            publicationAttempted = true;
+            yield* publishWorktreeGitdir(admin, path).pipe(
+              mapFailures(() =>
+                worktreeProblem(path, {
+                  reason: "changed",
+                  message: "Lando could not confirm that Git registered the new worktree.",
+                  remediation:
+                    "Keep the checkout and branch. Check the .git file and run `git worktree list --porcelain` before retrying. The registration may be incomplete or locked.",
+                }),
+              ),
+            );
+          }),
+        );
 
         const checkout = worktreeGit(host.runner, path);
-        const actual = yield* linkedWorktreeGitDir(path, commonDir, checkout).pipe(
-          Effect.catch(() => Effect.succeed(undefined)),
+        const changed = worktreeProblem(path, {
+          reason: "changed",
+          message: "Lando could not verify the original checkout and Git registration after publication.",
+          remediation:
+            "Keep both folders. Check the registration and initializing lock with `git worktree list --porcelain` and `lando worktree:list` before retrying.",
+        });
+        const registered = linkedWorktreeGitDir(path, commonDir, checkout).pipe(
+          Effect.map((actual) => actual !== undefined && samePath(actual, admin.path)),
+          Effect.catch(() => Effect.succeed(false)),
         );
-        if (actual === undefined)
-          return yield* worktreeProblem(path, {
-            reason: "changed",
-            message: "The selected path is not the same linked Git worktree.",
-            remediation: "List worktrees again and inspect the selected checkout before retrying.",
-          });
-        const actualHead = yield* checkout.run(["rev-parse", "--verify", "HEAD^{commit}"]);
-        const actualBranch = yield* checkout.run(["symbolic-ref", "--quiet", "HEAD"]);
+        if (!(yield* registered)) return yield* changed;
+        const actualHead = yield* checkout
+          .run(["rev-parse", "--verify", "HEAD^{commit}"])
+          .pipe(mapFailures(() => changed));
+        const actualBranch = yield* checkout
+          .run(["symbolic-ref", "--quiet", "HEAD"])
+          .pipe(mapFailures(() => changed));
         if (
           actualHead.exitCode !== 0 ||
           removeNewline(actualHead.stdout) !== head ||
           actualBranch.exitCode !== 0 ||
-          removeNewline(actualBranch.stdout) !== `refs/heads/${branch}`
+          removeNewline(actualBranch.stdout) !== `refs/heads/${branch}` ||
+          !(yield* registered) ||
+          !(yield* admin.isCurrent) ||
+          !(yield* parent.isCurrent)
         )
-          return yield* worktreeProblem(path, {
-            reason: "changed",
-            message: "The selected path is not the same linked Git worktree.",
-            remediation: "List worktrees again and inspect the selected checkout before retrying.",
-          });
+          return yield* changed;
+        const placed = yield* parent.stat(destinationName).pipe(mapFailures(() => changed));
+        if (
+          !placed?.isDirectory() ||
+          !sameDirectoryIdentity(directoryIdentityOf(placed), buildDirectory.identity)
+        )
+          return yield* changed;
         yield* unlockWorktreeAdmin(admin);
         yield* admin.close;
         return {

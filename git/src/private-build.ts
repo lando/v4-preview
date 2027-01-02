@@ -88,6 +88,7 @@ export const placePrivateBuild = Effect.fnUntraced(function* <E>(options: {
   readonly destinationParent: OwnedDirectory;
   readonly destinationName: string;
   readonly mode?: number;
+  readonly retainHandle?: boolean;
   readonly onMoved?: () => void;
   readonly errors: {
     readonly movedFolderChanged: () => E;
@@ -109,7 +110,7 @@ export const placePrivateBuild = Effect.fnUntraced(function* <E>(options: {
   const placed = yield* destinationParent.stat(destinationName);
   if (!sameFolder(placed, build.directory.identity)) return yield* Effect.fail(errors.movedFolderChanged());
   if (mode !== undefined) yield* build.directory.setMode(mode);
-  yield* build.directory.close;
+  if (!options.retainHandle) yield* build.directory.close;
 });
 
 /**

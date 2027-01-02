@@ -39,6 +39,8 @@ lando worktree:create feature
 
 Lando creates the branch `feature` at your current commit, checks it out in a new sibling folder, `../shop-feature`, and writes a `.lando.local.yml` there that names the app `shop-feature`. Nothing starts yet. This command leaves the main checkout's working files, current branch, and app unchanged.
 
+Once Lando attempts to register the checkout with Git, a failed write or verification leaves the checkout, registration files and branch in place. Git may omit an incomplete registration from its list or show the worktree as locked with `initializing`. Preserve any new files, inspect the checkout’s `.git` file and run `git worktree list --porcelain` before retrying.
+
 Lando warns when tracked files select a configured checkout filter or it can't verify which files do. The warning doesn't stop `--start` or seeding. With `--format=json`, look for `LANDO_GIT_WORKTREE_FILTERS_SKIPPED` in `warnings`.
 
 List the repository's checkouts to confirm:

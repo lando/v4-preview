@@ -7,7 +7,7 @@ import { failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { ProcessExecError } from "@lando/sdk/errors";
 import type { ProcessRunner } from "@lando/sdk/services";
 import * as replacedAccess from "@lando/state-store/replaced-access";
-import { Effect, Fiber, Stream } from "effect";
+import { Cause, Effect, Fiber, Stream } from "effect";
 
 import { hiddenFolderFor, hiddenFolderPath, removalFolderFor } from "../src/placement.ts";
 import { gitAddWorktree } from "../src/worktrees.ts";
@@ -19,6 +19,26 @@ const gitPath = (path: string) => path.split(sep).join("/");
 
 const buildFolderFor = (path: string, gitRoot: string) =>
   hiddenFolderFor(path, [gitRoot, path], join(gitRoot, ".git"));
+
+// Check these exact directories, independent of unrelated descriptors opened by Bun.
+const expectDirectoryHandles = async (paths: string[], held: boolean) => {
+  if (process.platform !== "linux") return;
+  const descriptors = await readdir("/proc/self/fd");
+  const open = await Promise.all(
+    descriptors.map(async (fd) => {
+      try {
+        return await fs.stat(join("/proc/self/fd", fd), { bigint: true });
+      } catch (cause) {
+        if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
+        return undefined;
+      }
+    }),
+  );
+  for (const path of paths) {
+    const entry = await lstat(path, { bigint: true });
+    expect(open.some((info) => info?.dev === entry.dev && info.ino === entry.ino)).toBe(held);
+  }
+};
 
 const misleadingListing =
   (target: number, other: string, otherGitDir: string) =>
@@ -423,6 +443,10 @@ fixture(
     const admins = await readdir(join(root, ".git", "worktrees"));
     for (const admin of admins)
       expect(await exists(join(root, ".git", "worktrees", admin, "locked"))).toBe(false);
+    await expectDirectoryHandles(
+      [path, ...admins.map((name) => join(root, ".git", "worktrees", name))],
+      false,
+    );
     expect(await git(path, "status", "--porcelain")).toBe("");
   },
 );
@@ -1906,3 +1930,167 @@ fixture(
   },
   ["darwin"],
 );
+
+for (const change of ["checkout", "registration", "redirect", "parent"] as const) {
+  fixture(
+    `preserves a published worktree after a late ${change} change`,
+    async ({ parent, root, head, git, host, run }) => {
+      const destination = join(parent, "destination");
+      await mkdir(destination);
+      const path = join(destination, "published");
+      const admin = join(root, ".git", "worktrees", "published");
+      const aside = join(parent, "original");
+      const alternate = join(root, ".git", "worktrees", "alternate");
+      let changed = false;
+      const exit = await run(
+        Effect.exit(gitAddWorktree(host, { root, path, branch: "published" })),
+        (runner) => ({
+          ...runner,
+          run: (request) =>
+            Effect.gen(function* () {
+              const result = yield* runner.run(request);
+              if (
+                !changed &&
+                request.args.includes("symbolic-ref") &&
+                request.args.includes("--quiet") &&
+                (yield* Effect.promise(() => exists(join(admin, "gitdir"))))
+              ) {
+                yield* Effect.promise(async () => {
+                  await expectDirectoryHandles([path, admin], true);
+                  await writeFile(join(path, "late.txt"), "keep\n");
+                  if (change === "parent") {
+                    const parked = join(parent, "parked");
+                    await rename(path, parked);
+                    await rename(destination, aside);
+                    await mkdir(destination);
+                    await rename(parked, path);
+                  } else if (change === "redirect") {
+                    await fs.cp(admin, alternate, { recursive: true });
+                    await writeFile(join(path, ".git"), `gitdir: ${gitPath(alternate)}\n`);
+                  } else {
+                    const original = change === "checkout" ? path : admin;
+                    await rename(original, aside);
+                    await fs.cp(aside, original, { recursive: true });
+                  }
+                  changed = true;
+                });
+              }
+              return result;
+            }),
+        }),
+      );
+      expect(changed).toBe(true);
+      await expectDirectoryHandles([path, admin, change === "redirect" ? alternate : aside], false);
+      expect(exit._tag).toBe("Failure");
+      if (exit._tag !== "Failure") return;
+      expect(failureOutcomeFromCause(exit.cause).error).toMatchObject({
+        _tag: "AppWorktreeError",
+        reason: "changed",
+        remediation: expect.stringContaining("worktree:list"),
+      });
+      expect(await git(root, "rev-parse", "refs/heads/published")).toBe(head);
+      expect(await readFile(join(path, "late.txt"), "utf8")).toBe("keep\n");
+      expect(await readFile(join(admin, "locked"), "utf8")).toBe("initializing");
+      if (change === "checkout") expect(await readFile(join(aside, "late.txt"), "utf8")).toBe("keep\n");
+      if (change === "registration" || change === "redirect")
+        expect(await readFile(join(change === "redirect" ? alternate : aside, "locked"), "utf8")).toBe(
+          "initializing",
+        );
+    },
+  );
+}
+
+fixture(
+  "cancellation during published checkout verification preserves the locked registration",
+  async ({ parent, root, head, git, host, run }) => {
+    const path = join(parent, "published");
+    const admin = join(root, ".git", "worktrees", "published");
+    let verifying = false;
+    const exit = await run(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.forkChild(gitAddWorktree(host, { root, path, branch: "published" }));
+        while (!verifying) yield* Effect.sleep("2 millis");
+        yield* Fiber.interrupt(fiber);
+        return yield* Fiber.await(fiber);
+      }),
+      (runner) => ({
+        ...runner,
+        run: (request) =>
+          Effect.gen(function* () {
+            if (
+              request.args.includes("--absolute-git-dir") &&
+              (yield* Effect.promise(() => exists(join(admin, "gitdir"))))
+            ) {
+              yield* Effect.promise(() => writeFile(join(path, "late.txt"), "keep\n"));
+              verifying = true;
+              return yield* Effect.never;
+            }
+            return yield* runner.run(request);
+          }),
+      }),
+    );
+    expect(exit._tag === "Failure" && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+    await expectDirectoryHandles([path, admin], false);
+    expect(await git(root, "rev-parse", "refs/heads/published")).toBe(head);
+    expect(await readFile(join(path, "late.txt"), "utf8")).toBe("keep\n");
+    expect(await readFile(join(admin, "locked"), "utf8")).toBe("initializing");
+  },
+);
+
+for (const failure of [
+  "before creation",
+  "partial write",
+  "lost acknowledgement",
+  "competing entry",
+] as const) {
+  fixture(
+    `preserves the worktree when backlink publication fails (${failure})`,
+    async ({ parent, root, head, git, host, run }) => {
+      const path = join(parent, "attempted");
+      const admin = join(root, ".git", "worktrees", "attempted");
+      const backlink = join(admin, "gitdir");
+      const write = fs.writeFile;
+      let attempted = false;
+      const spy = spyOn(fs, "writeFile").mockImplementation((async (
+        ...args: Parameters<typeof fs.writeFile>
+      ) => {
+        const [file, , options] = args;
+        if (basename(String(file)) !== "gitdir") return write(...args);
+        attempted = true;
+        await write(join(path, "late.txt"), "keep\n");
+        if (failure === "competing entry") {
+          await write(backlink, "other\n", { flag: "wx" });
+          return write(...args);
+        }
+        if (failure === "partial write") await write(file, "partial", options);
+        if (failure === "lost acknowledgement") await write(...args);
+        throw new Error("injected backlink write failure");
+      }) as typeof fs.writeFile);
+      try {
+        const exit = await run(Effect.exit(gitAddWorktree(host, { root, path, branch: "attempted" })));
+        expect(attempted).toBe(true);
+        expect(exit._tag).toBe("Failure");
+        if (exit._tag === "Failure")
+          expect(failureOutcomeFromCause(exit.cause).error).toMatchObject({
+            _tag: "AppWorktreeError",
+            reason: "changed",
+            remediation: expect.stringContaining("git worktree list"),
+          });
+      } finally {
+        spy.mockRestore();
+      }
+      await expectDirectoryHandles([path, admin], false);
+      expect(await readFile(join(path, "late.txt"), "utf8")).toBe("keep\n");
+      expect(await readFile(join(admin, "locked"), "utf8")).toBe("initializing");
+      expect(await git(root, "rev-parse", "refs/heads/attempted")).toBe(head);
+      const expected = {
+        "before creation": undefined,
+        "competing entry": "other\n",
+        "partial write": "partial",
+        "lost acknowledgement": `${gitPath(join(path, ".git"))}\n`,
+      }[failure];
+      if (expected === undefined) expect(await exists(backlink)).toBe(false);
+      else expect(await readFile(backlink, "utf8")).toBe(expected);
+    },
+  );
+}
