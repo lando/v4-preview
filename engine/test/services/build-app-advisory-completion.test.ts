@@ -78,3 +78,28 @@ test.each(["before the step", "during exec creation", "during exec attachment"] 
     });
   },
 );
+
+test("an exec that ends without an exit status warns even when the job then exits 0", async () => {
+  await withTempRoots(async () => {
+    let inspections = 0;
+    const provider: RuntimeProviderShape = {
+      ...retainedProvider,
+      inspect: (target) =>
+        Effect.sync(() => ({
+          ...target,
+          providerId: retainedProvider.id,
+          publications: { status: "unknown" },
+          containerId: "container-seed",
+          ...(inspections++ === 0 ? { status: "running" } : { status: "exited", exitCode: 0 }),
+        })),
+      execStream: () => Stream.empty,
+    };
+
+    const result = await Effect.runPromise(
+      captureBuild(provider, settlementStore(), planWith({ seed: [trust] })),
+    );
+
+    expect(result.warnings.map(({ code }) => code)).toEqual([trust.advisory.code]);
+    expect(result.entries?.map(({ outcome }) => outcome)).toEqual(["fail"]);
+  });
+});

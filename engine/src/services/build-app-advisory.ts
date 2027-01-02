@@ -105,9 +105,13 @@ export const runAdvisoryAppSteps = Effect.fnUntraced(function* (
         });
         return undefined;
       }
-      // Only an exec that failed to finish can race with the container's exit. A command that
-      // reported a failure of its own still needs its warning.
-      if (result?.providerFailure !== undefined || result?.containerEnded !== undefined) {
+      // Only an exec the provider refused or the container's exit ended can race with that exit. A
+      // command that reported a failure of its own, or no exit status, still needs its warning.
+      const mayHaveRaced =
+        result?.providerFailure === undefined
+          ? result?.containerEnded !== undefined
+          : result.failureOrigin === "provider";
+      if (mayHaveRaced) {
         const latest = yield* inspect(step.service);
         if (completed(latest) && (containerId === undefined || latest?.containerId === containerId))
           return undefined;
