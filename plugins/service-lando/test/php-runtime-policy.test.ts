@@ -73,8 +73,9 @@ test.each([
 
 const aliases = ["php", "docker.io/library/php", "index.docker.io/php", "registry-1.docker.io/library/php"];
 const externalFamilies = [
+  ["bookworm", "8.3"],
   ["bullseye", "8.2"],
-  ["trixie", "8.3"],
+  ["trixie", "8.2"],
 ] as const;
 for (const via of ["apache", "fpm", "cli"] satisfies readonly PhpVia[]) {
   test.each(aliases)(`preserves the catalog Apache stamp for ${via} through %s`, (repository) => {
@@ -82,7 +83,7 @@ for (const via of ["apache", "fpm", "cli"] satisfies readonly PhpVia[]) {
     const service = Schema.decodeUnknownSync(ServiceConfig)({
       type: "php:8.3",
       via,
-      image: `${repository}:8.3-apache-bookworm`,
+      image: `${repository}:8.3-apache-trixie`,
     });
     // When
     const policy = resolvePhpRuntimePolicy(service, "8.3", via);
@@ -97,7 +98,7 @@ for (const via of ["apache", "fpm", "cli"] satisfies readonly PhpVia[]) {
     const service = Schema.decodeUnknownSync(ServiceConfig)({
       type: "php:8.3",
       via,
-      image: `${repository}:8.3-${via}-bookworm`,
+      image: `${repository}:8.3-${via}-trixie`,
     });
     expect(resolvePhpRuntimePolicy(service, "8.3", via)).toMatchObject({
       artifactSource: "stock",
@@ -135,11 +136,11 @@ test("keeps an image for another via mode custom", () => {
   const service = Schema.decodeUnknownSync(ServiceConfig)({
     type: "php:8.3",
     via: "cli",
-    image: "php:8.3-fpm-bookworm",
+    image: "php:8.3-fpm-trixie",
   });
   expect(resolvePhpRuntimePolicy(service, "8.3", "cli")).toMatchObject({
     artifactSource: "image",
-    reference: "php:8.3-fpm-bookworm",
+    reference: "php:8.3-fpm-trixie",
   });
 });
 

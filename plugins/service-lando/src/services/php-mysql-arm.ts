@@ -1,5 +1,4 @@
 import { buildDownload } from "./_build-download.ts";
-import type { PhpDebianSuite } from "./default-images.ts";
 
 const packages = ["common", "libs", "client-plugins", "client"] as const;
 
@@ -33,7 +32,7 @@ const releases = {
   },
 } as const;
 
-export const phpMysqlArmSource = (series: string, suite: PhpDebianSuite) => {
+export const phpMysqlArmSource = (series: string) => {
   if (series !== "8.0" && series !== "8.4" && series !== "9.7") {
     throw new RangeError(`Unsupported MySQL client version ${series}`);
   }
@@ -48,8 +47,6 @@ export const phpMysqlArmSource = (series: string, suite: PhpDebianSuite) => {
       sha256,
     };
   });
-  const aio = suite === "trixie" ? "libaio1t64" : "libaio1";
-  const ssl = suite === "trixie" ? "libssl3t64" : "libssl3";
   return {
     architecture: "arm64",
     kind: "rpm-payload",
@@ -59,7 +56,7 @@ export const phpMysqlArmSource = (series: string, suite: PhpDebianSuite) => {
       "set -eux",
       "export DEBIAN_FRONTEND=noninteractive",
       "apt-get update",
-      `apt-get install -y --no-install-recommends ca-certificates curl libarchive-tools ${aio} libnuma1 libncurses6 libtinfo6 ${ssl} libstdc++6 zlib1g libgssapi-krb5-2`,
+      "apt-get install -y --no-install-recommends ca-certificates curl libarchive-tools libaio1t64 libnuma1 libncurses6 libtinfo6 libssl3t64 libstdc++6 zlib1g libgssapi-krb5-2",
       "work=$(mktemp -d) && export work",
       `trap 'rm -rf "$work"' EXIT`,
       ...artifacts.map((artifact) => buildDownload(`"${artifact.url}"`, `"$work/${artifact.filename}"`)),

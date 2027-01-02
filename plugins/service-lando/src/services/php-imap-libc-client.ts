@@ -1,13 +1,13 @@
 import { buildDownload } from "./_build-download.ts";
 
 /**
- * Debian trixie dropped `libc-client2007e-dev`, which PHP's imap extension links against, so trixie
- * images install bookworm's last build of it from a snapshot. apt resolves what it depends on from
- * the image's own sources.
+ * Debian trixie has no `libc-client2007e-dev`, which PHP's imap extension links against, so Lando
+ * installs bookworm's last build of it from a snapshot. apt resolves what it depends on from the
+ * image's own sources.
  *
  * The pins get no security updates on their own. To move them, pick a timestamp from
  * https://snapshot.debian.org/, take each file's version and SHA-256 from `pool/main/u/uw-imap` there
- * for both architectures, and run `bun run scripts/check-php-extensions-build.ts 8.3-trixie:imap`.
+ * for both architectures, and run `bun run scripts/check-php-extensions-build.ts 8.3:imap`.
  */
 const SNAPSHOT = "20260101T000000Z";
 
@@ -37,7 +37,7 @@ export const PHP_IMAP_LIBC_CLIENT_DIRECTORY = "/tmp/lando-imap";
 
 const debPath = (name: (typeof PACKAGES)[number]): string => `${PHP_IMAP_LIBC_CLIENT_DIRECTORY}/${name}.deb`;
 
-/** What to install in place of `libc-client2007e-dev`. */
+/** The downloaded files, as `apt-get install` arguments. */
 export const PHP_IMAP_LIBC_CLIENT_DEBS: ReadonlyArray<string> = PACKAGES.map(debPath);
 
 const downloadFor = (arch: "amd64" | "arm64"): string => {
@@ -54,4 +54,4 @@ const downloadFor = (arch: "amd64" | "arm64"): string => {
 };
 
 /** Shell that downloads the files for the image's architecture and checks them. */
-export const PHP_IMAP_LIBC_CLIENT_DOWNLOAD = `mkdir -p ${PHP_IMAP_LIBC_CLIENT_DIRECTORY} && arch=$(dpkg --print-architecture) && case "$arch" in amd64) ${downloadFor("amd64")} ;; arm64) ${downloadFor("arm64")} ;; *) echo "Unsupported architecture $arch for the PHP imap extension on Debian trixie. Supported: amd64, arm64." >&2; exit 1 ;; esac`;
+export const PHP_IMAP_LIBC_CLIENT_DOWNLOAD = `mkdir -p ${PHP_IMAP_LIBC_CLIENT_DIRECTORY} && arch=$(dpkg --print-architecture) && case "$arch" in amd64) ${downloadFor("amd64")} ;; arm64) ${downloadFor("arm64")} ;; *) echo "Unsupported architecture $arch for the PHP imap extension. Supported: amd64, arm64." >&2; exit 1 ;; esac`;

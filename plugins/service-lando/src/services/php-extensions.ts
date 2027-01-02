@@ -1,7 +1,7 @@
 import { type ServiceConfig, suggestionForUnknownKey } from "@lando/sdk/schema";
 import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 import { ServiceConfigIssue, ServiceConfigIssues } from "./_feature-helpers.ts";
-import { PHP_STOCK_DEBIAN_SUITE, type PhpDebianSuite, type SupportedPhpVersion } from "./default-images.ts";
+import type { SupportedPhpVersion } from "./default-images.ts";
 import {
   PHP_EXTENSION_RECIPES,
   type PhpExtensionName,
@@ -14,7 +14,6 @@ import {
 } from "./php-extension-catalog.ts";
 import { phpPinnedFileAcquisition } from "./php-file-acquisition.ts";
 import {
-  PHP_IMAP_LIBC_CLIENT_DEBS,
   PHP_IMAP_LIBC_CLIENT_DIRECTORY,
   PHP_IMAP_LIBC_CLIENT_DOWNLOAD,
   PHP_IMAP_LIBC_CLIENT_PINS,
@@ -185,16 +184,13 @@ const REPORT_FAILURE =
 export const phpExtensionsBuildStep = (
   version: SupportedPhpVersion,
   names: ReadonlyArray<PhpExtensionName>,
-  suite: PhpDebianSuite = PHP_STOCK_DEBIAN_SUITE[version],
 ): ServiceBuildStepIntent | undefined => {
   const extensions = buildOrder(version, names);
   if (extensions.length === 0) return undefined;
-  const pinnedLibcClient = suite === "trixie" && extensions.some(({ name }) => name === "imap");
-  const packages = [...new Set(extensions.flatMap(({ name }) => PHP_EXTENSION_RECIPES[name].apt ?? []))]
-    .sort()
-    .flatMap((name) =>
-      pinnedLibcClient && name === "libc-client2007e-dev" ? PHP_IMAP_LIBC_CLIENT_DEBS : [name],
-    );
+  const imap = extensions.some(({ name }) => name === "imap");
+  const packages = [
+    ...new Set(extensions.flatMap(({ name }) => PHP_EXTENSION_RECIPES[name].apt ?? [])),
+  ].sort();
   const core = extensions.filter(({ source }) => source.kind === "core");
   const buildCommands = (extension: PlannedExtension): ReadonlyArray<string> => {
     const { name, source, configure, iniName } = extension;
@@ -223,9 +219,9 @@ export const phpExtensionsBuildStep = (
             .map(({ name }) => name)
             .join(", ")}'`,
           "apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update",
-          ...(pinnedLibcClient ? [PHP_IMAP_LIBC_CLIENT_DOWNLOAD] : []),
+          ...(imap ? [PHP_IMAP_LIBC_CLIENT_DOWNLOAD] : []),
           `apt-get -o Acquire::Retries=3 install -y --no-install-recommends ${packages.join(" ")}`,
-          `rm -rf /var/lib/apt/lists/*${pinnedLibcClient ? ` ${PHP_IMAP_LIBC_CLIENT_DIRECTORY}` : ""}`,
+          `rm -rf /var/lib/apt/lists/*${imap ? ` ${PHP_IMAP_LIBC_CLIENT_DIRECTORY}` : ""}`,
         ]),
     `doing='build the PHP extensions for PHP ${version}'`,
     // Unpacked once here; docker-php-ext-install would unpack and delete it for every extension.
@@ -260,7 +256,7 @@ export const phpExtensionsBuildStep = (
             ? { name, source: source.kind }
             : { name, source: source.kind, version: source.release.version, sha256: source.release.sha256 },
         ),
-        ...(pinnedLibcClient ? { imapLibcClient: PHP_IMAP_LIBC_CLIENT_PINS } : {}),
+        ...(imap ? { imapLibcClient: PHP_IMAP_LIBC_CLIENT_PINS } : {}),
       },
     },
     acquisitions: extensions.flatMap(({ name, source }) =>

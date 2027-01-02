@@ -78,7 +78,7 @@ describe("PHP ini size warnings", () => {
   });
 
   test("compare with PHP's own defaults on an official image, which has no Lando baseline", async () => {
-    const image = "php:8.4-fpm-bookworm";
+    const image = "php:8.4-fpm-trixie";
     expect(await findings({ via: "fpm", image, ini: { memory_limit: "64M" } })).toEqual([]);
     expect(await findings({ via: "fpm", image, ini: { upload_max_filesize: "64M" } })).toEqual([
       ["ini.upload_max_filesize", UPLOAD],
@@ -94,7 +94,7 @@ describe("PHP ini size warnings", () => {
     async ({ ini }) => {
       const configFiles = { php: "./config/php.ini" };
       expect(await findings({ configFiles, ini })).toEqual([]);
-      expect(await findings({ via: "fpm", image: "php:8.4-fpm-bookworm", configFiles, ini })).toEqual([]);
+      expect(await findings({ via: "fpm", image: "php:8.4-fpm-trixie", configFiles, ini })).toEqual([]);
     },
   );
 

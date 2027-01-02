@@ -52,7 +52,7 @@ describe("PHP Apache rewrite setup", () => {
     { name: "explicit none framework", config: { framework: "none" } },
     { name: "WordPress framework", config: { framework: "wordpress" } },
     { name: "non-root custom port", config: { user: "www-data", home: false, port: 8080 } },
-    { name: "planner-stamped stock image", config: { image: "php:8.3-apache-bookworm" } },
+    { name: "planner-stamped stock image", config: { image: "php:8.3-apache-trixie" } },
   ])("passes configured Backdrop settings by name for $name", async ({ config }) => {
     // Given: credentials stay in the configured process environment.
     const settings = JSON.stringify({ database: "issue1077", password: "secret-'$\\\"" });
@@ -122,7 +122,7 @@ describe("PHP Apache rewrite setup", () => {
     { name: "explicit Apache", config: { via: "apache" } },
     { name: "htaccess app", config: { allowOverride: true, webroot: "/app/public" } },
     { name: "non-root service user", config: { user: "www-data", home: false } },
-    { name: "planner-stamped stock image", config: { image: "php:8.3-apache-bookworm" } },
+    { name: "planner-stamped stock image", config: { image: "php:8.3-apache-trixie" } },
   ])("enables rewrite at image build time for $name", async ({ config }) => {
     // Given / When: compose the stock PHP service as the planner does.
     const { plan, steps } = await planPhp(config);

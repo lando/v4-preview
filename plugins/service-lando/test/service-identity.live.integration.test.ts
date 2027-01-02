@@ -5,7 +5,7 @@ import { makePodmanApiClient } from "@lando/provider-lando";
 import type { ServiceImageIdentity } from "@lando/sdk/services";
 import { Effect, Schema, Stream } from "effect";
 import { serviceTypes } from "../src/index.ts";
-import { PHP_VIA_MODES, SUPPORTED_PHP_VERSIONS, phpImageFor } from "../src/services/default-images.ts";
+import { PHP_VIA_MODES, phpImageFor } from "../src/services/default-images.ts";
 import { STATIC_SERVER_IMAGES } from "../src/services/static.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 
@@ -27,8 +27,9 @@ const catalog = [...serviceTypes].flatMap(([id, type]) => {
       : staticServer !== undefined
         ? [STATIC_SERVER_IMAGES[staticServer]]
         : [];
-  const php = SUPPORTED_PHP_VERSIONS.find((supported) => id === `php:${supported}`);
-  if (php !== undefined) images.push(...PHP_VIA_MODES.map((via) => phpImageFor(php, via)));
+  if (id.startsWith("php:") && version !== undefined) {
+    images.push(...PHP_VIA_MODES.map((via) => phpImageFor(version, via)));
+  }
   return [{ id, type, identity: type.identity, images: [...new Set(images)] }];
 });
 

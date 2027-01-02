@@ -246,15 +246,7 @@ describe("PHP extension builds for a change", () => {
       change: "how extensions build",
       paths: ["plugins/service-lando/src/services/php-pecl-build.ts"],
       after,
-      targets: [
-        "8.1:all",
-        "8.1-trixie:all",
-        "8.5:all",
-        "8.5-trixie:all",
-        "8.6:all",
-        "8.6-trixie:all",
-        "8.2:redis,yaml",
-      ],
+      targets: ["8.1:all", "8.5:all", "8.6:all", "8.2:redis,yaml"],
     },
   ])("cover $change", ({ paths, after, targets }) => {
     expect(changedBuildTargets({ paths, before, after })).toEqual(targets);

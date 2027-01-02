@@ -54,19 +54,19 @@ const composePhpPlan = (serviceType: ServiceType, raw: unknown, appRoot = APP_RO
   });
 
 test.each([
-  "php:8.3-apache-bookworm",
-  "docker.io/library/php:8.3-apache-bookworm",
-  "index.docker.io/php:8.3-apache-bookworm",
-  "registry-1.docker.io/library/php:8.3-apache-bookworm",
+  "php:8.3-apache-trixie",
+  "docker.io/library/php:8.3-apache-trixie",
+  "index.docker.io/php:8.3-apache-trixie",
+  "registry-1.docker.io/library/php:8.3-apache-trixie",
 ])("recognizes official PHP alias %s as catalog-owned", (image) => {
   const service = decodeService({ type: "php:8.3", image });
   expect(resolvePhpRuntimePolicy(service, "8.3", "apache").artifactSource).toBe("stock");
 });
 
 test.each([
-  "ghcr.io/library/php:8.3-apache-bookworm",
-  "localhost/php:8.3-apache-bookworm",
-  `php:8.3-apache-bookworm@sha256:${"a".repeat(64)}`,
+  "ghcr.io/library/php:8.3-apache-trixie",
+  "localhost/php:8.3-apache-trixie",
+  `php:8.3-apache-trixie@sha256:${"a".repeat(64)}`,
 ])("retains custom PHP identity for %s", (image) => {
   const service = decodeService({ type: "php:8.3", image });
   expect(resolvePhpRuntimePolicy(service, "8.3", "apache").artifactSource).toBe("image");
@@ -174,7 +174,7 @@ describe("php:8.2 ServiceType", () => {
     const plan = await composePhpPlan(php82ServiceType, { type: "php:8.2" });
 
     expect(plan.type).toBe("php:8.2");
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.2-apache-bookworm" });
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.2-apache-trixie" });
     expect(String(plan.workingDirectory)).toBe("/app");
 
     expect(String(serviceAppMount(plan)?.source)).toBe(APP_ROOT);
@@ -328,7 +328,7 @@ describe("php:8.3 ServiceType", () => {
     const plan = await composePhpPlan(php83ServiceType, { type: "php:8.3" });
 
     expect(plan.type).toBe("php:8.3");
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.3-apache-bookworm" });
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.3-apache-trixie" });
     expect(plan.environment.LANDO_SERVICE_TYPE).toBe("php:8.3");
     expect(plan.extensions["lando-service-php"]).toMatchObject({ version: "8.3" });
   });
@@ -379,7 +379,7 @@ describe("php:8.5 ServiceType", () => {
     const plan = await composePhpPlan(php85ServiceType, { type: "php:8.5" });
 
     expect(plan.type).toBe("php:8.5");
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.5-apache-bookworm" });
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.5-apache-trixie" });
     expect(plan.environment.LANDO_SERVICE_TYPE).toBe("php:8.5");
     expect(plan.extensions["lando-service-php"]).toMatchObject({ version: "8.5" });
   });
@@ -393,11 +393,11 @@ describe("php:8.5 ServiceType", () => {
 });
 
 describe("php:8.6 ServiceType", () => {
-  test("plans a selectable PHP 8.6 service against the official bookworm image", async () => {
+  test("plans a selectable PHP 8.6 service against the official image", async () => {
     const plan = await composePhpPlan(php86ServiceType, { type: "php:8.6" });
 
     expect(plan.type).toBe("php:8.6");
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.6-apache-bookworm" });
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.6-apache-trixie" });
     expect(plan.environment.LANDO_SERVICE_TYPE).toBe("php:8.6");
     expect(plan.extensions["lando-service-php"]).toMatchObject({ version: "8.6" });
   });
@@ -414,7 +414,7 @@ describe("php serving modes (via:)", () => {
   test("via apache is the explicit apache image and HTTP listener", async () => {
     const plan = await composePhpPlan(php82ServiceType, { type: "php:8.2", via: "apache" });
 
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.2-apache-bookworm" });
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.2-apache-trixie" });
     expect(plan.endpoints).toEqual([
       { kind: "internal", port: 80, protocol: "http", name: "web", primary: true },
     ]);
@@ -615,7 +615,7 @@ describe("php serving modes (via:)", () => {
   test("via fpm uses the fpm image and listens on 9000", async () => {
     const plan = await composePhpPlan(php82ServiceType, { type: "php:8.2", via: "fpm" });
 
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.2-fpm-bookworm" });
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.2-fpm-trixie" });
     expect(plan.endpoints).toEqual([
       { kind: "internal", port: 9000, protocol: "tcp", name: "web", primary: true },
     ]);
@@ -696,7 +696,7 @@ describe("php serving modes (via:)", () => {
   test("via cli idles without a web server or HTTP route", async () => {
     const plan = await composePhpPlan(php82ServiceType, { type: "php:8.2", via: "cli" });
 
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.2-cli-bookworm" });
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.2-cli-trixie" });
     expect(plan.endpoints).toEqual([]);
     expect(plan.command).toEqual(["tail", "-f", "/dev/null"]);
     expect(plan.environment.APACHE_DOCUMENT_ROOT).toBeUndefined();

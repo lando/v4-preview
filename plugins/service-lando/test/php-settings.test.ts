@@ -38,7 +38,7 @@ describe("PHP ini settings", () => {
   });
 
   test.each([
-    ["apache", "php:8.2-apache-bookworm"],
+    ["apache", "php:8.2-apache-trixie"],
     ["fpm", "docker.io/library/php:8.4-fpm-bullseye"],
   ])("mount the drop-in on an official %s image", async (via, image) => {
     // Given / When

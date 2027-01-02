@@ -28,7 +28,7 @@ test("derived Dockerfiles contain only build-phase steps", async () => {
     name: serviceName,
     type: "php:8.2",
     provider: providerId,
-    artifact: { kind: "ref", ref: "php:8.2-apache-bookworm" },
+    artifact: { kind: "ref", ref: "php:8.2-apache-trixie" },
     extensions: {
       "@lando/core/service-features": {
         buildSteps: [

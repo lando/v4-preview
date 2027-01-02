@@ -1,7 +1,7 @@
 import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 import { Predicate } from "effect";
 import { ServiceConfigIssue } from "./_feature-helpers.ts";
-import { PHP_STOCK_DEBIAN_SUITE, type PhpDebianSuite, type SupportedPhpVersion } from "./default-images.ts";
+import type { SupportedPhpVersion } from "./default-images.ts";
 import {
   PHP_COMPOSER_CACHE_TARGET,
   PHP_COMPOSER_LAUNCHER,
@@ -34,15 +34,15 @@ export type PhpComposerMajor = keyof typeof PHP_COMPOSER_MAJORS;
 
 export const PHP_COMPOSER: PhpComposerRelease = PHP_COMPOSER_RELEASES["2.10.2"];
 
-const phpAptPackages = (suite: PhpDebianSuite): ReadonlyArray<string> => [
-  suite === "trixie" ? "libfreetype-dev" : "libfreetype6-dev",
+const PHP_APT_PACKAGES = [
+  "libfreetype-dev",
   "libicu-dev",
   "libjpeg62-turbo-dev",
   "libpng-dev",
   "libpq-dev",
   "libzip-dev",
   "unzip",
-];
+] as const;
 
 export const PHP_COMMON_EXTENSIONS = [
   "bcmath",
@@ -74,16 +74,13 @@ const PHP_APT_MANIFEST_PATH = "/usr/local/share/lando/php-apt-manifest.txt";
 const VERSIONS_WITHOUT_MBSTRING: ReadonlyArray<SupportedPhpVersion> = ["8.6"];
 
 /** Debian packages and extensions Lando adds to the official image of one PHP version. */
-const prerequisitesFor = (
-  version: SupportedPhpVersion,
-  suite: PhpDebianSuite = PHP_STOCK_DEBIAN_SUITE[version],
-) =>
+const prerequisitesFor = (version: SupportedPhpVersion) =>
   VERSIONS_WITHOUT_MBSTRING.includes(version)
     ? {
-        aptPackages: [...phpAptPackages(suite), "libonig-dev"].sort(),
+        aptPackages: [...PHP_APT_PACKAGES, "libonig-dev"].sort(),
         build: [...PHP_EXTENSIONS_TO_BUILD, "mbstring"],
       }
-    : { aptPackages: phpAptPackages(suite), build: PHP_EXTENSIONS_TO_BUILD };
+    : { aptPackages: PHP_APT_PACKAGES, build: PHP_EXTENSIONS_TO_BUILD };
 
 /**
  * Builds every extension from one shared source tree. It is unpacked first, because
@@ -100,11 +97,8 @@ const buildExtensionsCommand = (version: SupportedPhpVersion, extensions: Readon
     "docker-php-source delete",
   ].join(" && ");
 
-export const phpPrerequisitesCommand = (
-  version: SupportedPhpVersion,
-  suite: PhpDebianSuite = PHP_STOCK_DEBIAN_SUITE[version],
-): string => {
-  const { aptPackages, build } = prerequisitesFor(version, suite);
+export const phpPrerequisitesCommand = (version: SupportedPhpVersion): string => {
+  const { aptPackages, build } = prerequisitesFor(version);
   return [
     "set -eux",
     "apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update",

@@ -227,12 +227,12 @@ describe("buildKeyForService", () => {
     expect(
       await key({
         ...base,
-        artifact: { kind: "ref", ref: "php:8.2-apache-bookworm", digest: "sha256:first" },
+        artifact: { kind: "ref", ref: "php:8.2-apache-trixie", digest: "sha256:first" },
       }),
     ).not.toBe(
       await key({
         ...base,
-        artifact: { kind: "ref", ref: "php:8.2-apache-bookworm", digest: "sha256:second" },
+        artifact: { kind: "ref", ref: "php:8.2-apache-trixie", digest: "sha256:second" },
       }),
     );
   });

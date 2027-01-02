@@ -5501,7 +5501,7 @@ describe("AppPlannerLayer.layer", () => {
         });
         const webPlan = appPlan.services[ServiceName.make("web")];
         expect(webPlan?.type).toBe("php:8.2");
-        expect(webPlan?.artifact).toEqual({ kind: "ref", ref: "php:8.2-apache-bookworm" });
+        expect(webPlan?.artifact).toEqual({ kind: "ref", ref: "php:8.2-apache-trixie" });
       });
     });
 

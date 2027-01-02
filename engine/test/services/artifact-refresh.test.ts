@@ -67,7 +67,7 @@ test("rebuild forces a refresh and services without a window keep missing", () =
 });
 
 test("pull check keys include the runtime, not only the provider and reference", () => {
-  const shared = { platform: "linux-x64", ref: "php:8.4-apache-bookworm" };
+  const shared = { platform: "linux-x64", ref: "php:8.4-apache-trixie" };
   expect(pullCheckKey({ ...shared, runtimeId: "unix:///run/podman.sock" })).not.toBe(
     pullCheckKey({ ...shared, runtimeId: "unix:///var/run/docker.sock" }),
   );
@@ -76,7 +76,7 @@ test("pull check keys include the runtime, not only the provider and reference",
 test("an older check does not overwrite a newer one", () => {
   const current = {
     key: {
-      ref: "php:8.4-apache-bookworm",
+      ref: "php:8.4-apache-trixie",
       platform: "linux-x64",
       runtimeId: "runtime",
       checkedAt: 20,

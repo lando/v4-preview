@@ -167,7 +167,7 @@ describe("Mailpit replacement-build ownership", () => {
     }
     expect(mutations).toEqual([]);
   });
-  for (const image of [undefined, "php:8.3-apache-bookworm", "php:8.3-cli-bullseye"]) {
+  for (const image of [undefined, "php:8.3-apache-trixie", "php:8.3-cli-bullseye"]) {
     test.each([{ mailFrom: undefined }, { mailFrom: ["stock", "web"] }])(
       `rejects a selected contextual sender before any mutation (image=${image}, mailFrom=%j)`,
       async ({ mailFrom }) => {
@@ -208,7 +208,7 @@ describe("Mailpit replacement-build ownership", () => {
       const selected = [
         view("mail", { type: "mailpit", mailFrom }),
         view("stock", { type: "php:8.3" }),
-        view("web", { type: "php:8.3", build: { context: "." }, image: "php:8.3-apache-bookworm" }),
+        view("web", { type: "php:8.3", build: { context: "." }, image: "php:8.3-apache-trixie" }),
       ];
       // When
       const { result, mutations } = await applyWire(selected);

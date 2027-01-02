@@ -80,9 +80,9 @@ An authored `environment.PATH` wins. A custom `image:` or replacement
 
 | `via:` | Image | What you get |
 | --- | --- | --- |
-| `apache` (default) | `php:<version>-apache-bookworm` | Apache + mod_php on port `80`. `webroot:` and `allowOverride:` apply. |
-| `fpm` | `php:<version>-fpm-bookworm` | PHP-FPM on port `9000`. Front it with `nginx` and `backend:`. `allowOverride:` is rejected. |
-| `cli` | `php:<version>-cli-bookworm` | Idle worker for tooling and `command:`. No web server, no HTTP route. |
+| `apache` (default) | `php:<version>-apache-trixie` | Apache + mod_php on port `80`. `webroot:` and `allowOverride:` apply. |
+| `fpm` | `php:<version>-fpm-trixie` | PHP-FPM on port `9000`. Front it with `nginx` and `backend:`. `allowOverride:` is rejected. |
+| `cli` | `php:<version>-cli-trixie` | Idle worker for tooling and `command:`. No web server, no HTTP route. |
 
 Lando enables `mod_rewrite` while building stock Apache services. Set
 `allowOverride: true` if your app uses `.htaccess` rewrite rules; it defaults to
@@ -457,7 +457,7 @@ lando php -v
 ## Pin a version
 
 Pin one of `8.1`, `8.2`, `8.3`, `8.4`, `8.5`, or `8.6` under `type`.
-Each version uses official Bookworm tags for the selected serving mode:
+Each version uses official Debian 13 (Trixie) tags for the selected serving mode:
 
 ```yaml
 services:

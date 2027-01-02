@@ -4,15 +4,15 @@ import { Effect } from "effect";
 
 import { DATABASE_CLIENT_VERSION_KEY, officialImageSeries } from "./_data-version.ts";
 import { ServiceConfigIssue } from "./_feature-helpers.ts";
-import type { PhpDebianSuite } from "./default-images.ts";
 import { MARIADB_VERSIONS } from "./mariadb.ts";
 import { mongodbServiceType } from "./mongodb.ts";
 import { MYSQL_VERSIONS } from "./mysql.ts";
 import { phpDbClientBuildStepsForSources } from "./php-db-client-sources.ts";
-import { phpStockSuiteOf, readPhpRuntimePolicy } from "./php-runtime-policy.ts";
 import { POSTGRES_DEFAULT_VERSION, POSTGRES_VERSIONS } from "./postgres.ts";
 
 export { PHP_MONGOSH_RELEASE } from "./php-db-client-sources.ts";
+
+import { readPhpRuntimePolicy } from "./php-runtime-policy.ts";
 
 const PHP_FEATURE_ID = "service-lando.php";
 
@@ -139,8 +139,8 @@ export const detectPhpDbClients = (
   });
 };
 
-export const phpDbClientBuildSteps = (installs: ReadonlyArray<ClientInstall>, suite: PhpDebianSuite) =>
-  phpDbClientBuildStepsForSources(installs, suite);
+export const phpDbClientBuildSteps = (installs: ReadonlyArray<ClientInstall>) =>
+  phpDbClientBuildStepsForSources(installs);
 
 const installsFor = (selection: PhpDbClientSelection, detected: ReadonlyArray<ClientInstall>) => {
   switch (selection.mode) {
@@ -219,21 +219,15 @@ const describeUndecidedClient = (
 };
 
 const applyPhpDbClient = Effect.fn("PhpDbClient.apply")(function* (ctx: AppFeatureContext) {
-  const selections = new Map<
-    string,
-    { readonly selection: PhpDbClientSelection; readonly suite: PhpDebianSuite }
-  >();
+  const selections = new Map<string, PhpDbClientSelection>();
   for (const service of ctx.selected) {
     if (!service.featureIds.includes(PHP_FEATURE_ID)) continue;
-    const suite = phpStockSuiteOf(yield* readPhpRuntimePolicy(service, ctx.featureId));
-    if (suite !== undefined)
-      selections.set(service.serviceName, {
-        selection: yield* selectionFor(ctx.featureId, service),
-        suite,
-      });
+    const policy = yield* readPhpRuntimePolicy(service, ctx.featureId);
+    if (policy.artifactSource === "stock")
+      selections.set(service.serviceName, yield* selectionFor(ctx.featureId, service));
   }
   const automatic = [...selections]
-    .filter(([, choice]) => choice.selection.mode === "auto")
+    .filter(([, selection]) => selection.mode === "auto")
     .map(([name]) => name);
   const detected = automatic.length > 0 ? detectPhpDbClients(ctx.selected) : [];
   if ("kind" in detected) {
@@ -257,9 +251,9 @@ const applyPhpDbClient = Effect.fn("PhpDbClient.apply")(function* (ctx: AppFeatu
     });
   }
   ctx.forEachMutable((mutator) => {
-    const choice = selections.get(mutator.service.serviceName);
-    if (choice === undefined) return;
-    for (const step of phpDbClientBuildSteps(installsFor(choice.selection, detected), choice.suite)) {
+    const selection = selections.get(mutator.service.serviceName);
+    if (selection === undefined) return;
+    for (const step of phpDbClientBuildSteps(installsFor(selection, detected))) {
       mutator.addBuildStep(step);
     }
   });

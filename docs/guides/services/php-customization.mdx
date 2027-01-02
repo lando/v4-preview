@@ -203,7 +203,7 @@ option but skips the install steps.
 
 PHP can install MariaDB clients for 10.11, 11.4, and 11.8. If automatic selection recognizes a MariaDB series with no matching client, it stops instead of picking a different series. Set `dbClient: false` on the PHP service or choose a supported client after checking compatibility with your database.
 
-Oracle MySQL clients use Oracle's signed Bookworm APT repository on amd64. On Linux arm64, Lando installs pinned Oracle EL9 client RPM payloads: 8.0.46, 8.4.11, or 9.7.2 to match the selected series. All four package SHA256 checks must pass before extraction. Lando installs the client libraries and plugin paths without running RPM install scripts. Other architectures stop with `Unsupported architecture`; no MariaDB or wrong-series MySQL client is substituted.
+Oracle MySQL clients use Oracle's signed APT repository on amd64. On Linux arm64, Lando installs pinned Oracle EL9 client RPM payloads: 8.0.46, 8.4.11, or 9.7.2 to match the selected series. All four package SHA256 checks must pass before extraction. Lando installs the client libraries and plugin paths without running RPM install scripts. Other architectures stop with `Unsupported architecture`; no MariaDB or wrong-series MySQL client is substituted.
 
 On arm64, the client connects, dumps, and restores with MySQL's default `caching_sha2_password` authentication. LDAP/SASL authentication is not supported there: Oracle's optional LDAP plugin requires `libsasl2.so.3`, and Debian ships `libsasl2.so.2`.
 
@@ -339,8 +339,8 @@ Compose's shorthand `build: .` also selects a context. A contextual build is
 custom even if the resolved configuration also carries Lando's stock image
 reference. An `image:` matching the selected PHP type's stock catalog
 reference, without a contextual build, keeps stock setup. Equivalent canonical
-spellings such as `php:8.3-apache-bookworm` and
-`docker.io/library/php:8.3-apache-bookworm` count as the same reference; a tag
+spellings such as `php:8.3-apache-trixie` and
+`docker.io/library/php:8.3-apache-trixie` count as the same reference; a tag
 under another namespace does not. That catalog reference is Apache even when
 `via: fpm` or `via: cli` selects a different stock variant.
 
@@ -348,7 +348,7 @@ For example, to build your own FPM image, create `Dockerfile.php` in your
 project root:
 
 ```dockerfile
-FROM php:8.3-fpm-bookworm
+FROM php:8.3-fpm-trixie
 RUN docker-php-ext-install pdo_mysql
 ```
 
@@ -635,7 +635,7 @@ Separate checks build the extension examples on real containers.
   <Scenario id="extensions-on-own-image" render={false} reason="A service that sets its own image or builds its own Dockerfile owns its extensions, so extensions is refused there">
     <Step name="own-image">
       <UseFixture name="extensions" />
-      <Run command="lando app:config:set services.app.image php:8.3-fpm-bookworm" />
+      <Run command="lando app:config:set services.app.image php:8.3-apache-bookworm" />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"extensions\\.author-owned-runtime\"[^}]*\"path\":\\s*\\[\"services\",\\s*\"app\",\\s*\"extensions\"\\],\\s*\"message\":\\s*\"This PHP service sets its own image, so Lando does not install PHP extensions in it\\.\"" } }} />
     </Step>
     <Step name="own-dockerfile">
@@ -664,7 +664,7 @@ Separate checks build the extension examples on real containers.
     </Hidden>
     <Hidden reason="configFiles.php still applies when image names an official PHP image on another Debian release">
       <Step name="official-image">
-        <Run command="lando app:config:set services.app.image php:8.3-apache-trixie" />
+        <Run command="lando app:config:set services.app.image php:8.3-apache-bookworm" />
         <Run command="lando app:cache:refresh" />
         <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"target\":\\s*\"/usr/local/etc/php/conf\\.d/zz-config-files\\.ini\"" } }} />
         <Run command="lando app:config:unset services.app.image" />

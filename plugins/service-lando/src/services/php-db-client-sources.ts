@@ -1,6 +1,5 @@
 import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 import { buildDownload } from "./_build-download.ts";
-import type { PhpDebianSuite } from "./default-images.ts";
 import { type AptSigningKey, MARIADB_APT_KEY, MYSQL_APT_KEY, PGDG_APT_KEY } from "./php-apt-keys.ts";
 import type { PhpDbClientFamily } from "./php-db-client.ts";
 import { phpMysqlArmSource } from "./php-mysql-arm.ts";
@@ -64,18 +63,17 @@ const mysqlComponent = (version: string): string => {
   }
 };
 
-/** Vendor releases with no trixie packages. Their bookworm packages install on trixie. */
+/** Releases whose vendor publishes no trixie packages. Its bookworm packages install on trixie. */
 const BOOKWORM_ONLY: ReadonlySet<string> = new Set(["mysql:8.0", "mariadb:10.11", "mariadb:11.4"]);
 
-const vendorAptSuite = ({ family, version }: ClientInstall, suite: PhpDebianSuite): PhpDebianSuite =>
-  BOOKWORM_ONLY.has(`${family}:${version}`) ? "bookworm" : suite;
+const vendorAptSuite = (family: PhpDbClientFamily, version: string): string =>
+  BOOKWORM_ONLY.has(`${family}:${version}`) ? "bookworm" : "trixie";
 
-const mysqlSource = (install: ClientInstall, imageSuite: PhpDebianSuite) => {
-  const { version } = install;
+const mysqlSource = (version: string) => {
   const component = mysqlComponent(version);
-  const suite = vendorAptSuite(install, imageSuite);
+  const suite = vendorAptSuite("mysql", version);
   const sourceLine = `deb [signed-by=/etc/apt/keyrings/mysql.gpg] https://repo.mysql.com/apt/debian ${suite} ${component}`;
-  const { command: armCommand, ...armArtifact } = phpMysqlArmSource(version, imageSuite);
+  const { command: armCommand, ...armArtifact } = phpMysqlArmSource(version);
   return {
     kind: "apt" as const,
     package: "mysql-community-client",
@@ -97,9 +95,8 @@ const mysqlSource = (install: ClientInstall, imageSuite: PhpDebianSuite) => {
   };
 };
 
-const mariadbSource = (install: ClientInstall, imageSuite: PhpDebianSuite) => {
-  const { version } = install;
-  const suite = vendorAptSuite(install, imageSuite);
+const mariadbSource = (version: string) => {
+  const suite = vendorAptSuite("mariadb", version);
   return {
     kind: "apt" as const,
     package: "mariadb-client",
@@ -118,15 +115,16 @@ const mariadbSource = (install: ClientInstall, imageSuite: PhpDebianSuite) => {
   };
 };
 
-const postgresSource = ({ version }: ClientInstall, suite: PhpDebianSuite) => ({
+const postgresSource = (version: string) => ({
   kind: "apt" as const,
   package: `postgresql-client-${version}`,
   packageVersion: version,
-  repository: `https://apt.postgresql.org/pub/repos/apt ${suite}-pgdg main`,
+  repository: "https://apt.postgresql.org/pub/repos/apt trixie-pgdg main",
   signingKeyFingerprint: PGDG_APT_KEY.fingerprint,
   command: aptCommand({
     listName: "pgdg",
-    sourceLine: `deb [signed-by=/etc/apt/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${suite}-pgdg main`,
+    sourceLine:
+      "deb [signed-by=/etc/apt/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt trixie-pgdg main",
     key: PGDG_APT_KEY,
     packageName: `postgresql-client-${version}`,
   }),
@@ -154,14 +152,14 @@ const mongodbSource = {
   command: mongodbCommand(),
 };
 
-const sourceFor = (install: ClientInstall, suite: PhpDebianSuite) => {
+const sourceFor = (install: ClientInstall) => {
   switch (install.family) {
     case "mysql":
-      return mysqlSource(install, suite);
+      return mysqlSource(install.version);
     case "mariadb":
-      return mariadbSource(install, suite);
+      return mariadbSource(install.version);
     case "postgres":
-      return postgresSource(install, suite);
+      return postgresSource(install.version);
     case "mongodb":
       return mongodbSource;
     default: {
@@ -173,10 +171,9 @@ const sourceFor = (install: ClientInstall, suite: PhpDebianSuite) => {
 
 export const phpDbClientBuildStepsForSources = (
   installs: ReadonlyArray<ClientInstall>,
-  suite: PhpDebianSuite,
 ): ReadonlyArray<ServiceBuildStepIntent> =>
   installs.map((install) => {
-    const source = sourceFor(install, suite);
+    const source = sourceFor(install);
     return {
       id: `service-lando.php:db-client:${install.family}`,
       phase: "build",

@@ -102,7 +102,7 @@ PHP services selected by `mailFrom`, Lando installs a pinned `msmtp` from a
 `snapshot.debian.org` snapshot matched to the PHP image's Debian family, then
 sets PHP's `sendmail_path`. Here, `worker` keeps its existing mail configuration.
 
-Stock Lando PHP images use Bookworm. A custom `image:` qualifies when it is a
+Stock Lando PHP images use Trixie. A custom `image:` qualifies when it is a
 canonical upstream PHP tag ending in `-bookworm`, `-bullseye`, or `-trixie`, for
 example `php:8.3-fpm-bookworm` or `docker.io/library/php:8.3-fpm-bookworm`. A
 similarly named image under another namespace does not prove its family. Each

@@ -157,13 +157,13 @@ describe("Mailpit selected PHP senders", () => {
     // Then
     expect(step.command).not.toMatch(/install -y --no-install-recommends msmtp(?!=)/u);
     expect(step.command).toContain("https://snapshot.debian.org/archive/debian/");
-    expect(step.command).toContain(" bookworm main");
+    expect(step.command).toContain(" trixie main");
     expect(step.command).toContain("-o Dir::Etc::SourceParts=-");
-    expect(step.command).toContain("msmtp=1.8.23-1");
+    expect(step.command).toContain("msmtp=1.8.28-3");
     expect(step.command).toContain('sendmail_path = "/usr/bin/msmtp --host=mail --port=1025');
     expect(step.buildKeyInputs).toMatchObject({
       mailpit: { host: "mail", port: 1025 },
-      msmtp: { family: "debian-bookworm", suite: "bookworm", version: "1.8.23-1" },
+      msmtp: { family: "debian-trixie", suite: "trixie", version: "1.8.28-3" },
     });
     expect(step.buildKeyInputs?.msmtp).not.toHaveProperty("families");
   });
@@ -175,7 +175,7 @@ describe("Mailpit selected PHP senders", () => {
     // Then
     expect(step.command).toContain(" bullseye main");
     expect(step.command).toContain("msmtp=1.8.11-2.1");
-    expect(step.command).not.toContain("bookworm");
+    expect(step.command).not.toContain("trixie");
     expect(step.buildKeyInputs).toMatchObject({ msmtp: { family: "debian-bullseye" } });
   });
 
@@ -195,7 +195,7 @@ describe("Mailpit selected PHP senders", () => {
     // Given / When
     const result = await plan(["second"], true, { image: "my-registry.example/php:8.3", home: false });
     // Then
-    expect(msmtpStep(plannedService(result, "second")).command).toContain("msmtp=1.8.23-1");
+    expect(msmtpStep(plannedService(result, "second")).command).toContain("msmtp=1.8.28-3");
     expect(JSON.stringify(plannedService(result, "first").extensions)).not.toContain("sendmail_path");
   });
 

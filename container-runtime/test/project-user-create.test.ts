@@ -23,7 +23,7 @@ import { bringUp } from "./support/service-creation.ts";
 const baseService: ServicePlan = makeServicePlanFixture({
   type: "php:8.3",
   provider: ProviderId.make("lando"),
-  artifact: { kind: "ref", ref: "php:8.3-apache-bookworm" },
+  artifact: { kind: "ref", ref: "php:8.3-apache-trixie" },
   home: { state: "persisted", target: "/var/www", store: "lando-app--home", user: "www-data" },
 });
 

@@ -20,13 +20,13 @@ describe("msmtp base family resolution", () => {
     [{ type: "php:8.3" }],
     [{ type: "php:8.3", via: "fpm" }],
     [{ type: "php:8.3", via: "cli" }],
-    [{ type: "php:8.3", image: "php:8.3-apache-bookworm" }],
-  ])("stock PHP services resolve to the bookworm family: %j", (input) => {
+    [{ type: "php:8.3", image: "php:8.3-apache-trixie" }],
+  ])("stock PHP services resolve to the trixie family: %j", (input) => {
     // Given / When
     const service = config(input);
     const family = resolvePhpRuntimePolicy(service, "8.3", resolvePhpVia(service.via)).baseFamily;
     // Then
-    expect(family).toMatchObject({ kind: "known", family: "debian-bookworm" });
+    expect(family).toMatchObject({ kind: "known", family: "debian-trixie" });
   });
 
   test.each([

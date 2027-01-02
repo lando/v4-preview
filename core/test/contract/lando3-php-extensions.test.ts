@@ -105,7 +105,7 @@ test.each([
   ["a reset that would remove the same base type", "8.3", { _tag: "LandofileReset" }, true],
   ["a shadowed reset", "8.1", { _tag: "LandofileReset" }, true],
   ["a custom image", "8.1", { image: "custom:1" }, false],
-  ["a canonical stock image alias", "8.1", { image: "docker.io/library/php:8.3-apache-bookworm" }, true],
+  ["a canonical stock image alias", "8.1", { image: "docker.io/library/php:8.3-apache-trixie" }, true],
   ["a build context", "8.1", { build: { dockerfile: "Dockerfile" } }, false],
   ["a conditional SOAP extension", "8.1", { extensions: ["soap"] }, true],
   ["an already loaded extension", "8.1", { extensions: ["ctype"] }, true],
@@ -205,7 +205,7 @@ test.each([
 
 test("an explicit PHP type using the stock image alias owns the review instead of the recipe option", async () => {
   const { extensionNotes } = await convert(
-    "recipe: lamp\nconfig: {php: '8.6'}\nservices:\n  appserver:\n    type: php:8.3\n    overrides: {image: 'docker.io/library/php:8.3-apache-bookworm'}\n",
+    "recipe: lamp\nconfig: {php: '8.6'}\nservices:\n  appserver:\n    type: php:8.3\n    overrides: {image: 'docker.io/library/php:8.3-apache-trixie'}\n",
   );
   expect(extensionNotes).toEqual([
     expect.objectContaining({

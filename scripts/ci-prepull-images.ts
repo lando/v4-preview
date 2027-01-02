@@ -91,7 +91,7 @@ const NIGHTLY_GUIDE_IMAGES = [
   "docker.io/library/postgres:19",
   "docker.io/library/mongo:8.0",
   "docker.io/library/mongo:8.3",
-  ...[...new Set(["8.4", DEFAULT_PHP_VERSION] as const)].map(
+  ...[...new Set(["8.4", DEFAULT_PHP_VERSION])].map(
     (version) => `docker.io/library/${phpImageFor(version, "apache")}`,
   ),
   XHGUI_IMAGE,

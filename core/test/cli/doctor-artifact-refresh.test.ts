@@ -4,7 +4,7 @@ import { STOCK_TAG_REFRESH_AFTER_MS } from "@lando/sdk/schema";
 import { buildArtifactRefreshDoctorCheck } from "../../src/cli/commands/doctor-artifact-refresh.ts";
 
 const check = {
-  ref: "php:8.4-apache-bookworm",
+  ref: "php:8.4-apache-trixie",
   platform: "linux-x64",
   runtimeId: "runtime",
   checkedAt: 0,
@@ -28,7 +28,7 @@ test("an overdue stock tag warns and names the next start, not a manual pull", (
     runtimeId: "runtime",
   });
   expect(report?.status).toBe("warn");
-  expect(report?.context.oldestRef).toBe("php:8.4-apache-bookworm");
+  expect(report?.context.oldestRef).toBe("php:8.4-apache-trixie");
   expect(report?.solutions[0]?.command).toBe("lando rebuild");
   expect(report?.solutions[0]?.description).toContain("next start");
 });

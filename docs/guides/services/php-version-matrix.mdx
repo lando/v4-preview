@@ -9,7 +9,7 @@ tags: [docs, php, service, runtime]
 
 In `.lando.yml`, set the service `type: php:<version>` to `8.1`, `8.2`, `8.3`, `8.4`, `8.5`, or `8.6`. Every other version, including `8.0`, fails Landofile validation before any build or container work happens.
 
-Each supported version runs the official Debian Bookworm image `php:<version>-apache-bookworm` unless you change the serving mode with `via:`. This Landofile pins PHP 8.1:
+Each supported version runs the official image `php:<version>-apache-trixie`, built on Debian 13 (Trixie), unless you change the serving mode with `via:`. This Landofile pins PHP 8.1:
 
 ```yaml
 name: php-version-matrix-demo
@@ -148,47 +148,12 @@ services:
 ```
 
 To run PHP-FPM or a CLI-only container instead of Apache, set `via:`, not
-`image:`. Lando keeps its own PHP setup on the matching Bookworm image. See
+`image:`. Lando keeps its own PHP setup on the matching image. See
 [Pick a serving mode](./php.mdx#pick-a-serving-mode).
 
-## Use another Debian release
-
-Set `image:` when you need an official PHP tag that Lando does not run by
-default, such as one built on Debian 13 (Trixie). Keep `via:` in step with the
-variant in the tag:
-
-```yaml
-services:
-  app:
-    type: "php:8.3"
-    via: fpm
-    image: php:8.3-fpm-trixie
-```
-
-Lando recognizes official `php:` tags that end in `-bookworm`, `-bullseye`, or
-`-trixie`, so `ini:`, `configFiles.php`, and
-Mailpit's `mailFrom` still apply. The image is otherwise yours: Lando adds no
-extensions, Composer, database client, Xdebug, or web server setup, and it
-refuses `extensions:` and `xhprof:`. [Replace the image](./php-customization.mdx#replace-the-image)
-lists what you take on.
-
-  <Scenario id="official-trixie-image" render={false} reason="An official trixie tag plans as the service image, keeps ini, and is refused extensions">
-    <Step name="plan-trixie-image">
-      <UseFixture name="php-83" />
-      <Run command="lando app:config:set services.app.via fpm" />
-      <Run command="lando app:config:set services.app.image php:8.3-fpm-trixie" />
-      <Run command="lando app:config:set services.app.ini.memory_limit 1G" />
-      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
-      <Verify command={`lando app:cache:refresh --jq '.result.services[] | select(.service == "app") | .artifact.ref'`} expect={{ stdout: "php:8.3-fpm-trixie\n" }} />
-    </Step>
-    <Step name="refuse-extensions">
-      <Run command={`lando app:config:set services.app.extensions '["redis"]' --type json`} />
-      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"extensions\\.author-owned-runtime\"" } }} />
-    </Step>
-    <Step name="cleanup">
-      <Cleanup />
-    </Step>
-  </Scenario>
+To run a different official PHP tag, such as one built on another Debian
+release, set `image:`. Lando then treats the image as yours and skips its PHP setup.
+[Replace the image](./php-customization.mdx#replace-the-image) lists what you take on.
 
 </Guide>
 

@@ -2,34 +2,17 @@ import { AppFeatureMutationConflictError } from "@lando/sdk/errors";
 import { type ServiceConfig, canonicalImageReference, sameImageReference } from "@lando/sdk/schema";
 import type { AppFeatureServiceView } from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
-import {
-  PHP_STOCK_DEBIAN_SUITE,
-  type PhpDebianSuite,
-  type PhpVia,
-  type SupportedPhpVersion,
-  phpImageFor,
-} from "./default-images.ts";
+import { type PhpVia, phpImageFor } from "./default-images.ts";
 
 export const PHP_RUNTIME_POLICY_KEY = "@lando/service-lando/php-runtime-policy";
 export const PhpBaseFamily = Schema.Literals(["debian-bookworm", "debian-bullseye", "debian-trixie"]);
 export type PhpBaseFamily = typeof PhpBaseFamily.Type;
 
-/** The base families a stock image can have, each with the suite Lando's PHP build steps target there. */
-const STOCK_FAMILY_SUITES: { readonly [Suite in PhpDebianSuite as `debian-${Suite}`]: Suite } = {
-  "debian-bookworm": "bookworm",
-  "debian-trixie": "trixie",
-};
-
 const BaseFamilyEvidence = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("known"),
-    family: Schema.Literals(["debian-bookworm", "debian-trixie"]),
-    evidence: Schema.Literal("stock"),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("known"),
     family: PhpBaseFamily,
-    evidence: Schema.Literal("canonical-reference"),
+    evidence: Schema.Literals(["stock", "canonical-reference"]),
   }),
   Schema.Struct({
     kind: Schema.Literal("unknown"),
@@ -46,15 +29,9 @@ export const PhpRuntimePolicy = Schema.Struct({
 });
 export type PhpRuntimePolicy = typeof PhpRuntimePolicy.Type;
 
-/** The Debian suite of a stock PHP image, or `undefined` when the author owns the image. */
-export const phpStockSuiteOf = ({ baseFamily }: PhpRuntimePolicy): PhpDebianSuite | undefined =>
-  baseFamily.kind === "known" && baseFamily.evidence === "stock"
-    ? STOCK_FAMILY_SUITES[baseFamily.family]
-    : undefined;
-
 export const phpArtifactSource = (
   service: Pick<ServiceConfig, "image" | "build">,
-  version: SupportedPhpVersion,
+  version: string,
   via: PhpVia = "apache",
 ): PhpRuntimePolicy["artifactSource"] => {
   const { build, image } = service;
@@ -69,7 +46,7 @@ export const phpArtifactSource = (
 /** Resolve ownership once; the catalog image may already be stamped on this config. */
 export const resolvePhpRuntimePolicy = (
   service: ServiceConfig,
-  version: SupportedPhpVersion,
+  version: string,
   via: PhpVia,
 ): PhpRuntimePolicy => {
   const artifactSource = phpArtifactSource(service, version, via);
@@ -96,7 +73,7 @@ export const resolvePhpRuntimePolicy = (
     artifactSource === "context-build"
       ? { kind: "unknown", reason: "replacement-build" }
       : artifactSource === "stock"
-        ? { kind: "known", family: `debian-${PHP_STOCK_DEBIAN_SUITE[version]}`, evidence: "stock" }
+        ? { kind: "known", family: "debian-trixie", evidence: "stock" }
         : Schema.is(PhpBaseFamily)(family)
           ? { kind: "known", family, evidence: "canonical-reference" }
           : { kind: "unknown", reason: "unproven-image-family" };

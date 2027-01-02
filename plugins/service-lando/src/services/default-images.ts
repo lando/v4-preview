@@ -18,25 +18,7 @@ export const PHP_SECURITY_SUPPORT_THROUGH = {
   "8.6": "2030-12-31",
 } satisfies Record<SupportedPhpVersion, string>;
 
-/** Debian suites Lando's own PHP build steps can target. */
-export const PHP_DEBIAN_SUITES = ["bookworm", "trixie"] as const;
-export type PhpDebianSuite = (typeof PHP_DEBIAN_SUITES)[number];
-
-/** Debian suite of each PHP version's stock image. Its installers and generated Dockerfiles follow. */
-export const PHP_STOCK_DEBIAN_SUITE: Readonly<Record<SupportedPhpVersion, PhpDebianSuite>> = {
-  "8.1": "bookworm",
-  "8.2": "bookworm",
-  "8.3": "bookworm",
-  "8.4": "bookworm",
-  "8.5": "bookworm",
-  "8.6": "bookworm",
-};
-
-export const phpImageFor = (
-  version: SupportedPhpVersion,
-  via: PhpVia,
-  suite: PhpDebianSuite = PHP_STOCK_DEBIAN_SUITE[version],
-): string => `php:${version}-${via}-${suite}`;
+export const phpImageFor = (version: string, via: PhpVia): string => `php:${version}-${via}-trixie`;
 
 export const VARNISH_IMAGES = {
   "6": "varnish:6",

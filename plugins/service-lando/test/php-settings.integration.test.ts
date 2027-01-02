@@ -4,7 +4,7 @@ import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-s
 import { phpIniDialect } from "@lando/sdk/settings";
 import { Effect } from "effect";
 
-import { type SupportedPhpVersion, phpImageFor } from "../src/services/default-images.ts";
+import { phpImageFor } from "../src/services/default-images.ts";
 import { SUPPORTED_PHP_VERSIONS, php83ServiceType } from "../src/services/php.ts";
 import { PHP_SETTINGS_INI_PATH } from "../src/services/php-settings.ts";
 import { composeCatalogConfigPlan } from "./support/catalog-config-app.ts";
@@ -66,7 +66,7 @@ echo "\\nLANDO-PROBE ", json_encode([
 ]), "\\n";
 `;
 
-const probe = (version: SupportedPhpVersion) =>
+const probe = (version: string) =>
   Effect.scoped(
     Effect.gen(function* () {
       const socketPath = resolveLiveProviderSocket()?.socketPath;
