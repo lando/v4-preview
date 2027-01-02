@@ -17,7 +17,7 @@ import {
   StopAppResult,
   StreamFrame,
 } from "@lando/sdk/schema";
-import { Context, Effect, Option, Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import {
   type AppCacheRefreshResult,
@@ -27,7 +27,7 @@ import {
   renderPlainAppCacheRefreshResult,
 } from "../commands/app-cache-refresh";
 import { buildCheckSummary, renderPlainCheckAppResult } from "../commands/check";
-import { maybePublishConfigUpgradeNotice } from "../commands/config-upgrade-notice";
+import { noticePendingConfigUpgrades } from "../commands/config-upgrade-notice";
 import { renderInfoAppResult } from "../commands/info-render";
 import {
   type OpenAppResult,
@@ -98,28 +98,17 @@ const validateStartInput = (input: unknown): CommandInputValidationError | undef
     : undefined;
 };
 
-/** Tests substitute a successful start without a provider. */
-export class StartCommandOverride extends Context.Service<
-  StartCommandOverride,
-  Effect.Effect<typeof StartAppResult.Type>
->()("@lando/core/cli/StartCommandOverride") {}
-
 const runStartCommand = (input: unknown) => {
   const options = startOptionsFromInput(input);
-  const started = Effect.gen(function* () {
-    const override = yield* Effect.serviceOption(StartCommandOverride);
-    if (Option.isSome(override)) return yield* override.value;
-    return yield* withRestorePointOffer(
-      input,
-      Effect.andThen(refreshAppCache({ capabilities: "live", purpose: "create" }), startApp(options)),
-      {
-        verb: "start",
-        ...(options.services === undefined ? {} : { services: options.services }),
-        ...(options.park === true ? { park: true } : {}),
-      },
-    );
-  });
-  return started.pipe(Effect.tap(() => maybePublishConfigUpgradeNotice(input).pipe(Effect.ignore)));
+  return withRestorePointOffer(
+    input,
+    Effect.andThen(refreshAppCache({ capabilities: "live", purpose: "create" }), startApp(options)),
+    {
+      verb: "start",
+      ...(options.services === undefined ? {} : { services: options.services }),
+      ...(options.park === true ? { park: true } : {}),
+    },
+  ).pipe(Effect.tap(noticePendingConfigUpgrades(input)));
 };
 
 export const startSpec = {
@@ -133,9 +122,9 @@ export const startSpec = {
     return error === undefined ? Effect.succeed(input) : Effect.fail(error);
   },
   run: Effect.fnUntraced(function* (input: unknown) {
-    if (isPreview(input))
-      return yield* previewAppChanges({ operation: "start", ...startOptionsFromInput(input) });
-    return yield* runStartCommand(input);
+    return isPreview(input)
+      ? yield* previewAppChanges({ operation: "start", ...startOptionsFromInput(input) })
+      : yield* runStartCommand(input);
   }),
   prepareExecution: prepareWebStart(runStartCommand),
   render: (result) =>

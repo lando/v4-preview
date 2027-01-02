@@ -119,10 +119,7 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
   "update-manifest-state": {},
   "host-change-receipts": [],
   "config-upgrades": {
-    "/tmp/app": {
-      shown: ["fixture.example-env"],
-      dismissed: ["fixture.example-env"],
-    },
+    "/tmp/app": { "fixture.shown": "shown", "fixture.dismissed": "dismissed" },
   },
   "scratch-registry": [],
   "tunnel-registry": [],

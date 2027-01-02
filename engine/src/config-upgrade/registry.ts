@@ -1,56 +1,29 @@
-import type { LandoPluginModule } from "@lando/sdk/plugins";
+import { PluginDescriptorMismatchError } from "@lando/sdk/errors";
 import type { ConfigUpgrade } from "@lando/sdk/schema";
-import { ConfigUpgrade as ConfigUpgradeSchema, PluginManifest } from "@lando/sdk/schema";
-import { Logger } from "@lando/sdk/services";
-import { Effect, Option, Result, Schema } from "effect";
-import { bundledPluginModules } from "../composition.ts";
-import { type LoadedPluginContribution, PluginContributionGraph } from "../plugins/contribution-graph.ts";
-import { makePluginCapabilityIndex } from "../plugins/module-set.ts";
+import { Effect, Option } from "effect";
+import { PluginContributionGraph } from "../plugins/contribution-graph.ts";
 
-const isPluginModule = (entry: unknown): entry is LandoPluginModule =>
-  typeof entry === "object" &&
-  entry !== null &&
-  "name" in entry &&
-  typeof entry.name === "string" &&
-  "manifest" in entry &&
-  Schema.is(PluginManifest)(entry.manifest);
-
-const nestedPlugin = (module: unknown): unknown =>
-  typeof module === "object" && module !== null && "plugin" in module ? module.plugin : undefined;
-
-/** Bundled plugins put the descriptor on `entry`; linked installs import `{ plugin }`. */
-export const pluginModuleForConfigUpgrades = (
-  plugin: LoadedPluginContribution,
-): LandoPluginModule | undefined => {
-  const carriers = [plugin.entry, plugin.module, nestedPlugin(plugin.module)];
-  for (const carrier of carriers) {
-    if (isPluginModule(carrier) && carrier.configUpgrades !== undefined) return carrier;
-  }
-  return carriers.find(isPluginModule);
-};
-
-export const registeredConfigUpgrades = Effect.fnUntraced(function* () {
+/** The upgrades loaded plugins declare, by id. Without a plugin graph there are none. */
+export const registeredConfigUpgrades = Effect.gen(function* () {
   const graph = yield* Effect.serviceOption(PluginContributionGraph);
-  const modules = Option.isSome(graph)
-    ? graph.value.plugins.flatMap((plugin) => {
-        const module = pluginModuleForConfigUpgrades(plugin);
-        return module === undefined ? [] : [module];
-      })
-    : bundledPluginModules();
-  const index = makePluginCapabilityIndex(modules);
-  if (Result.isFailure(index)) return yield* Effect.fail(index.failure);
-  const decoded: ConfigUpgrade[] = [];
-  const logger = yield* Effect.serviceOption(Logger);
-  for (const entry of index.success.configUpgrades.values()) {
-    const parsed = Schema.decodeUnknownResult(ConfigUpgradeSchema)(entry);
-    if (Result.isFailure(parsed)) {
-      const id = typeof entry === "object" && entry !== null && "id" in entry ? String(entry.id) : "unknown";
-      if (Option.isSome(logger)) {
-        yield* logger.value.warn(`Ignoring invalid config upgrade ${id}.`).pipe(Effect.ignore);
-      }
-      continue;
+  const plugins = Option.isSome(graph) ? graph.value.plugins : [];
+  const owned = new Map<string, { readonly pluginName: string; readonly upgrade: ConfigUpgrade }>();
+  for (const { manifest } of plugins)
+    for (const upgrade of manifest.contributes?.configUpgrades ?? []) {
+      const { id } = upgrade;
+      const owner = owned.get(id);
+      if (owner !== undefined)
+        return yield* new PluginDescriptorMismatchError({
+          pluginName: manifest.name,
+          kind: "configUpgrades",
+          declared: [id],
+          provided: [id],
+          message: `Plugins ${owner.pluginName} and ${manifest.name} both declare config upgrade ${id}.`,
+          remediation: `Disable one of them, or rename ${id} in its plugin manifest.`,
+        });
+      owned.set(id, { pluginName: manifest.name, upgrade });
     }
-    decoded.push(parsed.success);
-  }
-  return decoded.sort((left, right) => left.id.localeCompare(right.id));
+  return [...owned.values()]
+    .map(({ upgrade }) => upgrade)
+    .sort((left, right) => left.id.localeCompare(right.id));
 });

@@ -531,10 +531,9 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "app:config:upgrade",
     namespace: "app",
-    summary: "List or apply a recommended Landofile config upgrade.",
+    summary: "List, apply, or dismiss the Landofile changes plugins recommend for this app.",
     bootstrap: "plugins",
     topLevelAlias: false,
-    mcpAllowed: true,
     args: {
       id: Args.string({
         description: "Upgrade id to apply or dismiss. Omit to list recommended upgrades.",
@@ -551,7 +550,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         default: false,
       }),
       dismiss: Flags.boolean({
-        description: "Hide the start notice for this upgrade without applying it.",
+        description: "Mark this upgrade dismissed without applying it.",
         default: false,
       }),
     },

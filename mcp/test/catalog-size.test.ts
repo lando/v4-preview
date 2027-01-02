@@ -108,7 +108,7 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
   const tools = Schema.decodeUnknownSync(
     Schema.Array(Schema.Struct({ name: Schema.String, outputSchema: Schema.JsonObject })),
   )(catalog?.tools);
-  expect(tools).toHaveLength(29);
+  expect(tools).toHaveLength(28);
   expect(tools.map((tool) => tool.name)).toContain("app:checkpoint:create");
   expect(tools.map((tool) => tool.name)).toContain("app:checkpoint:list");
   expect(tools.map((tool) => tool.name)).toContain("app:worktree:list");
@@ -117,7 +117,6 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
   expect(tools.map((tool) => tool.name)).not.toContain("meta:templates:describe");
   expect(tools.map((tool) => tool.name)).toContain("app:check");
   expect(tools.map((tool) => tool.name)).toContain("app:config:lint");
-  expect(tools.map((tool) => tool.name)).toContain("app:config:upgrade");
   expect(tools.map((tool) => tool.name)).toContain("db:snapshots");
   expect(tools.map((tool) => tool.name)).toContain("schedule:list");
   expect(tools.map((tool) => tool.name)).toContain("github-actions:plan");
@@ -136,7 +135,6 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
   // bytes and stays explicit-only past the 9,000-byte per-tool pin (measured 115,031 bytes
   // before annotations), and each tool's destructive-hint annotations add about 105 bytes.
   // app:config:lint adds about 4.3 KB: its violations and skipped checks both carry a source location.
-  // app:config:upgrade is listing-only over MCP and stays inside the 9 KB per-tool pin.
   // start and restart also return what --dry-run previews (about 3.3 KB each).
   // #2937 tracks the structural fix: stop repeating the shared result envelope in every tool.
   expect(Buffer.byteLength(JSON.stringify({ jsonrpc: "2.0", id: 2, result: catalog }))).toBeLessThan(129_500);

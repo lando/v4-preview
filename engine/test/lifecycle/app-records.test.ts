@@ -11,6 +11,7 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import * as DiskStateStore from "@lando/state-store/service";
 import { Effect, Fiber, Layer } from "effect";
 import { appCommandCachePath, appToolingCompilationCachePath } from "../../src/cache/paths.ts";
+import { dismissConfigUpgrade, readConfigUpgradeStates } from "../../src/config-upgrade/state.ts";
 import { retireAppRecords } from "../../src/lifecycle/app-records.ts";
 import {
   failedBefore,
@@ -215,6 +216,8 @@ describe("retireAppRecords", () => {
       Bun.write(join(paths.roots.userDataRoot, "private-mounts"), "not a directory"),
     "credential failures": (paths) =>
       Bun.write(join(paths.roots.userDataRoot, "credential-convergence-failures"), "not a directory"),
+    "config upgrade states": (paths) =>
+      Bun.write(join(paths.roots.userDataRoot, "config-upgrades.json"), "{broken"),
   } satisfies Record<string, (paths: LandoPaths, owner: string, root: string) => Promise<unknown>>;
 
   test.each(Object.entries(blockers))(
@@ -272,6 +275,32 @@ describe("retireAppRecords", () => {
       Effect.provideService(PathsService, f.paths),
       Effect.provide(DiskStateStore.layerAt(f.paths.roots)),
     );
+
+  test("forgets a gone app's config upgrades, keeps other apps', and never advises deleting the shared file", async () => {
+    await using f = await makeFixture();
+    const gone = join(f.root, "gone");
+    const kept = join(f.root, "kept");
+    const states = (root: string) =>
+      readConfigUpgradeStates(root).pipe(
+        Effect.provide(eventLayer),
+        Effect.provide(DiskStateStore.layerAt(f.paths.roots)),
+      );
+    await Effect.runPromise(
+      Effect.forEach([gone, kept], (root) => dismissConfigUpgrade(root, "example.a")).pipe(
+        Effect.provide(DiskStateStore.layerAt(f.paths.roots)),
+      ),
+    );
+
+    expect(await Effect.runPromise(retireGone(f, gone))).toEqual([]);
+    expect(await Effect.runPromise(states(gone))).toEqual({});
+    expect(await Effect.runPromise(states(kept))).toEqual({ "example.a": "dismissed" });
+
+    const file = join(f.paths.roots.userDataRoot, "config-upgrades.json");
+    await writeFile(file, JSON.stringify({ version: 99, data: {} }), { mode: 0o600 });
+    const warnings = await Effect.runPromise(retireGone(f, kept));
+    expect(warnings).toMatchObject([{ context: { path: file } }]);
+    expect(warnings[0]?.remediation).not.toContain("Remove that path");
+  });
 
   test("leaves managed-file state that a newer Lando wrote, and says how to clear it", async () => {
     await using f = await makeFixture();

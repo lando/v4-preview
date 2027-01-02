@@ -26,7 +26,6 @@ type MapKey<MapType> = MapType extends ReadonlyMap<infer Key, unknown> ? Key : n
 type MapValue<MapType> = MapType extends ReadonlyMap<unknown, infer Value> ? Value : never;
 type HostMaintainer = NonNullable<LandoPluginModule["hostMaintainers"]>[number];
 type DoctorCheck = NonNullable<LandoPluginModule["doctorChecks"]>[number];
-type ConfigUpgradeEntry = NonNullable<LandoPluginModule["configUpgrades"]>[number];
 
 export interface PluginCapabilityIndex {
   readonly runtimeProviders: SlotMap<"runtimeProviders">;
@@ -48,7 +47,6 @@ export interface PluginCapabilityIndex {
   readonly subscriberFactoryLoaders: SlotMap<"subscriberFactoryLoaders">;
   readonly hostMaintainers: ReadonlyMap<string, HostMaintainer>;
   readonly doctorChecks: ReadonlyMap<string, DoctorCheck>;
-  readonly configUpgrades: ReadonlyMap<string, ConfigUpgradeEntry>;
   readonly manifests: ReadonlyArray<PluginManifest>;
 }
 
@@ -286,7 +284,6 @@ const computePluginCapabilityIndex = (
   const subscriberFactoryLoaders = mutableMapFor<"subscriberFactoryLoaders">();
   const hostMaintainers = new Map<string, HostMaintainer>();
   const doctorChecks = new Map<string, DoctorCheck>();
-  const configUpgrades = new Map<string, ConfigUpgradeEntry>();
 
   for (const module of modules) {
     const mismatch = descriptorMismatch(module);
@@ -327,11 +324,6 @@ const computePluginCapabilityIndex = (
         module.doctorChecks?.map((entry) => [entry.id, entry] as const) ?? [],
         "doctorChecks",
       ),
-      add(
-        configUpgrades,
-        module.configUpgrades?.map((entry) => [entry.id, entry] as const) ?? [],
-        "configUpgrades",
-      ),
     ];
     const duplicate = additions.find((error) => error !== undefined);
     if (duplicate !== undefined) return Result.fail(duplicate);
@@ -359,7 +351,6 @@ const computePluginCapabilityIndex = (
     subscriberFactoryLoaders,
     hostMaintainers,
     doctorChecks,
-    configUpgrades,
     manifests: modules.map((module) => module.manifest),
   });
 };

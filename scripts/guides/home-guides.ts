@@ -200,6 +200,8 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/commands/app-config-upgrade.ts",
       "core/src/cli/commands/config-upgrade-notice.ts",
       "core/src/cli/commands/doctor-config-upgrades.ts",
+      "engine/src/config-upgrade/*.ts",
+      "engine/src/operations/app-config-upgrade.ts",
     ],
   },
   {

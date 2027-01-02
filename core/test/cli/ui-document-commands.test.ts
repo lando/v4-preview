@@ -833,21 +833,20 @@ const surfaces: ReadonlyArray<{
   {
     name: "app:config:upgrade",
     render: (ctx) =>
-      renderConfigUpgradeResult(
-        {
+      renderedText(
+        renderConfigUpgradeResult({
           upgrades: [
             {
               id: "fixture.example-env",
-              reason: "Set a fixture environment key on matching PHP 8.3 services.",
-              rebuild: true,
-              services: ["web"],
+              reason: "The example app reads this setting.",
               status: "pending",
+              changes: [{ op: "set", path: "services.web.environment.EXAMPLE", value: "1" }],
               command: "lando app:config:upgrade fixture.example-env",
             },
           ],
-        },
+        }),
         ctx,
-      ),
+      ) ?? "",
   },
   {
     name: "app:config:translate --list",

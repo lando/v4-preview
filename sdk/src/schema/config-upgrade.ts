@@ -1,8 +1,7 @@
 import { Schema } from "effect";
-import { LandofileSourceValue } from "./landofile-source.ts";
+import { parseConfigSelector } from "./validation-issue.ts";
 
 export const ConfigUpgradeId = Schema.String.pipe(
-  Schema.check(Schema.isMinLength(3)),
   Schema.check(Schema.isMaxLength(128)),
   Schema.check(
     Schema.isPattern(/^[a-z][a-z0-9-]*\.[a-z0-9][a-z0-9.-]*$/u, {
@@ -11,156 +10,148 @@ export const ConfigUpgradeId = Schema.String.pipe(
   ),
 ).annotate({
   identifier: "ConfigUpgradeId",
-  description: "Namespaced plugin contribution id, for example service-lando.php-trixie.",
+  description: "Upgrade id, namespaced by its plugin and unique across loaded plugins.",
   examples: ["plugin.change"],
 });
 export type ConfigUpgradeId = typeof ConfigUpgradeId.Type;
 
-export const ConfigUpgradeOp = Schema.Literals(["set", "unset", "append"]).annotate({
-  identifier: "ConfigUpgradeOp",
-  description: "YamlEdit operation applied under each matched service.",
-});
-export type ConfigUpgradeOp = typeof ConfigUpgradeOp.Type;
+const keysOf = (path: string): readonly string[] | undefined => {
+  const keys: string[] = [];
+  for (const segment of parseConfigSelector(path) ?? []) {
+    if (segment._tag !== "Key") return undefined;
+    keys.push(segment.key);
+  }
+  return keys.length === 0 ? undefined : keys;
+};
+
+const ConfigUpgradePath = Schema.String.check(
+  Schema.isMaxLength(512),
+  Schema.makeFilter((path) => keysOf(path) !== undefined, {
+    message: "Use map keys only, for example `environment.NAME`. List entries cannot be addressed.",
+  }),
+);
+
+const startsWith = (path: readonly string[], prefix: readonly string[]) =>
+  prefix.every((key, index) => path[index] === key);
+
+/** Overlapping changes undo each other, so the upgrade would stay needed after it is applied. */
+const changesAreIndependent = (changes: ReadonlyArray<{ readonly path: string }>): boolean => {
+  const paths = changes.map(({ path }) => keysOf(path) ?? []);
+  return paths.every((path, index) =>
+    paths.slice(index + 1).every((other) => !startsWith(path, other) && !startsWith(other, path)),
+  );
+};
 
 export const ConfigUpgradeChange = Schema.Struct({
-  op: ConfigUpgradeOp.annotate({ description: "Edit operation relative to the matched service." }),
-  path: Schema.String.pipe(
-    Schema.check(Schema.isMinLength(1)),
-    Schema.check(Schema.isMaxLength(512)),
-  ).annotate({
-    description: "Config selector relative to the matched service, for example environment.FOO.",
+  op: Schema.Literals(["set", "unset"]).annotate({
+    description:
+      "`set` writes `value` when the path has no value. `unset` removes the path while it still equals `value`.",
   }),
-  value: Schema.optionalKey(LandofileSourceValue).annotate({
-    description: "Value for set and append. Unset ignores it.",
+  path: ConfigUpgradePath.annotate({
+    description: "Key-only selector, relative to the service in a manifest entry.",
   }),
+  value: Schema.Json.annotate({ description: "Value to write, or the value to remove." }),
 }).annotate({
   identifier: "ConfigUpgradeChange",
-  description: "One declarative Landofile edit relative to a matched service.",
+  description: "One Landofile edit. It never replaces or removes a different value the user chose.",
 });
 export type ConfigUpgradeChange = typeof ConfigUpgradeChange.Type;
 
-export const ConfigUpgradeFieldAbsent = Schema.Struct({
-  absent: Schema.Literal(true).annotate({ description: "The field is missing on the matched service." }),
-});
-export const ConfigUpgradeFieldEquals = Schema.Struct({
-  equals: LandofileSourceValue.annotate({ description: "The field equals this JSON value." }),
-});
-export const ConfigUpgradeFieldConstraint = Schema.Union([
-  ConfigUpgradeFieldAbsent,
-  ConfigUpgradeFieldEquals,
-]).annotate({
-  identifier: "ConfigUpgradeFieldConstraint",
-  description: "A field that must be absent, or equal a value, on the matched service.",
-});
-export type ConfigUpgradeFieldConstraint = typeof ConfigUpgradeFieldConstraint.Type;
+const ConfigUpgradeFieldConstraint = Schema.Union([
+  Schema.Struct({ absent: Schema.Literal(true) }),
+  Schema.Struct({ equals: Schema.Json }),
+]);
+
+const Names = Schema.optionalKey(Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(64)));
 
 export const ConfigUpgradeAppliesTo = Schema.Struct({
-  recipes: Schema.optionalKey(
-    Schema.Array(Schema.String.pipe(Schema.check(Schema.isMinLength(1)))).check(Schema.isMaxLength(64)),
-  ).annotate({
-    description: "Recipe ids that match. Omitted means any recipe, including none.",
-  }),
-  serviceTypes: Schema.optionalKey(
-    Schema.Array(Schema.String.pipe(Schema.check(Schema.isMinLength(1)))).check(Schema.isMaxLength(64)),
-  ).annotate({
-    description: "Service type ids without a version, for example php. Omitted means any type.",
-  }),
-  versions: Schema.optionalKey(
-    Schema.Array(Schema.String.pipe(Schema.check(Schema.isMinLength(1)))).check(Schema.isMaxLength(64)),
-  ).annotate({
-    description: "Service type versions, for example 8.3. Omitted means any version.",
-  }),
+  recipes: Names.annotate({ description: "Matching recipe ids." }),
+  serviceTypes: Names.annotate({ description: "Matching service types without a version, for example php." }),
+  versions: Names.annotate({ description: "Matching service type versions, for example 8.3." }),
   fields: Schema.optionalKey(
-    Schema.Record(Schema.String.pipe(Schema.check(Schema.isMinLength(1))), ConfigUpgradeFieldConstraint).pipe(
-      Schema.check(Schema.isMaxProperties(32)),
-    ),
+    Schema.Record(ConfigUpgradePath, ConfigUpgradeFieldConstraint).check(Schema.isMaxProperties(32)),
   ).annotate({
-    description: "Selectors relative to the service that must be absent or equal a value.",
+    description: "Key-only selectors relative to the service that must be absent or equal a value.",
   }),
   image: Schema.optionalKey(Schema.Literals(["stock", "custom"])).annotate({
-    description: "Match stock typed images, or services with an authored image or build context.",
+    description: "Whether the service uses its type's own image or one the Landofile supplies.",
   }),
 }).annotate({
   identifier: "ConfigUpgradeAppliesTo",
-  description: "Declarative match against the effective resolved Landofile.",
+  description: "Conditions on the effective service. All given keys must match.",
 });
 export type ConfigUpgradeAppliesTo = typeof ConfigUpgradeAppliesTo.Type;
 
+const DocsUrl = Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2_000))).annotate({
+  description: "Documentation for the change.",
+});
+
 export const ConfigUpgrade = Schema.Struct({
-  id: ConfigUpgradeId.annotate({ description: "Unique contribution id across every loaded plugin." }),
-  reason: Schema.String.pipe(
-    Schema.check(Schema.isMinLength(1)),
-    Schema.check(Schema.isMaxLength(2_000)),
-  ).annotate({
+  id: ConfigUpgradeId,
+  reason: Schema.NonEmptyString.check(Schema.isMaxLength(2_000)).annotate({
     description: "Why the user should apply this upgrade.",
   }),
-  docsUrl: Schema.optionalKey(Schema.String.pipe(Schema.check(Schema.isMaxLength(2_000)))).annotate({
-    description: "Optional documentation URL.",
-  }),
+  docsUrl: DocsUrl,
   appliesTo: Schema.optionalKey(ConfigUpgradeAppliesTo).annotate({
-    description: "When omitted, every service in the resolved Landofile matches.",
+    description: "Services the upgrade applies to; every service when omitted.",
   }),
   changes: Schema.Array(ConfigUpgradeChange)
-    .pipe(Schema.check(Schema.isMinLength(1)), Schema.check(Schema.isMaxLength(32)))
-    .annotate({
-      description: "Edits applied under each matched service. Paths stay relative to that service.",
-    }),
-  rebuild: Schema.Boolean.annotate({
-    description: "Whether applying this upgrade needs `lando rebuild` before it takes effect.",
-  }),
+    .check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(32),
+      Schema.makeFilter(changesAreIndependent, {
+        message: "Config upgrade changes must not repeat or contain each other's path.",
+      }),
+    )
+    .annotate({ description: "Edits for each matched service." }),
 }).annotate({
   identifier: "ConfigUpgrade",
-  description:
-    "A plugin-registered Landofile upgrade recommendation. Entries are data only; core never runs plugin code to list, document, or apply them.",
+  description: "A Landofile change a plugin recommends. It is data: no plugin code runs to read or apply it.",
 });
 export type ConfigUpgrade = typeof ConfigUpgrade.Type;
-
-export const ConfigUpgradeStatus = Schema.Literals(["pending", "conflicting", "dismissed"]).annotate({
-  identifier: "ConfigUpgradeStatus",
-  description:
-    "pending is applyable, conflicting targets the same path as another upgrade with a different value, dismissed stays listed after the user hid the notice.",
-});
-export type ConfigUpgradeStatus = typeof ConfigUpgradeStatus.Type;
 
 export const ConfigUpgradeListing = Schema.Struct({
   id: ConfigUpgradeId,
   reason: Schema.String,
-  docsUrl: Schema.optionalKey(Schema.String),
-  rebuild: Schema.Boolean,
-  services: Schema.Array(Schema.String).annotate({ description: "Matched service names, sorted." }),
-  status: ConfigUpgradeStatus,
-  command: Schema.String.annotate({
-    description: "Exact CLI command that applies this upgrade.",
+  docsUrl: DocsUrl,
+  status: Schema.Literals(["pending", "dismissed"]),
+  changes: Schema.Array(ConfigUpgradeChange).annotate({
+    description: "Edits the app still needs, with full Landofile paths.",
   }),
+  conflictsWith: Schema.optionalKey(Schema.Array(ConfigUpgradeId)).annotate({
+    description: "Other pending upgrades that set a different value at the same path. Apply one of them.",
+  }),
+  command: Schema.String.annotate({ description: "Command that applies this upgrade." }),
 }).annotate({
   identifier: "ConfigUpgradeListing",
-  description: "One evaluated upgrade as listing, doctor, MCP, and the start notice read it.",
+  description: "One upgrade the app still needs.",
 });
 export type ConfigUpgradeListing = typeof ConfigUpgradeListing.Type;
 
 export const ConfigUpgradeListResult = Schema.Struct({
   upgrades: Schema.Array(ConfigUpgradeListing).annotate({
-    description: "Pending, conflicting, and dismissed upgrades, sorted by id.",
+    description: "Upgrades the app still needs, sorted by id.",
   }),
 }).annotate({
   identifier: "ConfigUpgradeListResult",
-  description: "Listing of recommended Landofile upgrades for the current app.",
+  description: "Recommended Landofile upgrades for the current app.",
 });
 export type ConfigUpgradeListResult = typeof ConfigUpgradeListResult.Type;
 
 export const ConfigUpgradeApplyResult = Schema.Struct({
   id: ConfigUpgradeId,
-  changed: Schema.Boolean.annotate({ description: "False when the write was a no-op or a dry run preview." }),
+  changed: Schema.Boolean.annotate({
+    description: "Whether the file changed, or would change when `dryRun` is true.",
+  }),
   dryRun: Schema.Boolean,
-  rebuild: Schema.Boolean,
-  file: Schema.String.annotate({ description: "Authored file that would be or was written." }),
-  services: Schema.Array(Schema.String),
-  snippet: Schema.optionalKey(Schema.String).annotate({
-    description: "YAML to add by hand when the file cannot be edited in place.",
+  filePath: Schema.String.annotate({ description: "Landofile the command writes." }),
+  changes: Schema.Array(ConfigUpgradeChange).annotate({
+    description:
+      "Edits written, or that would be written when `dryRun` is true, with full Landofile paths. Empty when nothing changed.",
   }),
 }).annotate({
   identifier: "ConfigUpgradeApplyResult",
-  description: "Outcome of applying or dismissing one Landofile upgrade.",
+  description: "Outcome of applying one upgrade.",
 });
 export type ConfigUpgradeApplyResult = typeof ConfigUpgradeApplyResult.Type;
 
@@ -169,7 +160,7 @@ export const ConfigUpgradeDismissResult = Schema.Struct({
   dismissed: Schema.Literal(true),
 }).annotate({
   identifier: "ConfigUpgradeDismissResult",
-  description: "Outcome of hiding the start notice for one upgrade.",
+  description: "Outcome of dismissing one upgrade.",
 });
 export type ConfigUpgradeDismissResult = typeof ConfigUpgradeDismissResult.Type;
 

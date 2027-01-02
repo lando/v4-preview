@@ -1,66 +1,45 @@
-import { loadEvaluatedConfigUpgrades } from "@lando/engine/operations/app-config-upgrade";
-import * as LandofileServiceLayer from "@lando/engine/services/landofile-live";
-import { LandofileService } from "@lando/sdk/services";
-import { Effect, Option, Result } from "effect";
+import { listAppConfigUpgrades } from "@lando/engine/operations/app-config-upgrade";
+import { Effect } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
+import { configUpgradeChangeText } from "./app-config-upgrade";
 import type { DoctorFinding, DoctorSectionResult } from "./doctor-contract";
 import { resolveSecretsRedactor } from "./secrets-redactor";
 
-const failureReason = (error: unknown): string =>
-  typeof error === "object" && error !== null && "message" in error && typeof error.message === "string"
-    ? error.message
-    : "Lando could not evaluate recommended Landofile upgrades.";
+const name = "config-upgrade";
 
-export const configUpgradeFindings = Effect.fnUntraced(function* (redact: (value: string) => string) {
-  const { env } = yield* CliInvocation;
-  const { redactor } = yield* resolveSecretsRedactor({ hostEnv: env });
-  const hideSecrets = (value: string) => redact(redactor.redactString(value));
-  const existing = yield* Effect.serviceOption(LandofileService);
-  const load = loadEvaluatedConfigUpgrades();
-  const outcome = yield* Effect.result(
-    Option.isSome(existing)
-      ? load.pipe(Effect.provideService(LandofileService, existing.value))
-      : load.pipe(Effect.provide(LandofileServiceLayer.layerDefault)),
+/** A Landofile or plugin that cannot be read skips the section instead of failing the report. */
+export const configUpgradeFindings = (redact: (value: string) => string) =>
+  listAppConfigUpgrades().pipe(
+    Effect.map((upgrades): DoctorSectionResult => {
+      if (upgrades.length === 0)
+        return { checks: [{ name, status: "pass", severity: "info", context: {}, solutions: [] }] };
+      return {
+        checks: upgrades.map((upgrade): DoctorFinding => {
+          const { id, reason, docsUrl, status, conflictsWith, command } = upgrade;
+          const pending = status === "pending";
+          return {
+            name,
+            subject: id,
+            status: pending ? "warn" : "pass",
+            severity: pending ? "warn" : "info",
+            context: {
+              status,
+              changes: upgrade.changes.map(configUpgradeChangeText),
+              ...(conflictsWith === undefined ? {} : { conflictsWith }),
+              ...(docsUrl === undefined ? {} : { docsUrl }),
+            },
+            solutions: [{ kind: "manual", description: reason, command }],
+          };
+        }),
+      };
+    }),
+    Effect.catch((error) =>
+      Effect.gen(function* () {
+        // The message can quote a Landofile value that came from the environment.
+        const { redactor } = yield* resolveSecretsRedactor({ hostEnv: (yield* CliInvocation).env });
+        const reason = redact(redactor.redactString(error.message));
+        const skipped: DoctorSectionResult = { checks: [], skipped: [{ check: name, reason }] };
+        return skipped;
+      }),
+    ),
   );
-  if (Result.isFailure(outcome)) {
-    return {
-      checks: [],
-      skipped: [{ check: "config-upgrades", reason: hideSecrets(failureReason(outcome.failure)) }],
-    };
-  }
-  const loaded = outcome.success;
-  if (loaded.evaluated.length === 0) {
-    const empty: DoctorSectionResult = {
-      checks: [
-        {
-          name: "config-upgrade",
-          status: "pass",
-          severity: "info",
-          context: {},
-          solutions: [],
-        },
-      ],
-    };
-    return empty;
-  }
-  const checks: DoctorFinding[] = loaded.evaluated.map(({ listing }) => ({
-    name: "config-upgrade",
-    subject: listing.id,
-    status: listing.status === "pending" || listing.status === "conflicting" ? "warn" : "pass",
-    severity: listing.status === "pending" || listing.status === "conflicting" ? "warn" : "info",
-    context: {
-      id: listing.id,
-      status: listing.status,
-      services: listing.services.join(","),
-      ...(listing.docsUrl === undefined ? {} : { docsUrl: listing.docsUrl }),
-    },
-    solutions: [
-      {
-        kind: "manual",
-        description: listing.reason,
-        command: listing.command,
-      },
-    ],
-  }));
-  return { checks };
-});

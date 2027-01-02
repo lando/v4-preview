@@ -10,7 +10,6 @@ import type {
 } from "../errors/index.ts";
 import type { SecretStoreUnavailableError } from "../errors/secret.ts";
 import type { RendererContribution } from "../renderer/index.ts";
-import type { ConfigUpgrade } from "../schema/config-upgrade.ts";
 import type { HostChangeReceipt } from "../schema/host-change.ts";
 import type { HostUninstallOutcome, HostUninstallStep } from "../schema/host-maintenance.ts";
 import type {
@@ -345,7 +344,6 @@ export interface LandoPluginModule {
   readonly subscriberFactoryLoaders?: ReadonlyMap<string, () => Promise<unknown>>;
   readonly hostMaintainers?: ReadonlyArray<HostMaintenanceContribution>;
   readonly doctorChecks?: ReadonlyArray<PluginDoctorCheckContribution>;
-  readonly configUpgrades?: ReadonlyArray<ConfigUpgrade>;
 }
 
 export const definePlugin = (module: LandoPluginModule): LandoPluginModule => module;

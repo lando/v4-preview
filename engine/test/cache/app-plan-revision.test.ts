@@ -3,7 +3,15 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { serialize } from "node:v8";
-import { AbsolutePath, AppId, AppPlan, PluginName, ProviderId, ServiceName } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  AppPlan,
+  PluginManifest,
+  PluginName,
+  ProviderId,
+  ServiceName,
+} from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect, Schema } from "effect";
 import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
@@ -64,6 +72,20 @@ test("changes the cache key when only the resolved proxy default domain changes"
   });
   // Then
   expect(changed).not.toBe(original);
+});
+
+test("keeps the cache key when a plugin only recommends a Landofile change", () => {
+  const manifest = { name: PluginName.make("@example/upgrades"), version: "1.0.0", api: 4 as const };
+  const key = (contributes: unknown) =>
+    deriveAppPlanCacheKey({
+      ...runtimeLandofileInput,
+      pluginManifests: [Schema.decodeUnknownSync(PluginManifest)({ ...manifest, contributes })],
+    });
+  const configUpgrades = [
+    { id: "example.a", reason: "Example.", changes: [{ op: "set", path: "environment.A", value: "1" }] },
+  ];
+  expect(key({ configUpgrades })).toBe(key({}));
+  expect(key({ configUpgrades, globalServices: [] })).not.toBe(key({ configUpgrades }));
 });
 
 const runtimeAppPlan = makeExecutableAppPlanFixture({

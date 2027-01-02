@@ -150,13 +150,19 @@ export const readAppPlanSourceFingerprint = (
     ),
   );
 
+/** Config upgrades only recommend edits, so a new one must not replan every app. */
+const planContributions = ({ contributes = {} }: PluginManifest) => {
+  const { configUpgrades: _configUpgrades, ...planned } = contributes;
+  return planned;
+};
+
 const normalizeManifest = (manifest: PluginManifest) => ({
   name: manifest.name,
   version: manifest.version,
   api: manifest.api,
   enabled: manifest.enabled ?? true,
   bundled: manifest.bundled ?? false,
-  contributes: manifest.contributes ?? {},
+  contributes: planContributions(manifest),
 });
 
 const compareManifests = (

@@ -9,13 +9,17 @@ import {
   globalConfig,
 } from "./commands/meta/global-config.ts";
 
-export const runAppConfig = Effect.fnUntraced(function* (options: AppConfigOptions) {
-  if (options.subcommand === "describe") return yield* describeAppConfig(options);
+/** Run a config operation with the host's Landofile service, or the default one when it has none. */
+export const withLandofileService = Effect.fnUntraced(function* <A, E, R>(operation: Effect.Effect<A, E, R>) {
   const existing = yield* Effect.serviceOption(LandofileService);
-  const operation = appConfig(options);
   return yield* Option.isSome(existing)
     ? operation.pipe(Effect.provideService(LandofileService, existing.value))
     : operation.pipe(Effect.provide(LandofileServiceLayer.layerDefault));
+});
+
+export const runAppConfig = Effect.fnUntraced(function* (options: AppConfigOptions) {
+  if (options.subcommand === "describe") return yield* describeAppConfig(options);
+  return yield* withLandofileService(appConfig(options));
 });
 
 export const runGlobalConfig = Effect.fnUntraced(function* ({ subcommand, ...options }: GlobalConfigOptions) {

@@ -76,7 +76,6 @@ const CLI_ONLY_FLAGS: ReadonlyMap<string, readonly string[]> = new Map([
   ["app:info", ["web"]],
   // Drops cached entries, while the listing itself is offered to clients as a read.
   ["apps:list", ["prune"]],
-  ["app:config:upgrade", ["dry-run", "local", "dismiss"]],
   ["meta:config", ["value-file"]],
   ["meta:global:config", ["value-file"]],
   ["meta:global:config:set", ["value-file"]],

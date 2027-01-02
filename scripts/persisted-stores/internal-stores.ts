@@ -19,7 +19,7 @@ import { SnapshotSidecar } from "../../data-mover/src/snapshot-catalog.ts";
 import {
   CONFIG_UPGRADE_STATE_VERSION,
   ConfigUpgradeStore,
-  configUpgradeReceiptTransitions,
+  configUpgradeStateTransitions,
 } from "../../engine/src/config-upgrade/state.ts";
 import {
   GLOBAL_RECONCILIATION_VERSION,
@@ -350,16 +350,8 @@ export const INTERNAL_PERSISTED_STORES = [
     schema: ConfigUpgradeStore,
     version: CONFIG_UPGRADE_STATE_VERSION,
     source: { file: "engine/src/config-upgrade/state.ts", schema: "ConfigUpgradeStore" },
-    lifecycle: {
-      membership: {
-        of: "shown[] and dismissed[] per canonicalAppRoot",
-        transitions: configUpgradeReceiptTransitions,
-      },
-    },
-    appOwnership: {
-      retiredBy: "retireAppRecords, once the app folder is gone",
-      foundBy: { notNeeded: "notice receipts are not leftover app resources to reclaim" },
-    },
+    lifecycle: { fields: { "[][]": configUpgradeStateTransitions } },
+    appOwnership: { retiredBy: "retireAppRecords, once the app folder is gone", foundBy: "commandCaches" },
   },
   {
     id: "scratch-registry",

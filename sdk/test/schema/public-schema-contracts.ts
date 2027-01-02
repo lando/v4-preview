@@ -255,16 +255,14 @@ const fixtureOverrides: Partial<Record<JsonSchemaName, unknown>> = {
     id: "plugin.change",
     reason: "documented value",
     changes: [{ op: "set", path: "environment.FOO", value: "1" }],
-    rebuild: false,
   },
   ConfigUpgradeCommandResult: {
     upgrades: [
       {
         id: "plugin.change",
         reason: "documented value",
-        rebuild: false,
-        services: ["web"],
         status: "pending",
+        changes: [{ op: "set", path: "services.web.environment.FOO", value: "1" }],
         command: "lando app:config:upgrade plugin.change",
       },
     ],

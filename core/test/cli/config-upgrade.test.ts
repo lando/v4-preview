@@ -1,385 +1,265 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
-import { deriveToolInputSchema, validateToolInput } from "@lando/mcp/registry";
-import { makeLandoPaths } from "@lando/paths";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import {
-  CommandInputValidationError,
-  ConfigUpgradeWriteDeniedError,
-  McpToolInputError,
-} from "@lando/sdk/errors";
-import { PluginManifest } from "@lando/sdk/schema";
-import { PathsService, Renderer } from "@lando/sdk/services";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { makeTestStateStore } from "@lando/state-store/testing";
-import { Context, Effect, Layer, Result, Schema } from "effect";
-import {
-  appConfigUpgradeSpec,
-  validateAppConfigUpgradeInput,
-} from "../../src/cli/command-specs/app-config.ts";
-import { StartCommandOverride, startSpec } from "../../src/cli/command-specs/app-lifecycle.ts";
-import { renderConfigUpgradeResult } from "../../src/cli/commands/app-config-upgrade.ts";
-import { maybePublishConfigUpgradeNotice } from "../../src/cli/commands/config-upgrade-notice.ts";
-import { configUpgradeFindings } from "../../src/cli/commands/doctor-config-upgrades.ts";
-import { mcpRegistryFromBuiltIns } from "../../src/cli/commands/meta/mcp.ts";
-import { DEFAULT_CLI_OUTPUT_SELECTION } from "../../src/cli/invocation-selections.ts";
-import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
-import { loadedBuiltIns } from "../_support/built-in-specs.ts";
-import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
-import { recordingRenderer } from "./run-output-fixture.ts";
-import { lastEnvelope, makeFixture, runSource, sourceCliTestTimeout } from "./subprocess-support.ts";
+import { runCli } from "../../src/cli/run.ts";
+import { makeScenarioProvider } from "../../src/testing/scenario-provider.ts";
 
-const FIXTURE_ID = "fixture.example-env";
-const fixtureUpgrade = {
-  id: FIXTURE_ID,
-  reason: "Set a fixture environment key on matching PHP 8.3 services.",
-  docsUrl: "https://example.invalid/fixture-upgrade",
-  appliesTo: {
-    serviceTypes: ["php"],
-    versions: ["8.3"],
-    fields: { "environment.LANDO_FIXTURE_UPGRADE": { absent: true as const } },
-    image: "stock" as const,
-  },
-  changes: [{ op: "set" as const, path: "environment.LANDO_FIXTURE_UPGRADE", value: "1" }],
-  rebuild: true,
+const exampleUpgrade = {
+  id: "fixture.example-env",
+  reason: "The example app reads this setting.",
+  appliesTo: { serviceTypes: ["nginx"] },
+  changes: [{ op: "set", path: "environment.EXAMPLE", value: "1" }],
 };
-
-const fixtureManifest = Schema.decodeSync(PluginManifest)({
-  name: "@lando/fixture-upgrade",
-  version: "1.0.0",
-  api: 4,
-});
-
-const phpApp = `name: fixture-upgrade
-services:
-  web:
-    type: php:8.3
-`;
+const conflictingUpgrade = {
+  id: "fixture.other-env",
+  reason: "Another app reads a different value.",
+  changes: [{ op: "set", path: "environment.EXAMPLE", value: "2" }],
+};
 
 let root = "";
-let previousCwd = "";
-beforeEach(async () => {
-  previousCwd = process.cwd();
-  root = await realpath(await mkdtemp(join(tmpdir(), "lando-core-config-upgrade-")));
-  await Bun.write(join(root, ".lando.yml"), phpApp);
-  process.chdir(root);
-});
-afterEach(async () => {
-  process.chdir(previousCwd);
-  await rm(root, { recursive: true, force: true });
-});
+let app = "";
+let provider: ReturnType<typeof makeScenarioProvider>;
 
-const graph = PluginContributionGraph.of({
-  plugins: [
-    {
-      source: "bundled",
-      manifest: fixtureManifest,
-      entry: { name: fixtureManifest.name, manifest: fixtureManifest, configUpgrades: [fixtureUpgrade] },
-    },
-  ],
-  globalPlugins: [],
-  certificateAuthorities: [],
-  commands: [],
-  hostContext: Context.empty(),
-});
-
-const startedApp = { app: "fixture-upgrade", servicesStarted: [] };
-
-const withUpgradeRuntime = <A, E, R>(
-  effect: Effect.Effect<A, E, R>,
-  options: {
-    readonly state: ReturnType<typeof makeTestStateStore>;
-    readonly renderer: ReturnType<typeof recordingRenderer>["renderer"];
+const cli = async (
+  argv: readonly string[],
+  {
+    isTTY = false,
+    stdoutIsTTY = isTTY,
+    env = {},
+  }: {
     readonly isTTY?: boolean;
-    readonly env?: Readonly<Record<string, string | undefined>>;
-    readonly start?: Effect.Effect<typeof startedApp, unknown>;
-  },
+    readonly stdoutIsTTY?: boolean;
+    readonly env?: Record<string, string>;
+  } = {},
 ) => {
-  const provided = effect.pipe(
-    Effect.provideService(Renderer, options.renderer),
-    Effect.provideService(CliInvocation, {
-      io: {
-        isTTY: options.isTTY ?? true,
-        writeStdout: () => undefined,
-        writeStderr: () => undefined,
+  const io = createBufferedRendererIO({ isTTY, stdoutIsTTY });
+  let exitCode = 0;
+  const { CI: _ci, ...inherited } = process.env;
+  await runCli({
+    argv,
+    rootUrl: "",
+    context: {
+      cwd: app,
+      env: {
+        ...inherited,
+        LANDO_USER_DATA_ROOT: join(root, "data"),
+        LANDO_USER_CONF_ROOT: join(root, "conf"),
+        LANDO_USER_CACHE_ROOT: join(root, "cache"),
+        LANDO_SYSTEM_PLUGIN_ROOT: join(root, "system"),
+        LANDO_PROVIDER: "test",
+        ...env,
       },
-      env: options.env ?? {},
-      cwd: root,
-      setExitCode: () => undefined,
-    }),
-    Effect.provide(PrivateFileAccessService.layer),
-    Effect.provide(TestLandofileServiceLayer.layer),
-    Effect.provide(options.state.layer),
-    Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: join(root, ".state") })),
-    Effect.provideService(PluginContributionGraph, graph),
-  );
-  return (
-    options.start === undefined
-      ? provided
-      : provided.pipe(
-          Effect.provideService(
-            StartCommandOverride,
-            options.start as unknown as Effect.Effect<typeof startedApp>,
-          ),
-        )
-  ) as Effect.Effect<A, E>;
+      io,
+      setExitCode: (code) => {
+        exitCode = code;
+      },
+      providerRegistry: provider.layer,
+      serviceLayers: [provider.hostServices],
+    },
+  });
+  return { exitCode, stdout: io.stdout(), stderr: io.stderr() };
 };
 
-const warned = (transcript: ReturnType<typeof recordingRenderer>["transcript"]) =>
-  transcript.some((entry) => entry.channel === "message" && String(entry.chunk).includes(FIXTURE_ID));
+const json = async (argv: readonly string[]) => {
+  const run = await cli([...argv, "--format=json"]);
+  return { ...run, envelope: JSON.parse(run.stdout) };
+};
 
-test("renderConfigUpgradeResult lists, applies, and asks for rebuild", () => {
-  expect(renderConfigUpgradeResult({ upgrades: [] })).toBe("No recommended Landofile upgrades.");
-  expect(
-    renderConfigUpgradeResult({
-      upgrades: [
-        {
-          id: FIXTURE_ID,
-          reason: fixtureUpgrade.reason,
-          rebuild: true,
-          services: ["web"],
-          status: "pending",
-          command: `lando app:config:upgrade ${FIXTURE_ID}`,
-        },
-      ],
-    }),
-  ).toContain(`lando app:config:upgrade ${FIXTURE_ID}`);
-  expect(
-    renderConfigUpgradeResult({
-      id: FIXTURE_ID,
-      changed: true,
-      dryRun: false,
-      rebuild: true,
-      file: ".lando.yml",
-      services: ["web"],
-    }),
-  ).toBe("Updated .lando.yml.\nRun lando rebuild to use it.");
-  expect(renderConfigUpgradeResult({ id: FIXTURE_ID, dismissed: true })).toContain(FIXTURE_ID);
-});
-
-test("dismiss without an id is a usage error", () => {
-  expect(validateAppConfigUpgradeInput({ flags: { dismiss: true }, args: {}, hostIo: "cli" })).toBeInstanceOf(
-    CommandInputValidationError,
+const linkPlugin = async (name: string, configUpgrades: readonly unknown[]) => {
+  const directory = join(root, name);
+  const manifest = { name, version: "1.0.0", api: 4, entry: "./index.ts", contributes: { configUpgrades } };
+  await mkdir(directory, { recursive: true });
+  await Bun.write(
+    join(directory, "package.json"),
+    JSON.stringify({ name, version: "1.0.0", type: "module", main: "./index.ts", landoPlugin: manifest }),
   );
-});
-
-test("the start notice prints once on an interactive CLI run", async () => {
-  const state = makeTestStateStore();
-  const first = recordingRenderer({ isTTY: true });
-  await Effect.runPromise(
-    withUpgradeRuntime(maybePublishConfigUpgradeNotice({ hostIo: "cli" }), {
-      state,
-      renderer: first.renderer,
-    }),
+  // The listing must come from the manifest, so the module deliberately knows nothing about upgrades.
+  await Bun.write(
+    join(directory, "index.ts"),
+    `export const plugin = { name: ${JSON.stringify(name)}, manifest: ${JSON.stringify(manifest)} };\n`,
   );
-  expect(warned(first.transcript)).toBe(true);
+  return cli(["meta:plugin:link", directory]);
+};
 
-  const second = recordingRenderer({ isTTY: true });
-  await Effect.runPromise(
-    withUpgradeRuntime(maybePublishConfigUpgradeNotice({ hostIo: "cli" }), {
-      state,
-      renderer: second.renderer,
-    }),
-  );
-  expect(warned(second.transcript)).toBe(false);
+beforeEach(async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), "lando-config-upgrade-")));
+  app = join(root, "app");
+  provider = makeScenarioProvider();
+  await Bun.write(join(app, ".lando.yml"), "name: upgrades\nservices:\n  web: # keep me\n    type: nginx\n");
 });
+afterEach(() => rm(root, { recursive: true, force: true }));
 
-test("JSON, YAML, CI, non-TTY, and MCP do not print or consume the one display", async () => {
-  const state = makeTestStateStore();
-  for (const input of [
-    { hostIo: "cli" as const, flags: { format: "json" } },
-    { hostIo: "cli" as const, flags: { format: "yaml" } },
-    {},
-  ]) {
-    const recorded = recordingRenderer({ isTTY: true });
-    await Effect.runPromise(
-      withUpgradeRuntime(maybePublishConfigUpgradeNotice(input), { state, renderer: recorded.renderer }),
+describe("lando app:config:upgrade", () => {
+  test("lists, previews, and applies an upgrade from a linked plugin's manifest", async () => {
+    expect(await linkPlugin("fixture-upgrades", [exampleUpgrade])).toMatchObject({ exitCode: 0 });
+    const command = "lando app:config:upgrade fixture.example-env";
+    const change = { op: "set", path: "services.web.environment.EXAMPLE", value: "1" };
+    const listing = { id: exampleUpgrade.id, reason: exampleUpgrade.reason, command, status: "pending" };
+    const source = await Bun.file(join(app, ".lando.yml")).text();
+
+    expect((await json(["app:config:upgrade"])).envelope.result).toEqual({
+      upgrades: [{ ...listing, changes: [change] }],
+    });
+    expect((await cli(["app:config:upgrade"])).stdout).toContain(
+      'set services.web.environment.EXAMPLE to "1"',
     );
-    expect(warned(recorded.transcript)).toBe(false);
-  }
 
-  const ci = recordingRenderer({ isTTY: true });
-  await Effect.runPromise(
-    withUpgradeRuntime(maybePublishConfigUpgradeNotice({ hostIo: "cli" }), {
-      state,
-      renderer: ci.renderer,
-      env: { CI: "1" },
-    }),
-  );
-  expect(warned(ci.transcript)).toBe(false);
+    const applied = {
+      id: exampleUpgrade.id,
+      changed: true,
+      filePath: join(app, ".lando.yml"),
+      changes: [change],
+    };
+    expect((await json(["app:config:upgrade", exampleUpgrade.id, "--dry-run"])).envelope.result).toEqual({
+      ...applied,
+      dryRun: true,
+    });
+    expect(await Bun.file(join(app, ".lando.yml")).text()).toBe(source);
 
-  const quiet = recordingRenderer({ isTTY: false });
-  await Effect.runPromise(
-    withUpgradeRuntime(maybePublishConfigUpgradeNotice({ hostIo: "cli" }), {
-      state,
-      renderer: quiet.renderer,
-      isTTY: false,
-    }),
-  );
-  expect(warned(quiet.transcript)).toBe(false);
-
-  const interactive = recordingRenderer({ isTTY: true });
-  await Effect.runPromise(
-    withUpgradeRuntime(maybePublishConfigUpgradeNotice({ hostIo: "cli" }), {
-      state,
-      renderer: interactive.renderer,
-    }),
-  );
-  expect(warned(interactive.transcript)).toBe(true);
-});
-
-test("doctor reports pending upgrades as warnings with the apply command", async () => {
-  const recorded = recordingRenderer({ isTTY: true });
-  const result = await Effect.runPromise(
-    withUpgradeRuntime(
-      configUpgradeFindings((value) => value),
-      {
-        state: makeTestStateStore(),
-        renderer: recorded.renderer,
-      },
-    ),
-  );
-  expect(result.checks).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        name: "config-upgrade",
-        subject: FIXTURE_ID,
-        status: "warn",
-        solutions: [expect.objectContaining({ command: `lando app:config:upgrade ${FIXTURE_ID}` })],
-      }),
-    ]),
-  );
-});
-
-test("a failed start does not mark the notice as shown", async () => {
-  const state = makeTestStateStore();
-  const failed = recordingRenderer({ isTTY: true });
-  const outcome = await Effect.runPromise(
-    withUpgradeRuntime(startSpec.run({ hostIo: "cli", flags: {} }).pipe(Effect.result), {
-      state,
-      renderer: failed.renderer,
-      start: Effect.fail(new Error("start failed")),
-    }),
-  );
-  expect(Result.isFailure(outcome)).toBe(true);
-  expect(warned(failed.transcript)).toBe(false);
-
-  const succeeded = recordingRenderer({ isTTY: true });
-  await Effect.runPromise(
-    withUpgradeRuntime(startSpec.run({ hostIo: "cli", flags: {} }), {
-      state,
-      renderer: succeeded.renderer,
-      start: Effect.succeed(startedApp),
-    }),
-  );
-  expect(warned(succeeded.transcript)).toBe(true);
-});
-
-test("startSpec.run publishes the notice after a successful start", async () => {
-  const state = makeTestStateStore();
-  const first = recordingRenderer({ isTTY: true });
-  await Effect.runPromise(
-    withUpgradeRuntime(startSpec.run({ hostIo: "cli", flags: {} }), {
-      state,
-      renderer: first.renderer,
-      start: Effect.succeed(startedApp),
-    }),
-  );
-  expect(warned(first.transcript)).toBe(true);
-
-  const second = recordingRenderer({ isTTY: true });
-  await Effect.runPromise(
-    withUpgradeRuntime(startSpec.run({ hostIo: "cli", flags: {} }), {
-      state,
-      renderer: second.renderer,
-      start: Effect.succeed(startedApp),
-    }),
-  );
-  expect(warned(second.transcript)).toBe(false);
-});
-
-test("startSpec --web publishes the notice after a successful start", async () => {
-  const state = makeTestStateStore();
-  const recorded = recordingRenderer({ isTTY: true });
-  const prepared = await startSpec.prepareExecution?.({
-    input: { argv: [], flags: { web: true }, args: {}, hostIo: "cli" },
-    context: {
-      ...processInvocationContext(),
-      cwd: root,
-      io: createBufferedRendererIO({ isTTY: true }),
-    },
-    selections: DEFAULT_CLI_OUTPUT_SELECTION,
-    makeRuntime: () => Layer.empty,
+    const { stdout } = await cli(["app:config:upgrade", exampleUpgrade.id]);
+    expect(stdout).toContain('set services.web.environment.EXAMPLE to "1"');
+    expect(stdout).toContain("lando start");
+    expect(stdout).not.toContain("rebuild");
+    expect(await Bun.file(join(app, ".lando.yml")).text()).toBe(
+      `${source}    environment:\n      EXAMPLE: "1"\n`,
+    );
+    expect((await json(["app:config:upgrade"])).envelope.result).toEqual({ upgrades: [] });
+    expect((await json(["app:config:upgrade", exampleUpgrade.id])).envelope.result).toMatchObject({
+      changed: false,
+      changes: [],
+    });
   });
-  expect(prepared !== undefined && Result.isSuccess(prepared)).toBe(true);
-  if (prepared === undefined || Result.isFailure(prepared) || prepared.success.operation === undefined) {
-    throw new Error("expected --web prepareExecution to return an operation");
-  }
-  await Effect.runPromise(
-    withUpgradeRuntime(prepared.success.operation, {
-      state,
-      renderer: recorded.renderer,
-      start: Effect.succeed(startedApp),
-    }),
-  );
-  expect(warned(recorded.transcript)).toBe(true);
+
+  test("names the plugins that declare the same id, and doctor skips the section", async () => {
+    await linkPlugin("fixture-one", [exampleUpgrade]);
+    await linkPlugin("fixture-two", [exampleUpgrade]);
+    const listed = await json(["app:config:upgrade"]);
+    expect(listed.exitCode).toBe(1);
+    expect(listed.envelope.error._tag).toBe("PluginDescriptorMismatchError");
+    for (const name of ["fixture-one", "fixture-two", exampleUpgrade.id])
+      expect(listed.envelope.error.message).toContain(name);
+
+    const { result } = (await json(["doctor", "--app", "--section", "config-upgrades"])).envelope;
+    expect(result.skipped).toEqual([
+      expect.objectContaining({ section: "config-upgrades", reason: listed.envelope.error.message }),
+    ]);
+  });
+
+  test("a misspelled entry key fails the link by path", async () => {
+    const { appliesTo, ...entry } = exampleUpgrade;
+    const linked = await linkPlugin("fixture-upgrades", [{ ...entry, appliesto: appliesTo }]);
+    expect(linked.exitCode).toBe(1);
+    expect(linked.stdout + linked.stderr).toContain("contributes.configUpgrades[0].appliesto");
+  });
+
+  test.each([
+    [["--dismiss"]],
+    [["--dry-run"]],
+    [["--local"]],
+    [[exampleUpgrade.id, "--dismiss", "--dry-run"]],
+    [[exampleUpgrade.id, "--dismiss", "--local"]],
+  ])("%j is a usage error", async (args) => {
+    await linkPlugin("fixture-upgrades", [exampleUpgrade]);
+    expect((await cli(["app:config:upgrade", ...args])).exitCode).toBe(2);
+    expect(await Bun.file(join(root, "data", "config-upgrades.json")).exists()).toBe(false);
+  });
+
+  test("a dismissal that cannot be recorded fails the command", async () => {
+    await linkPlugin("fixture-upgrades", [exampleUpgrade]);
+    await Bun.write(join(root, "data", "config-upgrades.json"), "{broken");
+    const dismissed = await json(["app:config:upgrade", exampleUpgrade.id, "--dismiss"]);
+    expect(dismissed.exitCode).toBe(1);
+    expect(dismissed.envelope.error._tag).toBe("StateStoreError");
+  });
 });
 
-test("MCP apply with an id is refused", async () => {
-  const recorded = recordingRenderer({ isTTY: true });
-  const outcome = await Effect.runPromise(
-    withUpgradeRuntime(
-      appConfigUpgradeSpec.run({ args: { id: FIXTURE_ID }, flags: {} }).pipe(Effect.result),
-      {
-        state: makeTestStateStore(),
-        renderer: recorded.renderer,
+test("doctor warns about pending upgrades, passes dismissed ones, and passes when none are left", async () => {
+  await linkPlugin("fixture-upgrades", [exampleUpgrade, conflictingUpgrade]);
+  const section = async () => {
+    const { result } = (await json(["doctor", "--app", "--section", "config-upgrades"])).envelope;
+    return result.checks.filter((check: { section: string }) => check.section === "config-upgrades");
+  };
+  expect(await section()).toMatchObject([
+    {
+      subject: exampleUpgrade.id,
+      status: "warn",
+      context: {
+        changes: ['set services.web.environment.EXAMPLE to "1"'],
+        conflictsWith: [conflictingUpgrade.id],
       },
-    ),
-  );
-  expect(Result.isFailure(outcome)).toBe(true);
-  if (Result.isFailure(outcome)) expect(outcome.failure).toBeInstanceOf(ConfigUpgradeWriteDeniedError);
+      solutions: [{ command: `lando app:config:upgrade ${exampleUpgrade.id}` }],
+    },
+    { subject: conflictingUpgrade.id, status: "warn" },
+  ]);
+  await cli(["app:config:upgrade", exampleUpgrade.id, "--dismiss"]);
+  const [dismissed, pending] = await section();
+  expect(dismissed).toMatchObject({ status: "pass", context: { status: "dismissed" } });
+  expect(pending).toMatchObject({ status: "warn" });
+  expect(pending.context).not.toHaveProperty("conflictsWith");
+  await cli(["app:config:upgrade", conflictingUpgrade.id]);
+  expect(await section()).toMatchObject([{ status: "pass", context: {} }]);
+
+  await Bun.write(join(app, ".lando.yml"), "name: [broken\n");
+  const { result } = (await json(["doctor", "--app", "--section", "config-upgrades"])).envelope;
+  expect(result.skipped).toMatchObject([{ section: "config-upgrades" }]);
 });
 
-test("MCP lists app:config:upgrade without write flags", () => {
-  const spec = loadedBuiltIns.find((entry) => entry.spec.id === "app:config:upgrade")?.spec;
-  if (spec === undefined) throw new Error("missing app:config:upgrade spec");
-  const tool = mcpRegistryFromBuiltIns([{ spec }]).commandEntries[0]?.spec;
-  if (tool === undefined) throw new Error("missing MCP tool");
-  expect(spec.mcpAllowed).toBe(true);
-  expect(spec.flags?.["dry-run"]).toBeDefined();
-  expect(deriveToolInputSchema(tool)).not.toHaveProperty(["properties", "flags", "properties", "dry-run"]);
-  expect(deriveToolInputSchema(tool)).not.toHaveProperty(["properties", "flags", "properties", "local"]);
-  expect(deriveToolInputSchema(tool)).not.toHaveProperty(["properties", "flags", "properties", "dismiss"]);
-  expect(() => validateToolInput(tool, { flags: { dismiss: true } })).toThrow(McpToolInputError);
-});
+describe("the start notice", () => {
+  const start = (options?: Parameters<typeof cli>[1], ...flags: readonly string[]) =>
+    cli(["start", "--renderer=plain", ...flags], options);
 
-test(
-  "source CLI lists an empty upgrade set, rejects unknown ids, and requires dismiss ids",
-  async () => {
-    const fixture = await makeFixture("config-upgrade");
-    try {
-      const listed = await runSource(fixture, ["app:config:upgrade", "--format=json"]);
-      expect(listed.exitCode, `${listed.stderr}\n${listed.stdout}`).toBe(0);
-      const envelope = lastEnvelope(listed.stdout);
-      expect(envelope.ok).toBe(true);
-      expect(envelope.result).toMatchObject({ upgrades: [] });
-
-      const human = await runSource(fixture, ["app:config:upgrade"]);
-      expect(human.exitCode, human.stderr).toBe(0);
-      expect(human.stdout).toContain("No recommended Landofile upgrades.");
-
-      const missing = await runSource(fixture, ["app:config:upgrade", "missing.upgrade", "--format=json"]);
-      expect(missing.exitCode).toBe(1);
-      expect(lastEnvelope(missing.stdout).error).toMatchObject({ _tag: "ConfigUpgradeNotFoundError" });
-
-      const dismiss = await runSource(fixture, ["app:config:upgrade", "--dismiss"]);
-      expect(dismiss.exitCode).toBe(2);
-    } finally {
-      await fixture.cleanup();
+  test("prints once at a terminal, and no other kind of run counts as showing it", async () => {
+    await linkPlugin("fixture-upgrades", [exampleUpgrade]);
+    for (const quiet of [
+      await start({ isTTY: true }, "--format=json"),
+      await start({ isTTY: true }, "--format=yaml"),
+      await start({ isTTY: true, env: { CI: "true" } }),
+      await start({ isTTY: false }),
+      await start({ isTTY: true }, "--dry-run"),
+    ]) {
+      expect(quiet.exitCode, quiet.stderr).toBe(0);
+      expect(quiet.stdout + quiet.stderr).not.toContain(exampleUpgrade.id);
     }
-  },
-  sourceCliTestTimeout(4),
-);
+    const shown = await start({ isTTY: true });
+    expect(shown.exitCode, shown.stderr).toBe(0);
+    for (const text of [exampleUpgrade.reason, `lando app:config:upgrade ${exampleUpgrade.id}`, "--dismiss"])
+      expect(shown.stderr).toContain(text);
+    expect((await start({ isTTY: true })).stderr).not.toContain(exampleUpgrade.id);
+
+    // A later upgrade gets its own notice, without the one already shown.
+    await linkPlugin("fixture-later", [conflictingUpgrade]);
+    const later = await start({ isTTY: true });
+    expect(later.stderr).toContain(conflictingUpgrade.id);
+    expect(later.stderr).not.toContain(exampleUpgrade.id);
+  }, 60_000);
+
+  test("prints for a start with a web report too", async () => {
+    await linkPlugin("fixture-upgrades", [exampleUpgrade]);
+    // The report opens a browser only when stdout is a terminal as well.
+    const web = { isTTY: true, stdoutIsTTY: false };
+    const shown = await start(web, "--web");
+    expect(shown.exitCode, shown.stderr).toBe(0);
+    expect(shown.stderr).toContain("Web report:");
+    expect(shown.stderr).toContain(exampleUpgrade.id);
+    expect((await start(web, "--web")).stderr).not.toContain(exampleUpgrade.id);
+  }, 30_000);
+
+  test("leaves a successful start alone when the upgrades cannot be read", async () => {
+    await linkPlugin("fixture-one", [exampleUpgrade]);
+    await linkPlugin("fixture-two", [exampleUpgrade]);
+    const started = await start({ isTTY: true });
+    expect(started.exitCode, started.stderr).toBe(0);
+    expect(started.stderr).not.toContain(exampleUpgrade.id);
+  }, 30_000);
+
+  test("still prints, with a warning, when its state cannot be read", async () => {
+    await linkPlugin("fixture-upgrades", [exampleUpgrade]);
+    await Bun.write(join(root, "data", "config-upgrades.json"), "{broken");
+    const started = await start({ isTTY: true });
+    expect(started.exitCode, started.stderr).toBe(0);
+    expect(started.stderr).toContain(exampleUpgrade.id);
+    expect(started.stderr).toContain("config-upgrades.json");
+  }, 30_000);
+});

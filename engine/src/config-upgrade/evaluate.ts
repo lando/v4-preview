@@ -1,89 +1,108 @@
 import { canonicalJson } from "@lando/sdk/digest";
-import type {
-  ConfigUpgrade,
-  ConfigUpgradeListing,
-  ConfigUpgradeStatus,
-  NamedLandofile,
+import {
+  type ConfigUpgrade,
+  type ConfigUpgradeAppliesTo,
+  type ConfigUpgradeChange,
+  type ConfigUpgradeListing,
+  type NamedLandofile,
+  type ServiceConfig,
+  type ValidationIssuePath,
+  formatValidationIssuePath,
+  parseValidationIssuePath,
 } from "@lando/sdk/schema";
-import { matchUpgradeServices } from "./match.ts";
-import type { ConfigUpgradeReceipts } from "./state.ts";
+import { getAtPath, segmentMismatch } from "../config-write/dot-path.ts";
+import { hasCustomImage } from "../planner/home.ts";
+import type { ConfigUpgradeStates } from "./state.ts";
 
-export interface EvaluatedUpgrade {
-  readonly upgrade: ConfigUpgrade;
-  readonly listing: ConfigUpgradeListing;
+/** One change for one service; `path` starts at the Landofile root. */
+export interface NeededEdit {
+  readonly op: ConfigUpgradeChange["op"];
+  readonly path: ValidationIssuePath;
+  readonly value: ConfigUpgradeChange["value"];
 }
 
-const commandFor = (id: string): string => `lando app:config:upgrade ${id}`;
+const equalJson = (left: unknown, right: unknown) =>
+  left !== undefined && canonicalJson(left) === canonicalJson(right);
 
-const changeKey = (service: string, path: string): string => `${service}\0${path}`;
+/** An entry's selector holds only keys, so it reads the same against every document. */
+const keyPath = (selector: string): ValidationIssuePath => parseValidationIssuePath(selector) ?? [];
 
-const changeValue = (value: unknown): string => canonicalJson(value ?? null);
-
-/** Deduplicate identical path+value writes; mark distinct values on the same path as conflicting. */
-export const evaluateConfigUpgrades = (
-  landofile: NamedLandofile,
-  entries: ReadonlyArray<ConfigUpgrade>,
-  receipts: ConfigUpgradeReceipts,
-): ReadonlyArray<EvaluatedUpgrade> => {
-  const matched = entries
-    .map((upgrade) => ({ upgrade, services: matchUpgradeServices(landofile, upgrade) }))
-    .filter(({ services }) => services.length > 0)
-    .sort((left, right) => left.upgrade.id.localeCompare(right.upgrade.id));
-
-  const owners = new Map<string, { readonly id: string; readonly value: string }>();
-  const conflicting = new Set<string>();
-  const duplicateOf = new Set<string>();
-
-  for (const { upgrade, services } of matched) {
-    let uncovered = false;
-    for (const { name } of services) {
-      for (const change of upgrade.changes) {
-        const key = changeKey(name, change.path);
-        const value = changeValue(change.value);
-        const owner = owners.get(key);
-        if (owner === undefined) {
-          owners.set(key, { id: upgrade.id, value });
-          uncovered = true;
-          continue;
-        }
-        if (owner.value === value) continue;
-        conflicting.add(owner.id);
-        conflicting.add(upgrade.id);
-        uncovered = true;
-      }
-    }
-    if (!uncovered) duplicateOf.add(upgrade.id);
-  }
-
-  const listings: EvaluatedUpgrade[] = [];
-  for (const { upgrade, services } of matched) {
-    if (duplicateOf.has(upgrade.id)) continue;
-    const dismissed = receipts.dismissed.includes(upgrade.id);
-    const status: ConfigUpgradeStatus = conflicting.has(upgrade.id)
-      ? "conflicting"
-      : dismissed
-        ? "dismissed"
-        : "pending";
-    listings.push({
-      upgrade,
-      listing: {
-        id: upgrade.id,
-        reason: upgrade.reason,
-        ...(upgrade.docsUrl === undefined ? {} : { docsUrl: upgrade.docsUrl }),
-        rebuild: upgrade.rebuild,
-        services: services.map(({ name }) => name),
-        status,
-        command: commandFor(upgrade.id),
-      },
-    });
-  }
-  return listings;
+const applies = (
+  { recipe }: NamedLandofile,
+  service: ServiceConfig,
+  filter: ConfigUpgradeAppliesTo,
+): boolean => {
+  const [type = "lando", version] = (service.type ?? "lando").split(":");
+  return (
+    (filter.recipes === undefined || (recipe !== undefined && filter.recipes.includes(recipe.id))) &&
+    (filter.serviceTypes === undefined || filter.serviceTypes.includes(type)) &&
+    (filter.versions === undefined || (version !== undefined && filter.versions.includes(version))) &&
+    (filter.image === undefined || (filter.image === "custom") === hasCustomImage(service)) &&
+    Object.entries(filter.fields ?? {}).every(([selector, constraint]) => {
+      const value = getAtPath(service, keyPath(selector));
+      return "absent" in constraint ? value === undefined : equalJson(value, constraint.equals);
+    })
+  );
 };
 
-export const pendingNoticeUpgrades = (
-  evaluated: ReadonlyArray<EvaluatedUpgrade>,
-  receipts: ConfigUpgradeReceipts,
-): ReadonlyArray<ConfigUpgradeListing> =>
-  evaluated
-    .map(({ listing }) => listing)
-    .filter((listing) => listing.status === "pending" && !receipts.shown.includes(listing.id));
+/** A value the user chose, including one where a parent mapping would go, always stands. */
+export const isNeeded = (landofile: NamedLandofile, { op, path, value }: NeededEdit): boolean => {
+  const current = getAtPath(landofile, path);
+  return op === "unset"
+    ? equalJson(current, value)
+    : current === undefined && segmentMismatch(landofile, path) === undefined;
+};
+
+/** The edits an upgrade still needs. Every surface reads this; an upgrade without any is done. */
+export const neededEdits = (landofile: NamedLandofile, upgrade: ConfigUpgrade): readonly NeededEdit[] =>
+  Object.entries(landofile.services ?? {})
+    .filter(([, service]) => applies(landofile, service, upgrade.appliesTo ?? {}))
+    .sort(([left], [right]) => left.localeCompare(right))
+    .flatMap(([name]) =>
+      upgrade.changes.map(({ op, path, value }) => ({
+        op,
+        path: ["services", name, ...keyPath(path)],
+        value,
+      })),
+    )
+    .filter((edit) => isNeeded(landofile, edit));
+
+/** The edits as users read them, with full Landofile paths. */
+export const shownChanges = (edits: readonly NeededEdit[]): readonly ConfigUpgradeChange[] =>
+  edits.map(({ path, ...edit }) => ({ ...edit, path: formatValidationIssuePath(path) }));
+
+export const listConfigUpgrades = (
+  landofile: NamedLandofile,
+  upgrades: readonly ConfigUpgrade[],
+  states: ConfigUpgradeStates,
+): readonly ConfigUpgradeListing[] => {
+  const needed = upgrades.flatMap((upgrade) => {
+    const changes = shownChanges(neededEdits(landofile, upgrade));
+    return changes.length === 0 ? [] : [{ upgrade, changes, dismissed: states[upgrade.id] === "dismissed" }];
+  });
+  return needed.map((entry) => {
+    const { id, reason, docsUrl } = entry.upgrade;
+    const conflictsWith = entry.dismissed
+      ? []
+      : needed
+          .filter(
+            (other) =>
+              !other.dismissed &&
+              other.changes.some((theirs) =>
+                entry.changes.some(
+                  (ours) => ours.path === theirs.path && !equalJson(ours.value, theirs.value),
+                ),
+              ),
+          )
+          .map(({ upgrade }) => upgrade.id);
+    return {
+      id,
+      reason,
+      ...(docsUrl === undefined ? {} : { docsUrl }),
+      status: entry.dismissed ? "dismissed" : "pending",
+      changes: entry.changes,
+      ...(conflictsWith.length === 0 ? {} : { conflictsWith }),
+      command: `lando app:config:upgrade ${id}`,
+    };
+  });
+};

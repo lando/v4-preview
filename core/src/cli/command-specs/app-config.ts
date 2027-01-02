@@ -2,13 +2,12 @@ import { type ConfigDescribeResult, ConfigDescribeResultSchema } from "@lando/en
 import { appConfigLint } from "@lando/engine/operations/app-config-lint";
 import { appConfigUpgrade } from "@lando/engine/operations/app-config-upgrade";
 import { APP_CONFIG_SUBCOMMANDS } from "@lando/engine/operations/app-config-view";
-import * as LandofileServiceLayer from "@lando/engine/services/landofile-live";
 import { RedactionService } from "@lando/redaction/service";
 import { CommandInputValidationError } from "@lando/sdk/errors";
 import { ConfigLintResult, ConfigUpgradeCommandResult } from "@lando/sdk/schema";
-import { LandofileService, type PluginRegistry, Renderer } from "@lando/sdk/services";
+import { type PluginRegistry, Renderer } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Option, Predicate } from "effect";
+import { Effect } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { APP_CONFIG_MCP_META, builtInMeta } from "../built-in-command-meta";
 import {
@@ -46,7 +45,7 @@ import { renderConfigUpgradeResult } from "../commands/app-config-upgrade";
 import { presentConfigKeyDescription } from "../commands/config-key-render";
 import { withMaskedSelection } from "../commands/config-redaction";
 import { presentConfigBatch } from "../commands/config-write-render";
-import { runAppConfig } from "../config-command-runtime";
+import { runAppConfig, withLandofileService } from "../config-command-runtime";
 import { maskedResultText } from "../diagnostic-report";
 import { extractSpecFlags } from "../spec/command-boundary";
 import type { LandoCommandSpec } from "../spec/command-spec";
@@ -316,50 +315,51 @@ export const appConfigUnsetSpec = makeAppConfigVerbSpec("unset");
 export const appConfigEditSpec = makeAppConfigVerbSpec("edit");
 export const appConfigValidateSpec = makeAppConfigVerbSpec("validate");
 
-const cliHost = (input: unknown): boolean =>
-  Predicate.isObject(input) && "hostIo" in input && input.hostIo === "cli";
+const UPGRADE_ID = "app:config:upgrade";
 
-export const appConfigUpgradeOptionsFromInput = (input: unknown) => {
-  const args = specArgsOf(input);
+const appConfigUpgradeOptionsFromInput = (input: unknown) => {
+  const { id } = specArgsOf(input);
   const flags = specFlagsOf(input);
-  const id = typeof args.id === "string" && args.id.length > 0 ? args.id : undefined;
   return {
-    ...(id === undefined ? {} : { id }),
+    ...(typeof id === "string" && id.length > 0 ? { id } : {}),
     dryRun: booleanFlag(flags, "dry-run"),
     local: booleanFlag(flags, "local"),
     dismiss: booleanFlag(flags, "dismiss"),
-    allowWrite: cliHost(input),
   };
 };
 
-export const validateAppConfigUpgradeInput = (input: unknown): CommandInputValidationError | undefined => {
-  const options = appConfigUpgradeOptionsFromInput(input);
-  if (options.dismiss === true && options.id === undefined) {
+const validateAppConfigUpgradeInput = (input: unknown): CommandInputValidationError | undefined => {
+  const { id, dryRun, local, dismiss } = appConfigUpgradeOptionsFromInput(input);
+  const writeFlag = dryRun ? "dry-run" : local ? "local" : undefined;
+  const flag = dismiss ? "dismiss" : writeFlag;
+  if (flag !== undefined && id === undefined)
     return new CommandInputValidationError({
-      message: "`lando app:config:upgrade --dismiss` needs an upgrade id.",
-      target: "app:config:upgrade",
-      field: "id",
-      kind: "arg",
-      reason: "required",
-      remediation: "Run `lando app:config:upgrade --dismiss <id>` with an id from the listing.",
+      target: UPGRADE_ID,
+      field: flag,
+      kind: "flag",
+      reason: "requires",
+      message: `--${flag} needs an upgrade id.`,
+      remediation: `Run \`lando ${UPGRADE_ID}\` to list the ids, then \`lando ${UPGRADE_ID} <id> --${flag}\`.`,
     });
-  }
+  if (dismiss && writeFlag !== undefined)
+    return new CommandInputValidationError({
+      target: UPGRADE_ID,
+      field: writeFlag,
+      kind: "flag",
+      reason: "conflict",
+      message: `--dismiss does not edit a Landofile, so it cannot be combined with --${writeFlag}.`,
+      remediation: `Remove --${writeFlag} to dismiss the upgrade, or --dismiss to apply it.`,
+    });
   return undefined;
 };
 
-export const appConfigUpgradeSpec: LandoCommandSpec<typeof ConfigUpgradeCommandResult.Type> = {
-  ...builtInMeta("app:config:upgrade"),
+export const appConfigUpgradeSpec: LandoCommandSpec<ConfigUpgradeCommandResult> = {
+  ...builtInMeta(UPGRADE_ID),
   resultSchema: ConfigUpgradeCommandResult,
   validateInput: validateAppConfigUpgradeInput,
   run: Effect.fn("ConfigUpgradeCommand.run")(function* (input: unknown) {
-    const invalid = validateAppConfigUpgradeInput(input);
-    if (invalid !== undefined) return yield* Effect.fail(invalid);
     const { cwd } = yield* CliInvocation;
-    const existing = yield* Effect.serviceOption(LandofileService);
-    const operation = appConfigUpgrade({ ...appConfigUpgradeOptionsFromInput(input), cwd });
-    return yield* Option.isSome(existing)
-      ? operation.pipe(Effect.provideService(LandofileService, existing.value))
-      : operation.pipe(Effect.provide(LandofileServiceLayer.layerDefault));
+    return yield* withLandofileService(appConfigUpgrade({ ...appConfigUpgradeOptionsFromInput(input), cwd }));
   }),
-  render: (result, _input, ctx) => renderConfigUpgradeResult(result, ctx),
+  render: renderConfigUpgradeResult,
 };

@@ -1,43 +1,21 @@
 import { Schema } from "effect";
 
+const Remediation = Schema.NonEmptyString.check(Schema.isPattern(/\S/u));
+
 export class ConfigUpgradeNotFoundError extends Schema.TaggedError<ConfigUpgradeNotFoundError>()(
   "ConfigUpgradeNotFoundError",
-  {
-    message: Schema.String,
-    id: Schema.String,
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-  },
+  { message: Schema.String, id: Schema.String, remediation: Remediation },
 ) {}
 
-export class ConfigUpgradeConflictError extends Schema.TaggedError<ConfigUpgradeConflictError>()(
-  "ConfigUpgradeConflictError",
-  {
-    message: Schema.String,
-    id: Schema.String,
-    path: Schema.String,
-    services: Schema.Array(Schema.String),
-    rivals: Schema.Array(Schema.String),
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-  },
-) {}
-
-export class ConfigUpgradeShadowError extends Schema.TaggedError<ConfigUpgradeShadowError>()(
-  "ConfigUpgradeShadowError",
+/** Writing `file` would leave `path` unsettled. `source` names the file that decides its value. */
+export class ConfigUpgradeBlockedError extends Schema.TaggedError<ConfigUpgradeBlockedError>()(
+  "ConfigUpgradeBlockedError",
   {
     message: Schema.String,
     id: Schema.String,
     path: Schema.String,
     file: Schema.String,
-    shadowFile: Schema.String,
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-  },
-) {}
-
-export class ConfigUpgradeWriteDeniedError extends Schema.TaggedError<ConfigUpgradeWriteDeniedError>()(
-  "ConfigUpgradeWriteDeniedError",
-  {
-    message: Schema.String,
-    id: Schema.optional(Schema.String),
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+    source: Schema.optionalKey(Schema.String),
+    remediation: Remediation,
   },
 ) {}
