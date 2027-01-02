@@ -17,7 +17,7 @@ You need Lando 4 with a ready provider and Git. The commands below use a project
 
 ## Create a workspace
 
-Commit or stash your changes first, because a workspace starts from a commit. Then give it a name:
+Commit your changes first, new files included, because a workspace starts from a commit. Then give it a name:
 
 ```sh
 lando workspace:create fix-cart
@@ -69,7 +69,7 @@ git commit -m "Fix the cart"
 
 **Git on your computer reads the workspace's own Git configuration, and its containers can write to it.** That applies when you run Git in the folder, when your editor does, and to each `git -C <folder>` command Lando prints. After running code you don't trust, check `.git/config` and `.git/hooks` in the folder first. `lando workspace:fetch` and `lando workspace:remove` don't use that configuration.
 
-The app's containers can't run `lando` on your computer. They can use Git at `/app`, unless Lando [syncs the files with Mutagen](../setup/file-sync-excludes.mdx#keep-git-metadata-available), which is the default on Windows.
+The app's containers can't run `lando` on your computer. If their image has Git, they can use it at `/app`, unless Lando [syncs the files with Mutagen](../setup/file-sync-excludes.mdx#keep-git-metadata-available), which is the default on Windows.
 
 ## See what's running
 
@@ -145,11 +145,11 @@ Removed workspace fix-cart.
   Kept  refs/lando/workspaces/fix-cart-3f2a9c1e  (a41c9d2)
 ```
 
-`Kept` names the ref that still holds the workspace's last commit. If none of your branches has that commit, Lando also prints the `git switch` command that makes one.
+`Kept` names the ref that holds the workspace's commits in your project. If none of your branches has them yet, Lando also prints the `git switch` command that makes one. If the project already had every commit, Lando says so instead.
 
 In a script, add `--yes`. If there are files that Git ignores, `--yes` alone refuses and names them. Add `--include-ignored` to delete them too. You also need that flag in a terminal when there are more than 20 of them. Agreeing to delete an ignored folder covers everything in it, including files added while the removal runs.
 
-If the workspace has changes or new files you didn't commit, `remove` stops, deletes nothing, and prints the Git commands that commit them. It does the same for other work it can't bring home, such as an unfinished merge. [Check the workspace's Git configuration](#work-in-the-workspace) before you run those commands if you don't trust the code that ran there.
+If the workspace has changes or new files you didn't commit, `remove` stops, deletes nothing, and prints the Git commands that commit them. It also stops for other work it can't bring home. During an unfinished merge or rebase, finish it in the workspace to keep the result, because the command Lando prints undoes it. [Check the workspace's Git configuration](#work-in-the-workspace) before you run those commands if you don't trust the code that ran there.
 
 `remove` doesn't keep:
 
@@ -178,7 +178,7 @@ Without flags, a workspace reserves up to 2 CPUs and 4 GiB. That only counts aga
 lando workspace:create fix-cart --cpus 1 --memory 512MiB
 ```
 
-Now each container can use up to 1 CPU and 512 MiB. The limit applies to each container on its own, so an app with three services can use three times as much. Lando still reserves only 1 CPU and 512 MiB from the budget.
+Now each container can use up to 1 CPU and 512 MiB. The limit applies to each container on its own, so an app with three services can use three times as much. Lando still reserves only 1 CPU and 512 MiB from the budget. A lower limit in your Landofile stays. If your container engine can't limit CPU or memory, `workspace:status` shows that the limits aren't applied.
 
 Add `--dry-run` to see whether a workspace fits without creating it. Add `--wait 5m` to wait up to five minutes for room. To change the budget, or go back to the default:
 
@@ -187,7 +187,7 @@ lando workspace:budget --cpus 6 --memory 16GiB
 lando workspace:budget --reset
 ```
 
-`--ttl 2h` lets a workspace's app run for two hours. Lando doesn't stop it at that moment, but the next time you create or start a workspace. Its folder, commits, and data stay.
+`--ttl 2h` lets a workspace's app run for two hours. Lando doesn't stop it at that moment, but the next time you create, start, stop, or remove any workspace. Its folder, commits, and data stay.
 
 ## Approve what a workspace runs on your computer
 
@@ -201,6 +201,8 @@ In a terminal, `workspace:create` asks. Where it can't ask, such as in a script,
 ```sh
 lando workspace:start fix-cart
 ```
+
+If you already trust the code, `lando workspace:create fix-cart --trust-project` approves both the project and its new workspace without a question.
 
 To take the project's approvals back, run `lando app:trust revoke` in the project. That covers its workspaces from their next start. To take back what you approved for one workspace, run the same command in its folder. Neither stops a running app. [Approve what a project can do on your computer](../config/project-approval.mdx) explains what Lando asks about.
 
@@ -239,7 +241,7 @@ Commits you hadn't fetched or pushed are gone with the folder. If something else
 
 ## Where workspaces are tested
 
-Lando's own tests run workspaces with containers on Linux. On macOS and Windows they cover only the Git part, such as making the repository and fetching commits. `workspace:export` works only on Linux.
+Lando's own tests start workspaces with containers on Linux only. On macOS and Windows they cover the rest, such as making the repository and fetching commits. `workspace:export` works only on Linux.
 
 <Guide>
   <Scenario id="worktree-workspace-host-proxy" render={false} reason="The workspace override disables the host proxy and reports why. The companion workspace-export-patch case checks the saved patch against the receipt and verifies that a second export leaves it intact.">

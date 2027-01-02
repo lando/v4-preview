@@ -200,7 +200,7 @@ const configDryRun = {
   "dry-run": Flags.boolean({ description: "Report the change without writing.", default: false }),
 };
 const WORKSPACE_TTL =
-  "How long the app may run, such as 30m, 2h, or 1d. After that, Lando stops it the next time you create or start a workspace.";
+  "How long the app may run, such as 30m, 2h, or 1d. After that, Lando stops it the next time you create, start, stop, or remove a workspace.";
 const WORKSPACE_WAIT =
   "How long to wait for enough free CPUs and memory, such as 30s or 5m, up to 10m (default: don't wait).";
 

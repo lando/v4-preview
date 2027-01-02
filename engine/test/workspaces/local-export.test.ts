@@ -31,10 +31,13 @@ test.skipIf(process.platform !== "linux")(
   "exports committed and pending tracked bytes from the original base without changing either checkout",
   () =>
     withLocalFixture(options, async (fixture) => {
-      const { parent, projectRoot, git, commit } = fixture;
+      const { parent, projectRoot, git, commit, workspaceName } = fixture;
       const { folder, stop, save, refuse } = await setup(fixture);
       const output = join(parent, "saved.patch");
-      expect(await refuse(output)).toMatchObject({ reason: "not-stopped" });
+      expect(await refuse(output)).toMatchObject({
+        reason: "not-stopped",
+        remediation: expect.stringContaining(`lando workspace:stop ${workspaceName}`),
+      });
       await stop();
       await writeFile(join(folder, "script"), "committed\n");
       git(folder, "add", "script");
