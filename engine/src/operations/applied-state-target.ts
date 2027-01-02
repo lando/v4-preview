@@ -87,16 +87,25 @@ export const missingRootAppliedTarget = Effect.fnUntraced(function* (
   return { phase: "applied", plan, root: plan.root, app: userAppRef(plan) } satisfies ResolvedAppTarget;
 });
 
-const appliedStateTargetForCwd = Effect.fnUntraced(function* (preferDiscoveredRoot: boolean) {
+/**
+ * Which record answers for the cwd. `ancestor` also accepts an enclosing app's. The others take only
+ * the discovered app's own, and `root-or-leftovers` reads containers without a record as none.
+ */
+type RecordLookup = "ancestor" | "root" | "root-or-leftovers";
+
+const appliedStateTargetForCwd = Effect.fnUntraced(function* (lookup: RecordLookup) {
   const registry = yield* RuntimeProviderRegistry;
   const discovered = yield* findAppRoot();
   const cwdIdentity = yield* resolveAppIdentity(discovered ?? (yield* discoveryCwd()));
-  const exact = preferDiscoveredRoot && discovered !== undefined;
+  const exact = lookup !== "ancestor" && discovered !== undefined;
   const plan = yield* registry
     .resolveAppliedPlan(cwdIdentity.appRoot, undefined, exact ? "exact" : "ancestor")
     .pipe(
       Effect.catchTag("AppResolveError", (error) =>
-        exact && error.reason === "mismatch" && error.detail === "provider-resources"
+        exact &&
+        lookup === "root-or-leftovers" &&
+        error.reason === "mismatch" &&
+        error.detail === "provider-resources"
           ? Effect.succeed(undefined)
           : Effect.fail(error),
       ),
@@ -105,10 +114,13 @@ const appliedStateTargetForCwd = Effect.fnUntraced(function* (preferDiscoveredRo
   return { target, root: cwdIdentity.appRoot, exact };
 });
 
-export const resolveAppliedStateTarget = appliedStateTargetForCwd(false).pipe(
+export const resolveAppliedStateTarget = appliedStateTargetForCwd("ancestor").pipe(
   Effect.map(({ target }) => target),
 );
-export const resolveAppliedLogsTarget = appliedStateTargetForCwd(true);
+export const resolveAppliedOpenTarget = appliedStateTargetForCwd("root").pipe(
+  Effect.map(({ target }) => target),
+);
+export const resolveAppliedLogsTarget = appliedStateTargetForCwd("root-or-leftovers");
 
 /** What teardown may act on for the discovered app root, decided before any desired config loads. */
 export type TeardownResolution =

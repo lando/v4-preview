@@ -1,5 +1,5 @@
 import { type ResolvedAppTarget, loadUserLandofile } from "@lando/engine/landofile/app-resolution";
-import { resolveAppliedStateTarget } from "@lando/engine/operations/applied-state-target";
+import { resolveAppliedOpenTarget } from "@lando/engine/operations/applied-state-target";
 import {
   type OpenTarget,
   OpenTargetSchema,
@@ -241,7 +241,7 @@ export const openApp = Effect.fn("OpenApp.open")(function* (
   const landofileService = yield* LandofileService;
   const registry = yield* RuntimeProviderRegistry;
 
-  const resolved = target ?? (yield* resolveAppliedStateTarget);
+  const resolved = target ?? (yield* resolveAppliedOpenTarget);
   const desired =
     resolved?.plan ??
     (yield* Effect.flatMap(loadUserLandofile(landofileService), (landofile) =>

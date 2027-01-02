@@ -140,7 +140,11 @@ export const infoAppWithObservations = Effect.fn("AppOperation.info")(function* 
     ...(resolvedApplied === undefined ? {} : { resolvedApplied }),
     ...(options?.createConfig === true ? { createConfig: { desired } } : {}),
   });
-  const pages = yield* infoPages(observedPlan, observed.result.services, requested);
+  // An unreadable record hides which pages `lando open` has, so the planned ones would mislead.
+  const pages =
+    observed.result.appliedStateIssue === undefined
+      ? yield* infoPages(observedPlan, observed.result.services, requested)
+      : [];
   if (pages.length === 0 && options?.deep !== true) return observed;
   return {
     ...observed,
