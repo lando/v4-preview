@@ -278,6 +278,73 @@ describe("time-bounded followed-log holds", () => {
     expect(io.stderr()).toBe("app stderr [logs]: password=[redacted]\n");
   });
 
+  test("a text byte prompt ending in a possible secret prefix shows in full after the hold", async () => {
+    const io = createBufferedRendererIO();
+    await runTimed(
+      "text",
+      io,
+      ["dH-secret-value"],
+      Effect.gen(function* () {
+        const sink = yield* StreamFrameSink;
+        yield* sink.emit({ kind: "bytes", _tag: "stdout", chunk: "started" });
+        expect(io.stdout()).toBe("starte");
+        yield* TestClock.adjust(499);
+        expect(io.stdout()).toBe("starte");
+        yield* TestClock.adjust(1);
+        expect(io.stdout()).toBe("started");
+        yield* sink.emit({ kind: "bytes", _tag: "stdout", chunk: "H-secret-value\n" });
+        expect(io.stdout()).toBe(`started${REDACTED}\n`);
+      }),
+    );
+  });
+
+  test("a refused expiry write retries the prompt tail instead of losing it", async () => {
+    const io = createBufferedRendererIO();
+    let refuseTail = true;
+    const refusingIo = {
+      ...io,
+      writeStdout: (chunk: string | Uint8Array) => {
+        const text = typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
+        if (refuseTail && text === "d") {
+          refuseTail = false;
+          throw new Error("terminal refused");
+        }
+        io.writeStdout(chunk);
+      },
+    };
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const sink = yield* StreamFrameSink;
+          yield* sink.emit({ kind: "bytes", _tag: "stdout", chunk: "started" });
+          expect(io.stdout()).toBe("starte");
+          // The expiry write is refused; the tail stays retained.
+          yield* TestClock.adjust(500);
+          expect(io.stdout()).toBe("starte");
+          // The retry tick presents it again, exactly once, while the
+          // producer is still quiet.
+          yield* TestClock.adjust(499);
+          expect(io.stdout()).toBe("starte");
+          yield* TestClock.adjust(1);
+          expect(io.stdout()).toBe("started");
+          yield* TestClock.adjust(5_000);
+          expect(io.stdout()).toBe("started");
+          yield* sink.emit({ kind: "bytes", _tag: "stdout", chunk: "H-secret-value\n" });
+          expect(io.stdout()).toBe(`started${REDACTED}\n`);
+        }),
+      ).pipe(
+        Effect.provide(
+          RendererOutput.layerStreamFrameSink("text").pipe(
+            Layer.provide(
+              Layer.merge(RendererRuntime.layerPlainService(refusingIo), serviceLayer(["dH-secret-value"])),
+            ),
+          ),
+        ),
+        Effect.provide(TestClock.layer()),
+      ),
+    );
+  });
+
   const at = (second: number) => `2026-05-15T09:30:0${second}.250Z`;
   const stamped = (chunk: string, second: number) =>
     ({ kind: "record", _tag: "stdout", chunk, service: "app", timestamp: Date.parse(at(second)) }) as const;

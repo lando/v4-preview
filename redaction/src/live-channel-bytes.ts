@@ -1,7 +1,8 @@
 /**
  * The live byte channel shapes.
  *
- * A raw channel redacts values only and hands bytes straight through; a held
+ * A raw channel redacts values only and hands bytes straight through,
+ * retaining each return until the caller commits its write; a held
  * channel chunks at a newline or a safe delimiter before the piece cap,
  * releases complete lines through the time-bounded line hold, and hands a cut
  * piece or the final tail to the hold's `releaseFragment`, which owns
@@ -9,8 +10,9 @@
  * suppression.
  */
 import { REDACTED, createPayloadRedactor } from "@lando/sdk/secrets";
+import { LIVE_PAYLOAD_RAW_MIN_REMAINING_BYTES, LIVE_PAYLOAD_RAW_PREFIX_BYTES } from "./attributed-payload.ts";
 import { type LineStreamRedactor, createLineStreamRedactor } from "./line-hold.ts";
-import type { DeliveredChunk, LiveBytesChannel, LiveChannelOptions } from "./live-channel.ts";
+import type { DeliveredChunk, LiveBytesChannel, LiveBytesChannelOptions } from "./live-channel.ts";
 import {
   applyExpiryOverrideToLineHold,
   createPayloadExpiryGuard,
@@ -177,25 +179,89 @@ const addedOutput = (masked: string, emitted: string, context: string, fresh: st
 const encoder = new TextEncoder();
 const statelessUtf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
-const createRawBytesChannel = (options: LiveChannelOptions): Omit<LiveBytesChannel, "queue" | "shift"> => {
+const createRawBytesChannel = (
+  options: LiveBytesChannelOptions,
+): Omit<LiveBytesChannel, "queue" | "shift"> => {
+  const { timeBound } = options;
   const payload = createPayloadRedactor(options.payloadValues);
+  // Set by the write that first left a possible prefix held, cleared when
+  // it resolves or commits, so trickling extensions cannot extend the hold.
+  let holdStart: number | undefined;
+  // Bytes handed to the caller but not yet committed after a successful
+  // write. The matcher commits a hold before the caller writes, so
+  // without this retention a refused write would lose the released tail
+  // for the rest of the quiet wait: the next return re-presents these
+  // bytes ahead of any new release, in order, exactly once.
+  let undelivered: Uint8Array = EMPTY;
+  let undeliveredSince: number | undefined;
+  const holdDeadline = (): number | undefined =>
+    holdStart === undefined || timeBound === undefined ? undefined : holdStart + timeBound.maxHeldMillis;
+  const deadline = (): number | undefined => {
+    const retryDeadline =
+      undelivered.length === 0 || timeBound === undefined || undeliveredSince === undefined
+        ? undefined
+        : undeliveredSince + timeBound.maxHeldMillis;
+    const held = holdDeadline();
+    if (held === undefined) return retryDeadline;
+    return retryDeadline === undefined ? held : Math.min(held, retryDeadline);
+  };
+  const refreshHold = (): void => {
+    if (!payload.holdsPending()) holdStart = undefined;
+    else holdStart ??= timeBound?.now();
+  };
+  // Present newly released bytes behind any uncommitted ones and retain
+  // the whole return until the caller commits it. The retained copy is
+  // private: a returned view may alias input the caller reuses.
+  const present = (fresh: Uint8Array): Uint8Array => {
+    const out = concatBytes(undelivered, fresh);
+    undelivered = out.length === 0 ? EMPTY : new Uint8Array(out);
+    undeliveredSince = out.length === 0 ? undefined : timeBound?.now();
+    return out;
+  };
   return {
     kind: "bytes",
-    feed: (bytes) => payload.write(bytes),
-    end: () => payload.flush(),
+    feed: (bytes) => {
+      const safe = payload.write(bytes);
+      refreshHold();
+      return present(safe);
+    },
+    end: () => {
+      const tail = payload.flush();
+      holdStart = undefined;
+      return present(tail);
+    },
     barrier: () => {
+      // A barrier always commits masked, whatever the clock says.
       const { bytes } = payload.expire();
       payload.boundary();
-      return bytes;
+      holdStart = undefined;
+      return present(bytes);
     },
-    expire: () => {},
-    deadline: () => undefined,
-    retainedBytes: () => payload.retainedBytes(),
+    expire: () => {
+      const due = holdDeadline();
+      if (due === undefined || timeBound === undefined || timeBound.now() < due) {
+        // Nothing new to commit; re-present any uncommitted bytes so a
+        // refused expiry write retries instead of expiring empty.
+        return present(EMPTY);
+      }
+      const { bytes } = payload.expire({
+        rawPrefixUpToBytes: LIVE_PAYLOAD_RAW_PREFIX_BYTES,
+        rawPrefixMinRemainingBytes: LIVE_PAYLOAD_RAW_MIN_REMAINING_BYTES,
+      });
+      holdStart = undefined;
+      return present(bytes);
+    },
+    commitReturned: () => {
+      undelivered = EMPTY;
+      undeliveredSince = undefined;
+    },
+    deadline,
+    retainedBytes: () => payload.retainedBytes() + undelivered.length,
   };
 };
 
 export const createBytesChannel = (
-  options: LiveChannelOptions,
+  options: LiveBytesChannelOptions,
   queue: DeliveredChunk[],
 ): Omit<LiveBytesChannel, "queue" | "shift"> => {
   if (options.raw === true) return createRawBytesChannel(options);
@@ -535,7 +601,12 @@ export const createBytesChannel = (
       payloadHoldStart = undefined;
       return EMPTY;
     },
-    expire,
+    expire: () => {
+      expire();
+      return EMPTY;
+    },
+    // Held bytes queue instead of returning; `shift` acknowledges them.
+    commitReturned: () => {},
     deadline: () => earliest(lineHold.deadline(), payloadDeadline()),
     retainedBytes: () =>
       payload.retainedBytes() +

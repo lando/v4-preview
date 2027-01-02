@@ -26,6 +26,10 @@ type Node = {
   terminal: RedactionMatch | undefined;
   substringBelow: boolean;
   wholeTokenBelow: boolean;
+  /** Shortest distance to a substring terminal at or below this node. */
+  substringRemaining: number;
+  /** Shortest distance to a whole-token terminal at or below this node. */
+  wholeTokenRemaining: number;
 };
 
 const makeNode = (): Node => ({
@@ -35,6 +39,8 @@ const makeNode = (): Node => ({
   terminal: undefined,
   substringBelow: false,
   wholeTokenBelow: false,
+  substringRemaining: Number.POSITIVE_INFINITY,
+  wholeTokenRemaining: Number.POSITIVE_INFINITY,
 });
 
 const childOf = (node: Node, unit: number): Node | undefined =>
@@ -77,6 +83,32 @@ export class LiteralMatcher {
         if (node !== this.#root) node.terminal = mode;
       }
     }
+    // Shortest-completion distances, for a caller deciding how much of a
+    // candidate value a held prefix would disclose. Iterative post-order:
+    // a value can be far longer than the call stack is deep.
+    const order: Node[] = [];
+    const stack: Node[] = [this.#root];
+    while (stack.length > 0) {
+      const node = stack.pop();
+      if (node === undefined) break;
+      order.push(node);
+      if (node.child !== undefined) stack.push(node.child);
+      if (node.children !== undefined) for (const child of node.children.values()) stack.push(child);
+    }
+    for (let index = order.length - 1; index >= 0; index -= 1) {
+      const node = order[index];
+      if (node === undefined) continue;
+      const consider = (child: Node): void => {
+        if (child.substringRemaining + 1 < node.substringRemaining)
+          node.substringRemaining = child.substringRemaining + 1;
+        if (child.wholeTokenRemaining + 1 < node.wholeTokenRemaining)
+          node.wholeTokenRemaining = child.wholeTokenRemaining + 1;
+      };
+      if (node.child !== undefined) consider(node.child);
+      if (node.children !== undefined) for (const child of node.children.values()) consider(child);
+      if (node.terminal === "substring") node.substringRemaining = 0;
+      if (node.terminal === "whole-token") node.wholeTokenRemaining = 0;
+    }
     // Native candidate search skips runs that cannot start any value, without
     // allocating or byte-counting no-match string input.
     const starts = this.empty ? [] : [this.#root.unit, ...(this.#root.children?.keys() ?? [])];
@@ -96,6 +128,27 @@ export class LiteralMatcher {
   /** Cheap pre-check so scans skip units that cannot begin any value. */
   canStart(unit: number | undefined): boolean {
     return unit !== undefined && childOf(this.#root, unit) !== undefined;
+  }
+
+  /**
+   * Fewest units still undisclosed if the input from `start` to its end is
+   * the beginning of a registered value: 0 when it already is one, and
+   * `undefined` when no value begins with it. Whole-token values count only
+   * when `leftBoundary` holds, matching {@link matchAt}.
+   */
+  shortestRemaining(input: string | Uint8Array, start: number, leftBoundary: boolean): number | undefined {
+    let node = this.#root;
+    for (let cursor = start; cursor < input.length; cursor += 1) {
+      const unit = typeof input === "string" ? input.charCodeAt(cursor) : input[cursor];
+      const next = unit === undefined ? undefined : childOf(node, unit);
+      if (next === undefined) return undefined;
+      node = next;
+    }
+    const remaining = Math.min(
+      node.substringRemaining,
+      leftBoundary ? node.wholeTokenRemaining : Number.POSITIVE_INFINITY,
+    );
+    return Number.isFinite(remaining) ? remaining : undefined;
   }
 
   matchAt(

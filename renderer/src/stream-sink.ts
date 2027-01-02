@@ -7,17 +7,22 @@
  * state across records ({@link createLiveChannel}) and holds an unresolved
  * construct only until the caller-owned clock reaches its deadline. At the
  * deadline the hold fails closed, so a quiet producer can never stall live
- * output indefinitely.
+ * output indefinitely. The exception is a raw text byte channel (interactive
+ * exec and tooling), whose held possible-value prefix expires under the
+ * bounded raw-prefix rule so a prompt waiting for input reads in full.
  *
  * Every state change and delivery runs under one semaphore, and one timer per
- * sink sleeps until the earliest held deadline. `finish` flushes all channels,
- * drains pending output, then interrupts the timer and closes its scope even
+ * sink sleeps until the earliest held or redelivery deadline. A refused
+ * write commits nothing: queued chunks stay at the queue head and raw
+ * returned bytes stay retained in their channel, so the retry tick
+ * presents each exactly once. `finish` flushes all channels, drains
+ * pending output, then interrupts the timer and closes its scope even
  * when a write fails.
  */
 
 import { LIVE_LINE_HOLD_MILLIS } from "@lando/redaction/line-stream";
 import { type LiveChannel, createLiveChannel } from "@lando/redaction/live-channel";
-import { makeLiveHoldTimer } from "@lando/redaction/live-hold-timer";
+import { makeLiveHoldClock, makeLiveHoldTimer } from "@lando/redaction/live-hold-timer";
 import { RedactionService } from "@lando/redaction/service";
 import {
   encodeStreamStderrFrame,
@@ -26,7 +31,7 @@ import {
 } from "@lando/sdk/command-result";
 import type { CommandResultFormat } from "@lando/sdk/schema";
 import { Renderer, StreamFrameSink, type StreamFrameSinkFrame } from "@lando/sdk/services";
-import { Clock, DateTime, Effect, type Fiber, Layer, Option, Scope, Semaphore } from "effect";
+import { DateTime, Effect, Exit, type Fiber, Layer, Option, Scope, Semaphore } from "effect";
 import { RendererHost } from "./host.ts";
 
 interface FramedMetadata {
@@ -86,17 +91,9 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (
   const channels = new Map<string, Channel>();
   const lock = Semaphore.makeUnsafe(1);
   const timerScope = yield* Scope.make("sequential");
-  // Captured lazily so a TestClock provided at run time drives both the hold
-  // deadlines and the timer sleep.
-  let clock: { readonly currentTimeMillisUnsafe: () => number } | undefined;
-  let nowMs = 0;
+  const { refreshNow, now, timeBound: boundFor } = makeLiveHoldClock();
+  const timeBound = boundFor(LIVE_LINE_HOLD_MILLIS);
   let finished = false;
-
-  const refreshNow = Effect.gen(function* () {
-    if (clock === undefined) clock = yield* Clock.clockWith(Effect.succeed);
-    nowMs = clock.currentTimeMillisUnsafe();
-  });
-  const timeBound = { maxHeldMillis: LIVE_LINE_HOLD_MILLIS, now: () => nowMs };
 
   const metadataFor = (frame: StreamFrameSinkFrame): FramedMetadata => ({
     _tag: frame._tag,
@@ -118,7 +115,7 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (
     } else if (format === "json") {
       live = createLiveChannel({ kind: "bytes", redactor: bodyRedactor, ...common });
     } else {
-      // Interactive text output stays a raw value-only passthrough.
+      // Interactive text output is a raw value-only channel with a bounded hold.
       live = createLiveChannel({ kind: "bytes", redactor: bodyRedactor, raw: true, ...common });
     }
     return { provenance, frame: metadataFor(frame), live };
@@ -143,38 +140,72 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (
         ? renderer.output.stderr(bytes)
         : renderer.output.stdout(bytes);
 
-  const drain = Effect.fnUntraced(function* (channel: Channel) {
-    while (channel.live.queue.length > 0) {
-      const delivered = channel.live.queue[0];
-      if (delivered === undefined) return;
-      if (format === "json") {
-        yield* renderer.output.stdout(`${yield* encodeFrame(channel, delivered.chunk)}\n`);
-      } else {
-        // Record chunks carry their own terminator; the labeled line gets it back.
-        const line = delivered.chunk.endsWith("\n") ? delivered.chunk.slice(0, -1) : delivered.chunk;
-        const output = channel.frame._tag === "stderr" ? renderer.output.stderr : renderer.output.stdout;
-        yield* output(`${labeledOutputLine(channel.frame, line, delivered.timestamp)}\n`);
+  // Write bytes a channel returned and commit them only after the write
+  // succeeds. A refused write leaves them retained in the channel, whose
+  // deadline then drives the retry tick that re-presents them.
+  const writeReturned = (channel: Channel, bytes: Uint8Array) =>
+    writeRaw(channel, bytes).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          if (channel.live.kind === "bytes") channel.live.commitReturned();
+        }),
+      ),
+    );
+
+  // When queued chunks a write refused may be drained again. A channel
+  // whose hold already committed reports no deadline of its own, so
+  // without this the timer would never retry the queue head.
+  let queueRetryAt: number | undefined;
+  const drain = (channel: Channel): Effect.Effect<void> =>
+    Effect.gen(function* () {
+      while (channel.live.queue.length > 0) {
+        const delivered = channel.live.queue[0];
+        if (delivered === undefined) return;
+        if (format === "json") {
+          yield* renderer.output.stdout(`${yield* encodeFrame(channel, delivered.chunk)}\n`);
+        } else {
+          // Record chunks carry their own terminator; the labeled line gets it back.
+          const line = delivered.chunk.endsWith("\n") ? delivered.chunk.slice(0, -1) : delivered.chunk;
+          const output = channel.frame._tag === "stderr" ? renderer.output.stderr : renderer.output.stdout;
+          yield* output(`${labeledOutputLine(channel.frame, line, delivered.timestamp)}\n`);
+        }
+        channel.live.shift();
       }
-      channel.live.shift();
-    }
-  });
+    }).pipe(
+      Effect.onExit((exit) =>
+        Effect.sync(() => {
+          if (Exit.isFailure(exit) && channel.live.queue.length > 0) {
+            queueRetryAt = now() + LIVE_LINE_HOLD_MILLIS;
+          }
+        }),
+      ),
+    );
 
   /** End one channel (kind change or finish): release holds, write, drain. */
   const endChannel = Effect.fnUntraced(function* (channel: Channel) {
-    yield* writeRaw(channel, channel.live.end());
+    yield* writeReturned(channel, channel.live.end());
     yield* drain(channel);
   });
 
   const earliestDeadline = (): number | undefined => {
     let deadline: number | undefined;
-    for (const channel of channels.values()) deadline = earliest(deadline, channel.live.deadline());
+    let queuePending = false;
+    for (const channel of channels.values()) {
+      deadline = earliest(deadline, channel.live.deadline());
+      if (channel.live.queue.length > 0) queuePending = true;
+    }
+    if (queuePending) deadline = earliest(deadline, queueRetryAt ?? now());
     return deadline;
   };
 
   const expireDue = Effect.gen(function* () {
     for (const channel of channels.values()) {
       const deadline = channel.live.deadline();
-      if (deadline !== undefined && nowMs >= deadline) channel.live.expire();
+      if (deadline !== undefined && now() >= deadline) {
+        // A raw channel returns its expired bytes; a held channel queues.
+        if (channel.live.kind === "bytes") yield* writeReturned(channel, channel.live.expire());
+        else channel.live.expire();
+      }
       yield* drain(channel);
     }
   });
@@ -184,7 +215,7 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (
     lock: { withPermits: (permits) => (body) => deliver(lock.withPermits(permits)(body)) },
     scope: timerScope,
     refreshNow,
-    now: () => nowMs,
+    now,
     deadline: earliestDeadline,
     expire: expireDue,
     isFinished: () => finished,
@@ -200,11 +231,20 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (
   const serialized = <A, E, R>(body: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
     const state: { stale: Fiber.Fiber<void> | undefined } = { stale: undefined };
     const effect = lock.withPermits(1)(
-      Effect.gen(function* () {
-        const value = yield* body;
-        state.stale = yield* delay.schedule();
-        return value;
-      }),
+      body.pipe(
+        // A throwing delivery still arms the timer for the hold it left.
+        Effect.ensuring(
+          Effect.suspend(() =>
+            delay.schedule().pipe(
+              Effect.tap((stale) =>
+                Effect.sync(() => {
+                  state.stale = stale;
+                }),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
     return effect.pipe(Effect.ensuring(Effect.suspend(() => delay.interrupt(state.stale))));
   };
@@ -230,7 +270,7 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (
     }
     if (channel.live.kind !== "bytes") return;
     const bytes = typeof frame.chunk === "string" ? encoder.encode(frame.chunk) : frame.chunk;
-    yield* writeRaw(channel, channel.live.feed(bytes));
+    yield* writeReturned(channel, channel.live.feed(bytes));
     yield* drain(channel);
   });
 
@@ -286,7 +326,21 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (
               const channel = channels.get(channelKey("run", { _tag }));
               if (channel?.live.kind !== "bytes") return;
               yield* refreshNow;
-              yield* writeRaw(channel, channel.live.barrier());
+              yield* writeReturned(channel, channel.live.barrier());
+              yield* drain(channel);
+            }),
+          ),
+        // Re-present whatever a refused write left retained or queued,
+        // without feeding the same bytes through the channel again.
+        retry: (_tag: FramedMetadata["_tag"]) =>
+          serialized(
+            Effect.gen(function* () {
+              const channel = channels.get(channelKey("run", { _tag }));
+              if (channel === undefined) return;
+              yield* refreshNow;
+              if (channel.live.kind === "bytes") {
+                yield* writeReturned(channel, channel.live.expire());
+              }
               yield* drain(channel);
             }),
           ),

@@ -12,6 +12,7 @@ import {
 } from "@lando/engine/services/execution-identity";
 import { requireUnmanagedShell } from "@lando/engine/services/shell-runner";
 import { RedactionService, createPayloadValues } from "@lando/redaction/service";
+import { createTimedPayload } from "@lando/redaction/timed-payload";
 import { isStdioRendererIO } from "@lando/renderer/io";
 import { emitOptionalStderr, emitOptionalStdout } from "@lando/renderer/output";
 import type { AppPlanResolutionError } from "@lando/sdk/app";
@@ -25,7 +26,6 @@ import {
   type ToolingExecError,
 } from "@lando/sdk/errors";
 import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
-import { createPayloadRedactor } from "@lando/sdk/secrets";
 import {
   AppPlanner,
   type CommandSpec,
@@ -35,6 +35,7 @@ import {
   LandofileService,
   PathsService,
   type ProviderError,
+  Renderer,
   RuntimeProviderRegistry,
   SecretStore,
   ShellRunner,
@@ -48,7 +49,7 @@ import {
  * (bash when present, otherwise sh). Host mode uses `ShellRunner` for an
  * interactive Bun Shell line REPL.
  */
-import { DateTime, Effect, Option, Queue, Schema, Stream } from "effect";
+import { DateTime, Effect, Option, Queue, Schema, Semaphore, Stream } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { serviceLoginShellCommand, withSessionNoHistoryEnv } from "../service-login-shell";
 import { cancellableTerminalStdin } from "./terminal-stdin";
@@ -280,7 +281,69 @@ export const shellApp = Effect.fn("ShellApp.shell")(function* (
     const values = Option.isSome(redaction)
       ? yield* redaction.value.payloadValues()
       : createPayloadValues([]);
-    const payloads = { stdout: createPayloadRedactor(values), stderr: createPayloadRedactor(values) };
+    // Per-fd timed payload streams, as the host shell uses: a prompt tail
+    // held as a possible value prefix expires after the live hold instead
+    // of waiting for the next output. Expiry delivery serializes with the
+    // drain writes on one semaphore, so expired bytes never overtake or
+    // interleave with admitted output.
+    const renderer = yield* Effect.serviceOption(Renderer);
+    const writeChunk = (fd: "stdout" | "stderr", bytes: Uint8Array): Effect.Effect<void> =>
+      options.io !== undefined
+        ? fd === "stdout"
+          ? writeStdout(options.io, bytes)
+          : writeStderr(options.io, bytes)
+        : Option.isSome(renderer)
+          ? renderer.value.output[fd](bytes)
+          : Effect.void;
+    const outputLock = Semaphore.makeUnsafe(1);
+    const pending: Array<{ readonly fd: "stdout" | "stderr"; readonly bytes: Uint8Array }> = [];
+    const drainPending: Effect.Effect<void> = Effect.suspend(() => {
+      const next = pending[0];
+      if (next === undefined) return Effect.void;
+      return writeChunk(next.fd, next.bytes).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            pending.shift();
+          }),
+        ),
+        Effect.andThen(drainPending),
+      );
+    });
+    const makePayload = () => {
+      // `emit` only queues bytes; the real write is the drain after the
+      // tick. A refused drain is invisible to the timed payload, so
+      // report it: the payload rearms a tick whose drain retries the
+      // queued tail instead of leaving it off-screen while the shell
+      // waits for input. The pending queue is shared, so either
+      // payload's retry tick drains whichever fd was refused.
+      let payload: ReturnType<typeof createTimedPayload<"stdout" | "stderr">> | undefined;
+      const scheduleExpiry = (delayMillis: number, callback: () => void): (() => void) => {
+        const timer = setTimeout(() => {
+          Effect.runPromise(
+            outputLock.withPermits(1)(
+              Effect.suspend(() => {
+                callback();
+                return drainPending;
+              }),
+            ),
+          ).then(
+            () => undefined,
+            () => payload?.deliveryFailed(),
+          );
+        }, delayMillis);
+        timer.unref?.();
+        return () => clearTimeout(timer);
+      };
+      payload = createTimedPayload<"stdout" | "stderr">({
+        getValues: values,
+        emit: (source, bytes) => {
+          pending.push({ fd: source, bytes });
+        },
+        scheduleExpiry,
+      });
+      return payload;
+    };
+    const payloads = { stdout: makePayload(), stderr: makePayload() };
     const target: ExecTarget = {
       app: plan.id,
       service: service.name,
@@ -313,18 +376,24 @@ export const shellApp = Effect.fn("ShellApp.shell")(function* (
       io,
       drainExecStream(
         provider.execStream(target, spec),
-        (chunk) => {
-          const bytes = payloads[chunk.kind].write(chunk.chunk);
-          return chunk.kind === "stdout" ? writeStdout(options.io, bytes) : writeStderr(options.io, bytes);
-        },
+        (chunk) =>
+          outputLock.withPermits(1)(
+            Effect.suspend(() => {
+              payloads[chunk.kind].write(chunk.kind, chunk.chunk);
+              return drainPending;
+            }),
+          ),
         { signal: options.signal, failure: () => execExitUnobserved(provider.id, service.name) },
       ).pipe(
         Effect.ensuring(
           Effect.suspend(() =>
-            Effect.all([
-              writeStdout(options.io, payloads.stdout.flush()),
-              writeStderr(options.io, payloads.stderr.flush()),
-            ]),
+            outputLock.withPermits(1)(
+              Effect.suspend(() => {
+                payloads.stdout.flush();
+                payloads.stderr.flush();
+                return drainPending;
+              }),
+            ),
           ),
         ),
         Effect.scoped,

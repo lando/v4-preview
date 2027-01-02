@@ -849,7 +849,12 @@ Lando collects masked payload and documents into the envelope's
 select that field. With `streamingMode: "live"`, JSON and NDJSON instead send
 `stdout` and `stderr` frames before the `result` frame. Messages stay on stderr.
 Don't depend on a document appearing between two payload chunks or frames:
-Lando can hold payload while checking for a secret split across writes.
+Lando can hold payload while checking for a secret split across writes. On a
+terminal that hold lasts at most half a second: a trailing fragment of at most
+four bytes that could start a registered secret then prints as written, so a
+prompt your command printed stays readable, while a longer fragment prints as
+`[redacted]`. Machine formats never expire a hold into the result, so envelope
+and frame output stays exact apart from masking.
 
 ### Stream a process's output while it runs
 

@@ -8,9 +8,35 @@
  * The fiber sleeps on Effect's `Clock` (so `TestClock` drives it), wakes under
  * the same semaphore, and asks the sink to expire due holds. Callers interrupt
  * a superseded fiber only after releasing the semaphore, and `close` owns the
- * timer scope so no fiber survives `finish`.
+ * timer scope so no fiber survives `finish`. A failed expiry tick does not
+ * leave the hold timerless or spin on its past deadline: the timer retries
+ * after one retry window.
  */
-import { Duration, Effect, Exit, Fiber, Scope } from "effect";
+import { Cause, Clock, Duration, Effect, Exit, Fiber, Scope } from "effect";
+import type { LineStreamTimeBound } from "./line-hold.ts";
+
+/**
+ * The caller-owned clock snapshot every live sink shares: captured lazily
+ * so a `TestClock` provided at run time drives both the hold deadlines
+ * and the timer sleep. Callers refresh it under their semaphore before
+ * touching channel state; `now` and `timeBound` read the snapshot.
+ */
+export const makeLiveHoldClock = (): {
+  readonly refreshNow: Effect.Effect<void>;
+  readonly now: () => number;
+  readonly timeBound: (maxHeldMillis: number) => LineStreamTimeBound;
+} => {
+  let clock: { readonly currentTimeMillisUnsafe: () => number } | undefined;
+  let nowMs = 0;
+  return {
+    refreshNow: Effect.gen(function* () {
+      if (clock === undefined) clock = yield* Clock.clockWith(Effect.succeed);
+      nowMs = clock.currentTimeMillisUnsafe();
+    }),
+    now: () => nowMs,
+    timeBound: (maxHeldMillis) => ({ maxHeldMillis, now: () => nowMs }),
+  };
+};
 
 interface LiveHoldTimer {
   /** Call under the sink semaphore; returns a superseded timer to interrupt after release. */
@@ -32,17 +58,32 @@ interface LiveHoldTimerOptions {
   /** Runs under the semaphore with the clock refreshed. */
   readonly expire: Effect.Effect<void>;
   readonly isFinished: () => boolean;
+  /** Wait before retrying a failed expiry tick. Defaults to 500 ms. */
+  readonly retryDelayMillis?: number;
 }
 
 export const makeLiveHoldTimer = (options: LiveHoldTimerOptions): LiveHoldTimer => {
   let timer: { readonly deadline: number; readonly fiber: Fiber.Fiber<void> } | undefined;
   let closed = false;
+  // After a failed tick, the earliest the same past deadline may retry.
+  let retryAt: number | undefined;
+
+  const effectiveDeadline = (): number | undefined => {
+    const deadline = options.deadline();
+    if (deadline === undefined) {
+      retryAt = undefined;
+      return undefined;
+    }
+    if (retryAt !== undefined && deadline <= retryAt) return retryAt;
+    retryAt = undefined;
+    return deadline;
+  };
 
   const interrupt = (fiber: Fiber.Fiber<void> | undefined) =>
     fiber === undefined ? Effect.void : Fiber.interrupt(fiber).pipe(Effect.asVoid);
 
   const schedule: () => Effect.Effect<Fiber.Fiber<void> | undefined> = Effect.fnUntraced(function* () {
-    const deadline = options.deadline();
+    const deadline = effectiveDeadline();
     if (closed || options.isFinished() || deadline === undefined) {
       const stale = timer?.fiber;
       timer = undefined;
@@ -69,7 +110,12 @@ export const makeLiveHoldTimer = (options: LiveHoldTimerOptions): LiveHoldTimer 
         timer = undefined;
         if (options.isFinished()) return;
         yield* options.refreshNow;
-        yield* options.expire;
+        const exit = yield* Effect.exit(options.expire);
+        if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return yield* exit;
+        if (Exit.isFailure(exit)) {
+          yield* options.refreshNow;
+          retryAt = options.now() + (options.retryDelayMillis ?? 500);
+        }
         stale = yield* schedule();
       }),
     );
