@@ -93,3 +93,32 @@ test("rejects invalid encoding, short stop tokens and oversized input frames", (
     expect(parser.events).toEqual([]);
   }
 });
+
+test.each([
+  ["line", "The legacy marker is ##["],
+  ["warning", "::warning::The legacy marker is ##["],
+] as const)("escapes literal legacy marker text in a %s without closing the stream", (kind, input) => {
+  const parser = fixture();
+  parser.writeText("stdout", input);
+  parser.writeText("stdout", "\n::notice::continued\n");
+  expect(parser.events).toEqual([
+    { stream: "stdout", kind, text: "The legacy marker is %23%23[" },
+    { stream: "stdout", kind: "notice", text: "continued" },
+  ]);
+});
+
+test("redacts and escapes legacy examples inside modern annotations", () => {
+  const parser = fixture();
+  parser.writeText("stderr", "::add-mask::synthetic-value\n::notice::example ##[warning]synthetic-value\n");
+  expect(parser.events).toHaveLength(1);
+  expect(parser.events[0]?.text).toContain("example %23%23[warning]");
+  expect(parser.events[0]?.text).not.toContain("synthetic-value");
+});
+
+test("refuses legacy controls even after a log prefix", () => {
+  for (const line of ["  ##[unknown]data", "log ##[AdD-MaSk]data", "log ##[set-env name=X]data"]) {
+    const parser = fixture();
+    expect(Exit.isFailure(Effect.runSyncExit(parser.write("stdout", encode(`${line}\n`))))).toBe(true);
+    expect(parser.events).toEqual([]);
+  }
+});

@@ -54,10 +54,6 @@ export const makeWorkflowCommands = (controls: Controls): WorkflowCommands => {
     if (/[\r\0]/u.test(text)) return yield* protocolError("invalid-command");
     const control = text.trimStart();
     let kind: Observation["kind"] = "line";
-    if (control.includes("##[")) {
-      if (stopped !== undefined) return;
-      return yield* protocolError("invalid-command");
-    }
     if (control.startsWith("::")) {
       if (!terminated) return yield* protocolError("invalid-command");
       if (stopped !== undefined) {
@@ -86,6 +82,13 @@ export const makeWorkflowCommands = (controls: Controls): WorkflowCommands => {
       if (!display) return yield* protocolError("invalid-command");
       kind = display;
       text = data;
+    } else {
+      // The runner tries modern commands first, then scans for legacy controls after log prefixes.
+      // Keep rejecting leading controls even when malformed. A bare marker in prose is display text.
+      const legacy = control.indexOf("##[");
+      if (legacy >= 0 && stopped !== undefined) return;
+      if (legacy === 0 || (legacy > 0 && control.includes("]", legacy + 3)))
+        return yield* protocolError("invalid-command");
     }
     if (++observations > 4096) return yield* protocolError("limit");
     const redactor = yield* controls.forProfile("secrets");
