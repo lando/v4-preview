@@ -32,6 +32,7 @@ import { routerEnabledFrom } from "../config/router-config.ts";
 import { hostProviderIdFrom } from "../providers/host-provider.ts";
 import { resolveForkSecretInputs } from "../scratch-app/fork-inputs.ts";
 import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
+import type { WorkspaceRestrictions } from "../workspaces/root-record.ts";
 import { resolveUserAppDefaults } from "./app-defaults.ts";
 import {
   dormantEventCandidates,
@@ -85,6 +86,8 @@ export interface KnownEventSetInput<P extends ProviderPlacement | undefined, E> 
   readonly placement: (provider: ProviderId) => Effect.Effect<P, E>;
   readonly file?: string;
   readonly appRoot?: AbsolutePath;
+  /** Set when Lando's own record says that the folder is a workspace. */
+  readonly workspace?: WorkspaceRestrictions;
   /** Isolated load failures to keep unavailable during lint resolution. */
   readonly unavailableSites?: readonly PlanningUnavailableSite[];
 }
@@ -142,12 +145,13 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
   const { appSlug, defaultDomain, deferredSites } = materialized;
   const nativeSlug = landoNativeAppSlug({ slug: appSlug, identity: input.identity });
   landofile = materialized.landofile;
-  // A managed override that names a workspace opts the app out of host-proxy before any service
-  // feature is declared, so validation and endpoint projection read the same feature set.
+  // A workspace gets no host-proxy. Its containers can rewrite the managed override that names it, so
+  // Lando's record decides as well. Decided before any service feature is declared, so validation and
+  // endpoint projection read the same feature set.
   const { isolation, issues: isolationIssues } = decodeWorktreeIsolation(
     input.kind === undefined || input.kind === "user" ? landofile[WORKTREE_ISOLATION_KEY] : undefined,
   );
-  const includeHostProxy = isolation?.workspace === undefined;
+  const includeHostProxy = input.workspace === undefined && isolation?.workspace === undefined;
   const appDefaults = resolveUserAppDefaults(appName, appRoot, pathsService, globalConfig);
   const hostProvider = yield* hostProviderIdFrom(globalConfig?.defaultProvider);
   const provider = landofile.provider ?? hostProvider;
@@ -333,6 +337,8 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
     manifests,
     routes,
     isolation,
+    includeHostProxy,
+    workspace: input.workspace,
     canonicalFile: input.file,
     toolingResolution: resolveEffectiveTooling({
       landofile,

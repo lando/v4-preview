@@ -61,11 +61,6 @@ const refusalTexts = {
     message: "The workspace's Landofile gives the app another name.",
     remediation: `In the workspace folder, undo any change to \`name\` in .lando.local.yml and remove \`name\` from .lando.user.yml or .lando.user.ts, then run \`lando workspace:start ${f.workspaceName}\` again.`,
   }),
-  hostProxy: (f: LocalFixture) => ({
-    message:
-      "The workspace's containers would get access to lando on the host, which a workspace does not allow.",
-    remediation: `Undo the change to .lando.local.yml in the workspace folder, then run \`lando workspace:start ${f.workspaceName}\` again.`,
-  }),
 };
 
 const planRefusals = [
@@ -81,14 +76,6 @@ const planRefusals = [
   ],
   ["another app name", (f: LocalFixture) => f.setWorkspacePlan({ name: "wrong-name" }), refusalTexts.name],
   [
-    "host-proxy services",
-    (f: LocalFixture) => {
-      const service = f.hostProxyService();
-      f.setWorkspacePlan({ services: { [service.name]: service } });
-    },
-    refusalTexts.hostProxy,
-  ],
-  [
     "a wrong marker and another name",
     (f: LocalFixture) => {
       f.setWorkspacePlan({
@@ -97,17 +84,6 @@ const planRefusals = [
       });
     },
     refusalTexts.marker,
-  ],
-  [
-    "another name and host-proxy services",
-    (f: LocalFixture) => {
-      const service = f.hostProxyService();
-      f.setWorkspacePlan({
-        name: "wrong-name",
-        services: { [service.name]: service },
-      });
-    },
-    refusalTexts.name,
   ],
 ] as const;
 
@@ -118,10 +94,9 @@ test("activates the checked-out workspace through the reused worktree start", ()
     const completed = await Effect.runPromise(activating(fixture, started.activateCommand, calls));
     if (completed.step !== "activate") throw new Error("Expected activation.");
     expect(completed.activation).toEqual({
-      enforcement: "advisory",
-      enforcementReason: "provider-unsupported",
       trust: "none-required",
       services: ["web"],
+      limits: { provider: "test", applied: true },
     });
     expect(calls).toHaveLength(1);
     expect(calls[0]?.target.plan.name).toBe(fixture.expectedWorkspaceName);

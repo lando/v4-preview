@@ -1,6 +1,7 @@
 import { basename, dirname, join, resolve } from "node:path";
 import { gitLocalIgnored, requireWorktreeDestinationPath } from "@lando/git/worktrees";
 import { findAppRoot } from "@lando/landofile/discovery";
+import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { isPathWithin } from "@lando/paths";
 import { AppWorktreeError } from "@lando/sdk/errors";
 import {
@@ -15,7 +16,9 @@ import { resolveDesiredAppTargetReadOnly } from "../landofile/app-resolution.ts"
 import { readAppDataIdentity } from "../planner/data-identity.ts";
 import { worktreeIsolation } from "../planner/worktree-isolation.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { workspaceAround } from "../workspaces/root-record.ts";
 import { withAppMutationLock } from "./app-mutation-lock.ts";
+import { canonicalAppRoot } from "./app-root-identity.ts";
 import { withCheckpointParticipant } from "./checkpoint-stores.ts";
 import { observeHostInventory } from "./host-inventory.ts";
 import { withRecoveryEvents } from "./recovery-events.ts";
@@ -75,8 +78,22 @@ const warnUnignoredLocal = Effect.fnUntraced(function* (path: AbsolutePath) {
   ]);
 });
 
+/** A worktree of a workspace would be an ordinary folder: no record names it, so nothing holds it back. */
+const refuseInWorkspace = Effect.fnUntraced(function* (slug: string) {
+  const cwd = yield* canonicalAppRoot(yield* discoveryCwd());
+  const workspace = yield* workspaceAround(cwd);
+  if (workspace === undefined) return;
+  return yield* new AppWorktreeError({
+    reason: "in-workspace",
+    path: workspace.checkout.root,
+    message: `This folder is in workspace ${workspace.name} of ${workspace.repository.root}. A worktree made here would be an ordinary project, without the workspace's restrictions.`,
+    remediation: `In ${workspace.repository.root}, run \`lando workspace:create ${slug}\`.`,
+  });
+});
+
 export const createAppWorktree = Effect.fn("AppWorktree.create")(function* (input: CreateWorktreeOptions) {
   const slug = yield* worktreeSlug(input);
+  yield* refuseInWorkspace(slug);
   const repository = yield* readWorktreeRepository();
   const seeding = input.seedData === true || input.fromCheckpoint !== undefined;
   return yield* withWorktreeRepository(repository, (current) =>

@@ -68,6 +68,7 @@ type LandofileRootLoadError = Effect.Error<ReturnType<typeof loadLandofileLayers
 
 // Given: independent member lists for the intended operation contracts.
 type ExpectedLoadGlobalPlanError =
+  | StateStoreError
   | import("@lando/sdk/errors").AppDataIdentityError
   | GlobalServiceCollisionError
   | PluginManifestError
@@ -91,6 +92,7 @@ type ExpectedLoadGlobalPlanError =
   | ProviderUnavailableError;
 
 type LegacyPlanAppChannel =
+  | StateStoreError
   | HostApprovalRequiredError
   | import("@lando/sdk/errors").AppDataIdentityError
   | HealthcheckTargetUnsupportedError

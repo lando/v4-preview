@@ -45,6 +45,7 @@ import { activeRemovalId } from "./selectors.ts";
 import { type TargetState, openWorkspaceTarget } from "./state.ts";
 import { makeWorkspaceTarget } from "./target.ts";
 
+export { effectiveLimits } from "./capacity.ts";
 export { type WorkspaceListResult, WorkspaceListResultSchema } from "./client-list.ts";
 export {
   type WorkspaceBudgetOptions,

@@ -13,6 +13,7 @@ import type { TargetBucket } from "./journal.ts";
 import { failureError, info, nextActions, recoveryAccess, recoveryActions } from "./receipts.ts";
 import { guardRemovalAuthority } from "./removal-authority.ts";
 import { allowedScope, currentRequestIn, offerIn, requestIn, sameScope, workspaceIn } from "./selectors.ts";
+import { withObservedLimits } from "./settlement.ts";
 import type { TargetState, TargetWorkspace } from "./state.ts";
 import type { TargetLocks } from "./target-locks.ts";
 import { settledOutcome } from "./target-request-schema.ts";
@@ -107,7 +108,8 @@ const observe = (
             : item.state;
       const dead = yield* deadOwner(context, state, item);
       const shown = dead ? "partial" : seen;
-      const recorded = info(item, { now, fresh: runtime !== "unknown" });
+      const current = observation?._tag === "Success" ? withObservedLimits(item, observation.success) : item;
+      const recorded = info(current, { now, fresh: runtime !== "unknown" });
       const { reason: _reason, ...withoutReason } = recorded;
       return {
         info: {

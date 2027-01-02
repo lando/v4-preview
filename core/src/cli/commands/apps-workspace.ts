@@ -1,6 +1,6 @@
-import type { WorkspaceListResult } from "@lando/engine/workspaces/local";
+import { type WorkspaceListResult, effectiveLimits } from "@lando/engine/workspaces/local";
 import { shellArg } from "@lando/paths/shell-quote";
-import type { WorkspaceAction, WorkspaceInfo, WorkspaceStatus } from "@lando/sdk/schema";
+import type { WorkspaceAction, WorkspaceClaim, WorkspaceInfo, WorkspaceStatus } from "@lando/sdk/schema";
 import {
   type UiBlock,
   type UiDocument,
@@ -13,7 +13,7 @@ import {
   uiText,
 } from "@lando/sdk/ui";
 import { DateTime } from "effect";
-import { formatWorkspaceResources } from "./apps-workspace-budget";
+import { formatWorkspaceBytes, formatWorkspaceCpus } from "./apps-workspace-budget";
 
 const LIST_COLUMNS = ["NAME", "STATE", "BRANCH", "COMMIT", "CHECKED"] as const;
 
@@ -97,21 +97,36 @@ export const renderPlainWorkspaceListResult = (result: WorkspaceListResult, note
     .filter((line): line is string => line !== undefined)
     .join("\n");
 
+const limitsText = (claim: WorkspaceClaim): string | undefined => {
+  const { cpus, memoryBytes } = effectiveLimits(claim) ?? {};
+  if (cpus === undefined && memoryBytes === undefined) return undefined;
+  if (claim.enforcement === "advisory")
+    return claim.provider === undefined
+      ? "Not applied. The provider can't limit this app's containers."
+      : `Not applied. The ${claim.provider} provider can't limit this app's containers.`;
+  const limits = [
+    ...(cpus === undefined ? [] : [formatWorkspaceCpus(cpus)]),
+    ...(memoryBytes === undefined
+      ? []
+      : [`${formatWorkspaceBytes(memoryBytes)}${cpus === undefined ? " of memory" : ""}`]),
+  ];
+  const text = `${limits.join(" and ")} for each container`;
+  return claim.enforcement === "pending" ? `${text}, once the app starts` : text;
+};
+
 type StatusRow = { readonly label: string; readonly value: string; readonly tone?: UiTone };
 
-const claimText = (claim: NonNullable<WorkspaceInfo["claim"]>): string => {
-  const base = formatWorkspaceResources(claim);
-  switch (claim.enforcement) {
-    case "per-container":
-      return `${base} (per-container limits)`;
-    case "pending":
-      return `${base} (pending)`;
-    case "advisory":
-      return claim.enforcementReason === "provider-unsupported"
-        ? `${base} (advisory; provider does not enforce container limits)`
-        : `${base} (advisory)`;
-  }
+export const claimLimitRows = (claim: WorkspaceClaim): readonly StatusRow[] => {
+  const value = limitsText(claim);
+  return value === undefined ? [] : [{ label: "Limits", value }];
 };
+
+export const budgetShareText = ({ cpus, memoryBytes }: WorkspaceClaim): string =>
+  `${formatWorkspaceCpus(cpus)} and ${formatWorkspaceBytes(memoryBytes)} of the workspace budget`;
+
+/** What a workspace's containers are limited to, and what it takes from the budget, which limits nothing. */
+export const claimRows = (claim: WorkspaceClaim | undefined): readonly StatusRow[] =>
+  claim === undefined ? [] : [...claimLimitRows(claim), { label: "Reserved", value: budgetShareText(claim) }];
 
 const statusRows = (status: WorkspaceStatus): readonly StatusRow[] => {
   const workspace = status.workspace;
@@ -136,7 +151,7 @@ const statusRows = (status: WorkspaceStatus): readonly StatusRow[] => {
     ...(workspace.services === undefined || workspace.services.length === 0
       ? []
       : [{ label: "Services", value: workspace.services.join(", ") }]),
-    ...(workspace.claim === undefined ? [] : [{ label: "Resources", value: claimText(workspace.claim) }]),
+    ...claimRows(workspace.claim),
     ...(workspace.expiresAt === undefined
       ? []
       : [

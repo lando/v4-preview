@@ -204,15 +204,6 @@ test.each([
     ".lando.user.yml",
   ],
   [
-    "planned host-proxy",
-    (f: LocalFixture) => {
-      const service = f.hostProxyService();
-      f.setWorkspacePlan({ services: { [service.name]: service } });
-    },
-    "would get access to lando on the host",
-    "Undo the change to .lando.local.yml",
-  ],
-  [
     "applied host-proxy",
     (f: LocalFixture) => {
       const service = f.hostProxyService();
@@ -222,11 +213,11 @@ test.each([
     "lando workspace:stop",
   ],
   [
-    "host-proxy both applied and planned by an edited override",
+    "applied host-proxy and an edited override",
     (f: LocalFixture) => {
       const service = f.hostProxyService();
       f.setAppliedPlan({ services: { [service.name]: service } });
-      f.setWorkspacePlan({ services: { [service.name]: service }, extensions: {} });
+      f.setWorkspacePlan({ extensions: {} });
     },
     "have access to lando on the host",
     "lando workspace:stop",
@@ -574,17 +565,15 @@ test("a planted .lando/plugins during activation records source/app-plugins", ()
     expect(raw).not.toContain("provider-failed");
   }));
 
-test("a host-proxy refusal in activate shows LandoCommandError and records start/start-failed", () =>
+test("a refused plan in activate shows LandoCommandError and records start/start-failed", () =>
   withLocalFixture({}, async (fixture) => {
-    const service = fixture.hostProxyService();
-    fixture.setWorkspacePlan({ services: { [service.name]: service } });
+    fixture.setWorkspacePlan({ name: "wrong-name" });
     const result = await Effect.runPromise(Effect.exit(fixture.run(fixture.create())));
-    if (Exit.isSuccess(result)) throw new Error("Expected activation to fail host-proxy.");
+    if (Exit.isSuccess(result)) throw new Error("Expected activation to refuse the plan.");
     const outcome = failureOutcomeFromCause(result.cause);
     expect(outcome.error).toMatchObject({
       _tag: "LandoCommandError",
-      message:
-        "The workspace's containers would get access to lando on the host, which a workspace does not allow.",
+      message: "The workspace's Landofile gives the app another name.",
     });
     expect(outcome.workspaceReceipt).toMatchObject({
       delivery: "settled",

@@ -1,7 +1,7 @@
 import { unscopedFailureReason } from "@lando/sdk/command-result";
 import type { WorkspaceClaim } from "@lando/sdk/schema";
 import { Cause, Effect } from "effect";
-import type { Headroom, WorkspaceTargetCapabilities } from "./capabilities.ts";
+import type { Headroom, LimitEvidence, WorkspaceTargetCapabilities } from "./capabilities.ts";
 import type { WorkspaceIntent } from "./intent.ts";
 import type { TargetFailure, TargetState, TargetWorkspace, WorkspaceResources } from "./state.ts";
 
@@ -116,18 +116,60 @@ export const sampleForAdmission = (
   );
 };
 
+/** What limits each container, or would if the provider could. An earlier version made the whole reservation the limit. */
+export const effectiveLimits = ({
+  cpus,
+  memoryBytes,
+  limits,
+  enforcement,
+}: WorkspaceClaim): WorkspaceClaim["limits"] =>
+  limits ?? (enforcement === "per-container" ? { cpus, memoryBytes } : undefined);
+
+/** Only what the person asked for is a limit. A default claim is an estimate for the budget. */
+export const requestedLimits = ({
+  cpus,
+  memoryBytes,
+}: Pick<Extract<WorkspaceIntent, { method: "create" }>, "cpus" | "memoryBytes">): WorkspaceClaim["limits"] =>
+  cpus === undefined && memoryBytes === undefined
+    ? undefined
+    : {
+        ...(cpus === undefined ? {} : { cpus }),
+        ...(memoryBytes === undefined ? {} : { memoryBytes }),
+      };
+
 export const requestedClaim = (
   state: TargetState,
   intent: WorkspaceIntent,
   sample: Headroom,
-): WorkspaceClaim | undefined => {
+): Extract<WorkspaceClaim, { readonly enforcement: "pending" }> | undefined => {
   if (intent.method !== "create") return undefined;
   const budget = budgetFor(state, sample);
-  return budget === undefined
-    ? undefined
+  if (budget === undefined) return undefined;
+  const limits = requestedLimits(intent);
+  return {
+    cpus: intent.cpus ?? Math.min(2, budget.cpus),
+    memoryBytes: intent.memoryBytes ?? Math.min(4 * 1024 ** 3, budget.memoryBytes),
+    ...(limits === undefined ? {} : { limits }),
+    enforcement: "pending",
+  };
+};
+
+/** The claim of an app that runs. With limits it needs evidence of whether the provider applies them. */
+export const settledClaim = (
+  claim: WorkspaceClaim,
+  evidence: LimitEvidence | undefined,
+): Exclude<WorkspaceClaim, { readonly enforcement: "pending" }> | undefined => {
+  const reserved = { cpus: claim.cpus, memoryBytes: claim.memoryBytes };
+  const limits = effectiveLimits(claim);
+  if (limits === undefined) return { ...reserved, enforcement: "advisory", enforcementReason: "not-applied" };
+  if (evidence === undefined) return undefined;
+  return evidence.applied
+    ? { ...reserved, limits, enforcement: "per-container" }
     : {
-        cpus: intent.cpus ?? Math.min(2, budget.cpus),
-        memoryBytes: intent.memoryBytes ?? Math.min(4 * 1024 ** 3, budget.memoryBytes),
-        enforcement: "pending",
+        ...reserved,
+        limits,
+        enforcement: "advisory",
+        enforcementReason: "provider-unsupported",
+        provider: evidence.provider,
       };
 };

@@ -680,7 +680,7 @@ Doctor reads the selected authority's `root` and `trustStores` and does not run 
 
 ### 10.10 Host proxy
 
-The host proxy is the opt-in, per-app container-to-host RPC channel installed by `lando.host-proxy` for `type: lando` services. A workspace app never gets it, even when a service or sandbox asks for it ([Workspaces](./workspaces.md) §7.3). It is a core-owned subsystem with no public replaceable service tag. It opens host URLs, reveals app paths in the host file manager, and re-enters approved Lando commands. It is not a persistent agent, which is a non-goal (§14.2).
+The host proxy is the opt-in, per-app container-to-host RPC channel installed by `lando.host-proxy` for `type: lando` services. A workspace app never gets it, even when a service or sandbox asks for it, and neither does an app below its folder or a scratch fork of it ([Workspaces](./workspaces.md) §7.3, §9.1). It is a core-owned subsystem with no public replaceable service tag. It opens host URLs, reveals app paths in the host file manager, and re-enters approved Lando commands. It is not a persistent agent, which is a non-goal (§14.2).
 
 #### 10.10.1 Architecture and protocol
 

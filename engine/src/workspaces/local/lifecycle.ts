@@ -9,7 +9,6 @@ import {
   WorkspaceReceipt,
 } from "@lando/sdk/schema";
 import { type Cause, Clock, Effect, Exit, Schema, type Scope } from "effect";
-import type { StartExecution } from "../../operations/app-activation.ts";
 import { startApp } from "../../operations/start.ts";
 import { ProjectApprovalPrompt } from "../../project-approval/authorize.ts";
 import { publishCommandWarnings } from "../../services/command-warnings.ts";
@@ -58,13 +57,10 @@ type LocalMutation = Extract<ClientMutation, { readonly method: "create" | "star
 const failUnavailable = <A = never>(): Effect.Effect<A, WorkspaceCapabilityError, Scope.Scope> =>
   Effect.fail(unavailable());
 
-const start = (launch: WorktreeStart, execution?: StartExecution) =>
-  startApp(
-    launch.services === undefined ? {} : { services: launch.services },
-    launch.target,
-    undefined,
-    execution,
-  ).pipe(Effect.asVoid);
+const start = (launch: WorktreeStart) =>
+  startApp(launch.services === undefined ? {} : { services: launch.services }, launch.target).pipe(
+    Effect.asVoid,
+  );
 
 const activate = (command: StepCommand<"activate">) => performActivate(command, start);
 

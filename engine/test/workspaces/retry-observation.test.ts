@@ -44,7 +44,11 @@ test.each(["stop", "start"] as const)(
             h.running.add(workspaceId);
             return {
               step,
-              activation: { enforcement: "per-container", trust: "none-required", services: ["app"] },
+              activation: {
+                trust: "none-required",
+                services: ["app"],
+                limits: { provider: "test", applied: true },
+              },
             } as const;
           }),
         observe: () =>

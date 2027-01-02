@@ -7,6 +7,7 @@ import {
   PluginRegistry,
   ProcessRunner,
   RuntimeProviderRegistry,
+  StateStore,
 } from "@lando/sdk/services";
 import { Context, Effect, Layer, Option } from "effect";
 import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
@@ -19,7 +20,7 @@ import {
   validateAuthoredAppMount,
 } from "../planner/authored.ts";
 import { declaredCapabilitiesFrom, planWithCapabilitySource } from "../planner/capability-source.ts";
-import { readAppDataIdentity } from "../planner/data-identity.ts";
+import { planningStateStore, readAppDataIdentity } from "../planner/data-identity.ts";
 import { DEFAULT_ROUTER_DOMAIN } from "../planner/naming.ts";
 import { FileSyncPolicy } from "../plugins/file-sync-policy.ts";
 import {
@@ -27,7 +28,9 @@ import {
   ProjectApprovalRootPin,
   pinProjectApprovalRoot,
 } from "../project-approval/authorize.ts";
+import { CurrentScratchApproval } from "../project-approval/scratch-approval.ts";
 import { isUnsafeScratchId, scratchPathsFor } from "../scratch-app/identity.ts";
+import { workspaceRestrictionsAt } from "../workspaces/root-record.ts";
 
 export { AppPlanner } from "@lando/sdk/services";
 export {
@@ -92,6 +95,18 @@ export const layer = Layer.effect(
               });
         const record =
           kind === "user" ? yield* readAppDataIdentity(identity).pipe(Effect.provide(context)) : null;
+        // A full scratch fork runs from a copy, so the folder it was made from decides.
+        const contentRoot =
+          kind === "scratch"
+            ? ((yield* CurrentScratchApproval)?.source?.root ?? projectCoordinate)
+            : identity.appRoot;
+        const workspace =
+          kind === "global"
+            ? undefined
+            : yield* workspaceRestrictionsAt(contentRoot).pipe(
+                Effect.provideServiceEffect(StateStore, planningStateStore()),
+                Effect.provide(context),
+              );
         const dataName = options.dataName ?? record?.name ?? landofile.document.name;
         const dataRoot = yield* canonicalMissingAppRoot(paths.roots.userDataRoot).pipe(
           mapFailures(
@@ -118,6 +133,7 @@ export const layer = Layer.effect(
               kind,
               identity: plannedIdentity,
               ...(scratchOwner === undefined ? {} : { scratchOwner }),
+              ...(workspace === undefined ? {} : { workspace }),
               purpose: options.purpose,
               ...(options.readOnly === true ? { readOnly: true } : {}),
             }).pipe(

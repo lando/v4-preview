@@ -16,6 +16,7 @@ import type {
   PublicationUnsupportedError,
   RouteInputError,
   RouteProviderMismatchError,
+  StateStoreError,
 } from "../errors/index.ts";
 import type {
   AppPlanBase,
@@ -31,6 +32,7 @@ import type {
   RuntimeProviderRegistry,
 } from "./provider.ts";
 
+/** `StateStoreError`: the folder is named like a workspace, and the record of workspaces can't be read. */
 export type AppPlannerError =
   | HostApprovalRequiredError
   | AppDataIdentityError
@@ -43,7 +45,8 @@ export type AppPlannerError =
   | NotImplementedError
   | PublicationUnsupportedError
   | DataTreeOwnershipCapabilityError
-  | ConfigExpressionError;
+  | ConfigExpressionError
+  | StateStoreError;
 
 /** `HostApprovalRequiredError`: a build secret's host file changed after the project was approved. */
 export type BuildError =

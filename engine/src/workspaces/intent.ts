@@ -18,6 +18,8 @@ export const WorkspaceCpus = Schema.Finite.check(
   Schema.isBetween({ minimum: 0.001, maximum: Number.MAX_SAFE_INTEGER }),
   Schema.isMultipleOf(0.001),
 );
+/** What `--cpus` can ask for: container engines refuse a smaller limit and count in billionths of a CPU. */
+export const WorkspaceCpuLimit = WorkspaceCpus.check(Schema.isBetween({ minimum: 0.01, maximum: 9_007_199 }));
 export const WorkspaceMemory = WorkspaceBytes.check(Schema.isGreaterThanOrEqualTo(256 * 1024 ** 2));
 export const WorkspaceTransferBytes = WorkspaceBytes.check(Schema.isLessThanOrEqualTo(256 * 1024 ** 2));
 const Ttl = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 8_000_000_000_000 }));

@@ -4,6 +4,7 @@ import type { StateBucket, StateWrite } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { save } from "./admission.ts";
 import type { CompletedStep } from "./capabilities.ts";
+import { settledClaim } from "./capacity.ts";
 import { iso } from "./receipts.ts";
 import { currentRequestIn, workspaceIn } from "./selectors.ts";
 import {
@@ -97,6 +98,34 @@ export const prepareStep = (bucket: TargetBucket, item: TargetWorkspace, step: W
     }),
   );
 
+const completedWorkspace = Effect.fnUntraced(function* (
+  workspace: TargetWorkspace,
+  completed: CompletedStep,
+) {
+  switch (completed.step) {
+    case "checkout":
+      return {
+        ...workspace,
+        checkout: completed.checkout,
+        ...(completed.projectAccess === undefined ? {} : { projectAccess: completed.projectAccess }),
+      };
+    case "activate": {
+      const { trust, services, limits } = completed.activation;
+      const claim = settledClaim(workspace.claim, limits);
+      if (claim === undefined) return yield* journalInvariant();
+      return {
+        ...workspace,
+        activation: { enforcement: claim.enforcement, trust, services: [...new Set(services)] },
+        claim,
+      };
+    }
+    case "stop":
+    case "destroy":
+    case "prune":
+      return workspace;
+  }
+});
+
 export const confirmStep = (
   bucket: TargetBucket,
   item: TargetWorkspace,
@@ -119,33 +148,7 @@ export const confirmStep = (
       const { pending: _pending, ...rest } = journal;
       const updated = { ...(yield* move(workspace, "journal")), updatedAt: iso(input.now) };
       const completed = input.completed;
-      const result: TargetWorkspace =
-        completed.step === "checkout"
-          ? {
-              ...updated,
-              checkout: completed.checkout,
-              ...(completed.projectAccess === undefined ? {} : { projectAccess: completed.projectAccess }),
-            }
-          : completed.step === "activate"
-            ? {
-                ...updated,
-                activation: {
-                  enforcement: completed.activation.enforcement,
-                  trust: completed.activation.trust,
-                  services: [...new Set(completed.activation.services)],
-                },
-                claim: {
-                  cpus: updated.claim.cpus,
-                  memoryBytes: updated.claim.memoryBytes,
-                  ...(completed.activation.enforcement === "advisory"
-                    ? {
-                        enforcement: "advisory",
-                        enforcementReason: completed.activation.enforcementReason ?? "provider-unsupported",
-                      }
-                    : { enforcement: "per-container" }),
-                },
-              }
-            : updated;
+      const result = yield* completedWorkspace(updated, completed);
       const advanced = { ...rest, completed: [...rest.completed, completed.step] };
       return {
         _tag: "Set",

@@ -37,7 +37,7 @@ import {
   type ValidationIssuePath,
   appIdentityKey,
 } from "@lando/sdk/schema";
-import { ConfigService, FileSystem, PathsService, PluginRegistry } from "@lando/sdk/services";
+import { ConfigService, FileSystem, PathsService, PluginRegistry, StateStore } from "@lando/sdk/services";
 import { Effect, Option, Result, Schema } from "effect";
 import { effectiveCommandAliasPolicy } from "../commands/global-alias-policy.ts";
 import { routerEnabledFrom } from "../config/router-config.ts";
@@ -45,7 +45,7 @@ import { resolveAppIdentity } from "../planner/app-identity.ts";
 import { planResolvedApp } from "../planner/assemble.ts";
 import { declaredCapabilitiesFrom } from "../planner/capability-source.ts";
 import { providerAlternatives } from "../planner/compose-capabilities.ts";
-import { readAppDataIdentity } from "../planner/data-identity.ts";
+import { planningStateStore, readAppDataIdentity } from "../planner/data-identity.ts";
 import { invalidServiceDnsNameReason } from "../planner/dns-name-validation.ts";
 import { withEnvFilesReadOnce } from "../planner/env-file-reader.ts";
 import { eventContainerAvailabilityIssues } from "../planner/event-availability-issues.ts";
@@ -75,6 +75,7 @@ import { FileSyncPolicy, fileSyncMetadata, makeFileSyncPolicy } from "../plugins
 import { lintProjectHostAccess, lintProjectInputs } from "../project-approval/exposure.ts";
 import { lintProjectHostCode } from "../project-approval/host-code-lint.ts";
 import { lintLandofileSnapshot } from "../services/landofile-live.ts";
+import { workspaceRestrictionsAt } from "../workspaces/root-record.ts";
 import { lintBunShellScripts } from "./app-config-lint-scripts.ts";
 import { makeCandidateReads } from "./candidate-file-system.ts";
 import { lintBuildInputs } from "./config-lint-build-inputs.ts";
@@ -324,6 +325,15 @@ const lintConfig = Effect.fnUntraced(function* (
         };
   const dataName =
     candidate?.dataName ?? (yield* readAppDataIdentity(identity))?.name ?? landofile.document.name;
+  // A candidate is linted without installed records.
+  const restrictions =
+    candidate === undefined
+      ? yield* workspaceRestrictionsAt(identity.appRoot).pipe(
+          Effect.provideServiceEffect(StateStore, planningStateStore()),
+          Effect.result,
+        )
+      : Result.succeed(undefined);
+  const workspace = Result.getOrUndefined(restrictions);
   const declared = declaredCapabilitiesFrom(
     pluginRegistry,
     pathsService?.platform ?? normalizeHostPlatform(),
@@ -342,6 +352,7 @@ const lintConfig = Effect.fnUntraced(function* (
     file: snapshot.landofilePath,
     appRoot: AbsolutePath.make(dirname(snapshot.landofilePath)),
     unavailableSites: loadUnavailable,
+    ...(workspace === undefined ? {} : { workspace }),
   }).pipe(
     mapFailures((error) => attributePlanningFailure(error, { landofile, file: snapshot.landofilePath })),
     Effect.catchTag("ConfigExpressionError", (error) =>
@@ -509,6 +520,7 @@ const lintConfig = Effect.fnUntraced(function* (
   );
   const earlier = [
     ...result.violations,
+    ...(Result.isFailure(restrictions) ? planningLintFindings(resolution, restrictions.failure) : []),
     ...hostCode,
     ...(yield* inputFindings(resolution)),
     ...envFindings,

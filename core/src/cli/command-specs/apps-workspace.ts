@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { WorkspaceCpuLimit } from "@lando/engine/workspaces/intent";
 import {
   type CreateWorkspaceOptions,
   type ProjectLocation,
@@ -258,12 +259,10 @@ export const workspaceExportSpec: LandoCommandSpec<WorkspaceExport> = {
   },
 };
 
-const MAX_WORKSPACE_CPUS = Math.floor(Number.MAX_SAFE_INTEGER / 1e9);
-
 const parseWorkspaceCpus = (raw: string): number | undefined => {
   if (!/^\d+(?:\.\d{1,3})?$/u.test(raw)) return undefined;
   const value = Number(raw);
-  return Number.isFinite(value) && value > 0 && value <= MAX_WORKSPACE_CPUS ? value : undefined;
+  return Schema.is(WorkspaceCpuLimit)(value) ? value : undefined;
 };
 
 const parseWorkspaceMemory = (raw: string): number | undefined => {
@@ -289,7 +288,7 @@ const invalidCpus = (target: string, raw: string) =>
     field: "cpus",
     kind: "flag",
     reason: "invalid",
-    message: `--cpus must be a positive decimal with at most three places, not ${JSON.stringify(raw)}.`,
+    message: `--cpus must be a decimal of at least 0.01 with at most three places, not ${JSON.stringify(raw)}.`,
     remediation: "Pass --cpus with a value such as 1 or 0.5.",
   });
 

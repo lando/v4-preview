@@ -15,7 +15,6 @@ import type {
   WorkspaceUncertainError,
   WorkspaceUseEndedError,
 } from "@lando/sdk/errors";
-import type { WorkspaceClaim } from "@lando/sdk/schema";
 import type { Effect, Scope } from "effect";
 import type { DestroyAppError } from "../operations/destroy.ts";
 import type { StopAppError } from "../operations/stop.ts";
@@ -59,8 +58,11 @@ export type Headroom = {
   readonly loadAverage1m?: number;
 };
 
+/** What the plan an app runs from says about its workspace's limits. */
+export type LimitEvidence = { readonly provider: string; readonly applied: boolean };
 export type WorkspaceObservation =
-  | { readonly runtime: "unknown" | "running" }
+  | { readonly runtime: "unknown" }
+  | { readonly runtime: "running"; readonly limits?: LimitEvidence }
   | { readonly runtime: "stopped" | "absent"; readonly drained: boolean };
 export type SourceProbe =
   | { readonly objects: "present" }
@@ -86,13 +88,11 @@ export type CompletedStep =
     >)
   | {
       readonly step: "activate";
-      readonly activation: Activation & { readonly routes?: readonly string[] } & (
-          | { readonly enforcement: "per-container"; readonly enforcementReason?: never }
-          | {
-              readonly enforcement: "advisory";
-              readonly enforcementReason?: NonNullable<WorkspaceClaim["enforcementReason"]>;
-            }
-        );
+      readonly activation: Omit<Activation, "enforcement"> & {
+        readonly routes?: readonly string[];
+        /** Required when the claim has limits. */
+        readonly limits?: LimitEvidence;
+      };
     };
 export type StopEvidence =
   | { readonly outcome: "unknown" | "not-applied" }

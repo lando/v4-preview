@@ -97,9 +97,9 @@ export const fixture = (
             completed = {
               step,
               activation: {
-                enforcement: "per-container",
                 trust: "none-required",
                 services: ["app"],
+                limits: { provider: "test", applied: true },
                 routes: ["https://user:token@demo.test/?token=unseen"],
               },
             };

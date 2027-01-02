@@ -14,9 +14,12 @@ const ackLost = () =>
 const decodeFailure = { _tag: "Failure", failure: { _tag: "StateStoreError", reason: "decode" } };
 const writeJournal = (path: string, data: unknown) =>
   Effect.promise(() => writeFile(path, JSON.stringify({ version: 1, data })));
-const stoppedWorkspace = (h: Effect.Success<ReturnType<typeof fixture>>) =>
+const stoppedWorkspace = (
+  h: Effect.Success<ReturnType<typeof fixture>>,
+  resources: { readonly cpus?: number } = {},
+) =>
   Effect.gen(function* () {
-    const create = h.create("one");
+    const create = { ...h.create("one"), ...resources };
     const { workspaceId, name, machine, scope } = create;
     const base = { workspaceId, name, machine, scope };
     yield* h.run(create);
@@ -64,8 +67,13 @@ const unchanged = (item: TargetWorkspace) => item;
 const withoutCheckout = ({ checkout: _checkout, ...item }: TargetWorkspace): TargetWorkspace => item;
 const activated = (item: TargetWorkspace): TargetWorkspace => ({
   ...item,
-  claim: { cpus: item.claim.cpus, memoryBytes: item.claim.memoryBytes, enforcement: "per-container" },
-  activation: { enforcement: "per-container", trust: "none-required", services: ["app"] },
+  claim: {
+    cpus: item.claim.cpus,
+    memoryBytes: item.claim.memoryBytes,
+    enforcement: "advisory",
+    enforcementReason: "not-applied",
+  },
+  activation: { enforcement: "advisory", trust: "none-required", services: ["app"] },
 });
 
 test.each([
@@ -142,23 +150,26 @@ test.each(["checkout", "activate"] as const)(
     ),
 );
 
+const requestedCpus = { cpus: 1 };
 test.each([
-  ["per-container", { enforcement: "per-container" }, { enforcement: "per-container" }],
+  ["an applied limit", requestedCpus, true, { cpus: 1, limits: requestedCpus, enforcement: "per-container" }],
   [
-    "advisory without a reason",
-    { enforcement: "advisory" },
-    { enforcement: "advisory", enforcementReason: "provider-unsupported" },
+    "a limit the provider can't apply",
+    requestedCpus,
+    false,
+    {
+      limits: requestedCpus,
+      enforcement: "advisory",
+      enforcementReason: "provider-unsupported",
+      provider: "test",
+    },
   ],
-  [
-    "advisory with not-applied",
-    { enforcement: "advisory", enforcementReason: "not-applied" },
-    { enforcement: "advisory", enforcementReason: "not-applied" },
-  ],
-] as const)("rereads the persisted %s claim and dotted service", (_, claim, expected) =>
+  ["no limit", {}, true, { cpus: 2, enforcement: "advisory", enforcementReason: "not-applied" }],
+] as const)("rereads the persisted claim with %s and a dotted service", (_, resources, applied, expected) =>
   check(
     Effect.gen(function* () {
       const h = yield* fixture();
-      const base = yield* stoppedWorkspace(h);
+      const base = yield* stoppedWorkspace(h, resources);
       let activated = false;
       const lifecycle: WorkspaceLifecycleCapability = {
         perform: () =>
@@ -166,7 +177,11 @@ test.each([
             activated = true;
             return {
               step: "activate",
-              activation: { ...claim, trust: "none-required", services: ["8.3"] },
+              activation: {
+                trust: "none-required",
+                services: ["8.3"],
+                limits: { provider: "test", applied },
+              },
             } as const;
           }),
         observe: () =>

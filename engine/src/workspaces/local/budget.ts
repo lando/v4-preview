@@ -34,11 +34,12 @@ export const WorkspaceBudgetResultSchema = Schema.Struct({
       "Whether the budget was explicitly configured, derived from detected host resources, or could not be determined.",
   }),
   claimed: BudgetResources.annotate({
-    description: "Resources currently claimed by local workspaces.",
+    description:
+      "Resources that local workspaces reserve from the budget. Reserving them limits no container.",
   }),
   expiredClaimed: Schema.optionalKey(BudgetResources).annotate({
     description:
-      "Portion of claimed resources held by expired workspaces that will be reclaimed on the next create or start.",
+      "Portion of the reserved resources held by expired workspaces that will be reclaimed on the next create or start.",
   }),
   overcommitted: Schema.Boolean.annotate({
     description: "Whether current claims exceed the effective budget.",

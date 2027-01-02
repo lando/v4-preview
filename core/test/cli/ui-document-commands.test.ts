@@ -232,7 +232,7 @@ const surfaces: ReadonlyArray<{
                 budget: { cpus: 4, memoryBytes: 8 * 1024 ** 3 },
                 claimed: { cpus: 1, memoryBytes: 2 * 1024 ** 3 },
                 reclaimable: { cpus: 0, memoryBytes: 0 },
-                requested: { cpus: 1, memoryBytes: 2 * 1024 ** 3 },
+                requested: { cpus: 1, memoryBytes: 2 * 1024 ** 3, enforcement: "pending" },
                 headroom: {
                   detectedCpus: 8,
                   detectedMemoryBytes: 16 * 1024 ** 3,

@@ -48,6 +48,23 @@ A local workspace can use the host access that its project's configuration used 
 
 Nothing is saved for the workspace folder. The record of what the project used is part of the workspace's row in `target.json`, and the rule is in [`workspace-access.ts`](../../engine/src/project-approval/workspace-access.ts). Never decide from a file inside the workspace, because its containers can write there.
 
+## Say what a claim limits
+
+`claim` is in a workspace's receipt and status while it holds capacity. `cpus` and `memoryBytes` are what it reserves from the budget, and reserving limits nothing. `limits` holds only what the create request named, and each value applies to every container on its own, not to the app as a whole. `enforcement` says whether the containers have those limits:
+
+| `enforcement` | `enforcementReason` | Show |
+| --- | --- | --- |
+| `pending` | | The app hasn't started yet. `limits`, when present, apply once it does. |
+| `per-container` | | Each container runs with `limits`, or with `cpus` and `memoryBytes` when `limits` is missing. |
+| `advisory` | `not-applied` | No limit was asked for. Show only what is reserved. |
+| `advisory` | `provider-unsupported` | The app runs without the limits, because its provider can't apply them. `provider` names it. |
+
+A dry run has the same claim in `requested`, always `pending`, because it reads no project configuration and so can't know the provider.
+
+Don't show a reserved value as a limit, with one exception. An earlier version limited every container to the whole reservation and stored no `limits`, so a `per-container` claim without them is limited to its `cpus` and `memoryBytes`. Use `effectiveLimits` from `@lando/engine/workspaces/local` instead of reading `limits`. A claim with another `enforcement` and no `limits` has no limit.
+
+An adapter doesn't apply or pass on limits. The planner reads them from the workspace's row in `target.json` for every plan of an app in the folder or below it, and for a scratch fork of one, so `lando start` and `lando rebuild` there keep them. The same row keeps `lando` on the host out of reach of the workspace's containers, even after one of them rewrites `.lando.local.yml`, breaks `.git`, or adds an app in a subfolder. While `target.json` can't be read, planning such an app fails with `StateStoreError`, as the workspace commands do. `lando stop` and `lando destroy` still work, except while an unfinished start with accelerated file sync needs the plan to tear down safely. The lookup is in [`root-record.ts`](../../engine/src/workspaces/root-record.ts), and the limits are applied in [`workspace-limits.ts`](../../engine/src/planner/workspace-limits.ts).
+
 ## Resume explicitly
 
 A `resume` action resends the frozen request under its stored scope; it does not let you edit the intent or choose another destination. On `workspace:status`, a request ID only selects which request to ask about and sends nothing.

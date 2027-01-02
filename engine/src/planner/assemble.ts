@@ -48,6 +48,7 @@ import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { SSH_AGENT_FEATURE_ID } from "../subsystems/ssh/api.ts";
 import { resolveSshAgentIntent, sshAgentExtensionForIntent } from "../subsystems/ssh/intent.ts";
 import { CORE_VERSION } from "../version.ts";
+import type { WorkspaceRestrictions } from "../workspaces/root-record.ts";
 import * as AppDefaults from "./app-defaults.ts";
 import { appPlanExtensions } from "./app-extensions.ts";
 import { appFeatureError } from "./app-feature-error.ts";
@@ -93,6 +94,7 @@ import { resolveServiceConfigSources } from "./service-config-files.ts";
 import { validateServiceProbes } from "./service-probes.ts";
 import { type ResolvedService, resolveHostFacts, resolvedServiceCacheInput } from "./service-types.ts";
 import { authoredStorageScopes } from "./storage.ts";
+import { limitServices } from "./workspace-limits.ts";
 
 interface AssembleInput {
   readonly identity?: AppIdentity;
@@ -104,6 +106,8 @@ interface AssembleInput {
   readonly mode?: "validate";
   readonly readOnly?: boolean;
   readonly purpose: AppPlanPurpose;
+  /** Set when Lando's own record says that the folder is a workspace. */
+  readonly workspace?: WorkspaceRestrictions;
   /** Host facts to plan with; defaults to the invoking host. */
   readonly host?: ServiceTypeHostFacts | undefined;
 }
@@ -371,6 +375,7 @@ function* assemblePlan(
             ...(sourceFingerprint === undefined ? {} : { sourceFingerprint }),
             versionConstraints,
             serviceInputs: {
+              ...(known.workspace === undefined ? {} : { workspace: known.workspace }),
               router: router.selected ?? null,
               fileSyncPolicy: fileSyncCacheInput(
                 fileSyncPolicy,
@@ -457,7 +462,7 @@ function* assemblePlan(
     authoredServices: landofile.services,
     primary,
   });
-  const finalized = yield* finalizeServices({
+  const assembled = yield* finalizeServices({
     manifests,
     configs: landofile.configs,
     plannedServiceDrafts: plannedWithClones,
@@ -484,6 +489,7 @@ function* assemblePlan(
     serviceNoProxy: trust.noProxy,
     worktreeIsolation: known.isolation,
   });
+  const finalized = limitServices(assembled, known.workspace?.limits, providerCapabilities);
   if (primary !== undefined && !Object.hasOwn(finalized.services, primary))
     return yield* Effect.die(
       new Error(`Elected primary service ${primary} is missing from the assembled plan.`),
@@ -529,12 +535,10 @@ function* assemblePlan(
         fileSyncPolicy: finalized.fileSyncPolicy,
         metadata: encodedMetadata,
         extensions: appPlanExtensions({
-          landofile,
+          known,
           sshAgent: sshAgentExtension,
           gpgForward: gpgAgentIntent.forward,
-          capabilities: providerCapabilities,
           folderNamed: landofileNameSource(authoredLandofile).kind === "folder",
-          worktreeIsolation: known.isolation,
         }),
         ...(requiredGlobalServices.length === 0
           ? {}

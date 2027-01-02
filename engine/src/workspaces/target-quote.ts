@@ -234,7 +234,7 @@ export const makeTargetQuote =
               budget,
               claimed: claimed(current.workspaces),
               reclaimable: claimed(reclaim.map(({ current }) => current)),
-              requested: { cpus: requested.cpus, memoryBytes: requested.memoryBytes },
+              requested,
               headroom: {
                 ...sample,
                 ...(effective === undefined ? {} : { effectiveAvailableMemoryBytes: effective }),

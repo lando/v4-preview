@@ -270,7 +270,7 @@ test("dry-run writes nothing to userDataRoot, never evaluates .lando.ts, and han
           budget: { cpus: 4, memoryBytes: 8 * GiB },
           claimed: { cpus: 0, memoryBytes: 0 },
           reclaimable: { cpus: 0, memoryBytes: 0 },
-          requested: { cpus: 2, memoryBytes: 4 * GiB },
+          requested: { cpus: 2, memoryBytes: 4 * GiB, enforcement: "pending" },
           headroom: {
             detectedCpus: 4,
             detectedMemoryBytes: 16 * GiB,

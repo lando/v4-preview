@@ -35,7 +35,11 @@ test.each(["approval", "unknown after approval", "headroom"] as const)(
               h.running.add(workspaceId);
               return {
                 step: "activate",
-                activation: { enforcement: "per-container", trust: "none-required", services: ["app"] },
+                activation: {
+                  trust: "none-required",
+                  services: ["app"],
+                  limits: { provider: "test", applied: true },
+                },
               } as const;
             }),
           evidence: () => Effect.die("No user step should be pending."),
