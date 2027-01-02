@@ -31,7 +31,7 @@ test("global Mailpit preserves its expression in dist and replans it after a dom
     BunFileSystem.layer,
     Layer.succeed(PathsService, makeLandoPaths()),
   );
-  const registry = PluginRegistryLayer.layerWith({ user: false, app: false }, [serviceLando]);
+  const registry = PluginRegistryLayer.layerWith({ user: false }, [serviceLando]);
   const layer = Layer.mergeAll(
     registry,
     infrastructure,

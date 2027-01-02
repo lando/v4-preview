@@ -14,7 +14,11 @@ let a: FixtureApp;
 
 beforeAll(async () => {
   parent = await fixtureRoot("generations-stdio");
-  a = await writeFixtureApp(parent, "a", { commands: ["fixture:shared"], serviceType: "a-thing" });
+  a = await writeFixtureApp(parent, "a", {
+    commands: ["fixture:shared"],
+    serviceType: "a-thing",
+    env: env(),
+  });
 });
 afterAll(async () => {
   if (parent !== undefined) await rm(parent, { recursive: true, force: true });
@@ -54,6 +58,7 @@ test("each call rediscovers its app root, so a Landofile created mid-session sel
   const nested = await writeFixtureApp(a.root, "nested", {
     commands: ["fixture:nested-only"],
     serviceType: "nested-thing",
+    env: env(),
   });
   const landofile = join(nested.root, ".lando.yml");
   const hidden = join(nested.root, "landofile.hidden");
@@ -126,6 +131,7 @@ test("real MCP calls reload transitive edits and recover from syntax errors with
   const app = await writeFixtureApp(parent, "reload", {
     commands: ["fixture:shared"],
     serviceType: "reload-thing",
+    env: env(),
   });
   const value = join(dirname(app.entry), "value.ts");
   await writeFile(value, 'export const version = "before";');
@@ -133,16 +139,20 @@ test("real MCP calls reload transitive edits and recover from syntax errors with
     app.entry,
     `import { version } from "./value.ts";\n${(await Bun.file(app.entry).text()).replace('app: "reload"', "app: version")}`,
   );
+  await app.approve();
   const session = openStdioSession(app.root, ["--allow", "fixture:shared"]);
   try {
     await session.initialize();
     const call = () => session.request("tools/call", { name: "fixture:shared", arguments: {} });
     expect(structured(await call())).toMatchObject({ ok: true, result: { app: "before" } });
     await writeFile(value, 'export const version = "after";');
+    await app.approve();
     expect(structured(await call())).toMatchObject({ ok: true, result: { app: "after" } });
     await writeFile(value, "export const version = ;");
+    await app.approve();
     expect(structured(await call())).toMatchObject({ ok: false, error: { _tag: "PluginLoadError" } });
     await writeFile(value, 'export const version = "fixed";');
+    await app.approve();
     await session.request("resources/read", { uri: "lando://diagnostics" });
     expect(structured(await call())).toMatchObject({ ok: true, result: { app: "fixed" } });
     const { exit, stderr } = await session.finish();
@@ -159,13 +169,16 @@ test("a plugin that fails to import fails only its own tools, and recovers once 
   const app = await writeFixtureApp(parent, "pair", {
     commands: ["fixture:pair-a"],
     serviceType: "pair-a-thing",
+    env: env(),
   });
   const other = await writeFixtureApp(join(parent, "pair-plugins"), "pairb", {
     commands: ["fixture:pair-b"],
     serviceType: "pair-b-thing",
+    env: env(),
   });
   const registry = { ...(await Bun.file(app.registry).json()), ...(await Bun.file(other.registry).json()) };
   await writeFile(app.registry, JSON.stringify(registry));
+  await app.approve();
   const source = await Bun.file(other.entry).text();
   const session = openStdioSession(app.root, ["--allow", "fixture:pair-a", "--allow", "fixture:pair-b"]);
   try {
@@ -175,6 +188,7 @@ test("a plugin that fails to import fails only its own tools, and recovers once 
 
     // When the second plugin's entry gains a syntax error and every kind of tool is called
     await writeFile(other.entry, "export const commands = ;");
+    await app.approve();
     const healthy = await call("fixture:pair-a");
     const builtIn = await call("app:config:view");
     const failed = await call("fixture:pair-b");
@@ -182,6 +196,7 @@ test("a plugin that fails to import fails only its own tools, and recovers once 
     const diagnostics = await session.request("resources/read", { uri: "lando://diagnostics" });
     // And the entry is fixed before the next call
     await writeFile(other.entry, source);
+    await app.approve();
     await session.request("resources/read", { uri: "lando://diagnostics" });
     const recovered = await call("fixture:pair-b");
     const { exit, stderr } = await session.finish();
@@ -221,6 +236,7 @@ test("closing stdin stops a plugin follower so a call waiting for a plugin reloa
   const app = await writeFixtureApp(parent, "drain", {
     commands: ["fixture:shared", "fixture:follow"],
     serviceType: "drain-thing",
+    env: env(),
   });
   const value = join(dirname(app.entry), "value.ts");
   const started = join(app.root, "follow-started");
@@ -241,6 +257,7 @@ test("closing stdin stops a plugin follower so a call waiting for a plugin reloa
       : Effect.succeed({ app: version, id }),`,
     )}`,
   );
+  await app.approve();
   const session = openStdioSession(app.root, ["--allow", "fixture:shared", "--allow", "fixture:follow"]);
   try {
     await session.initialize();
@@ -248,6 +265,7 @@ test("closing stdin stops a plugin follower so a call waiting for a plugin reloa
     while (!(await Bun.file(started).exists())) await Bun.sleep(20);
     // When the plugin changes, a call needs the reloaded generation, and the client closes stdin
     await writeFile(value, 'export const version = "after";');
+    await app.approve();
     const reloaded = session.request("tools/call", { name: "fixture:shared", arguments: {} });
     const { exit, stderr } = await session.finish();
 

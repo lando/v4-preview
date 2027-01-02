@@ -24,6 +24,7 @@ export const makePluginsBootstrapBaseLayer = <R>(inputs: MinimalBootstrapLayerIn
         discovery: inputs.pluginDiscovery,
         externalImports: inputs.externalImports,
         cwd: inputs.cwd,
+        projectPlugins: inputs.projectPlugins,
       },
       bundledPluginModules(),
     ).pipe(Layer.provide(runtime));

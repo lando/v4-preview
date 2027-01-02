@@ -123,7 +123,7 @@ for (const scenario of [
                 ),
               ),
             ),
-          ).pipe(Effect.provide(PluginRegistryLayer.layerWith({ app: false, user: false }, [plugin]))),
+          ).pipe(Effect.provide(PluginRegistryLayer.layerWith({ user: false }, [plugin]))),
         );
       const first = await runPlan();
       expect(first.services[ServiceName.make("web")]?.environment.SELECTED).toBe("true");

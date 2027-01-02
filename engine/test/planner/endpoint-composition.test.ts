@@ -81,9 +81,7 @@ const plan = (service: Readonly<Record<string, unknown>>) =>
       Layer.succeed(PluginRegistry, registry),
     );
   }).pipe(
-    Effect.provide(
-      PluginRegistryLayer.layerWith({ app: false, user: false }, [...bundledPluginModules(), plugin]),
-    ),
+    Effect.provide(PluginRegistryLayer.layerWith({ user: false }, [...bundledPluginModules(), plugin])),
   );
 
 test("classifies an earlier publication from a late app-feature HTTP declaration", async () => {

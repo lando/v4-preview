@@ -9,11 +9,15 @@ type CatalogSnapshot = Pick<
   "commands" | "diagnostics" | "diagnosticsTruncated" | "matchedDisables"
 >;
 
-const CONFLICT_TAGS = new Set(["PluginDescriptorMismatchError", "CommandAliasConflictError"]);
+const WARNING_TAGS = new Set([
+  "PluginDescriptorMismatchError",
+  "CommandAliasConflictError",
+  "HostApprovalRequiredError",
+]);
 
 /**
  * Catalog conflicts otherwise surface only in help JSON and one notice line.
- * Shadowed commands and dropped aliases warn; manifest, load, and loaderless
+ * Shadowed commands, dropped aliases, and plugins that wait for an approval warn; manifest, load, and loaderless
  * failures fail. User manifest read failures are already reported by the
  * plugin-metadata probe when it ran, so only those are skipped here.
  */
@@ -47,14 +51,14 @@ export const pluginCatalogChecks = (
     diagnostics.push(diagnostic);
   }
   const findings: DoctorFinding[] = diagnostics.map((diagnostic) => {
-    const conflict = CONFLICT_TAGS.has(diagnostic._tag);
+    const warns = WARNING_TAGS.has(diagnostic._tag);
     const subject =
       diagnostic.loser?.pluginName ?? diagnostic.winner?.pluginName ?? diagnostic.loser?.commandId;
     return {
       name: "plugin-catalog",
       ...(subject === undefined ? {} : { subject: redactDoctorMessage(subject, redact) }),
-      status: conflict ? "warn" : "fail",
-      severity: conflict ? "warn" : "error",
+      status: warns ? "warn" : "fail",
+      severity: warns ? "warn" : "error",
       context: {
         tag: diagnostic._tag,
         message: redactDoctorMessage(diagnostic.message, redact),

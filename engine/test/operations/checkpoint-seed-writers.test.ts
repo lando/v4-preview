@@ -80,7 +80,7 @@ const seed = async (app: WriterApp, layout: Layout, start: boolean) => {
           landofile: await Effect.runPromise(compileTestLandofile({ name, services }, root)),
           providerCapabilities: capabilities,
         },
-        layerWith({ app: false, user: false }, [...bundledPluginModules(), ...plugins]),
+        layerWith({ user: false }, [...bundledPluginModules(), ...plugins]),
       ),
     );
   };

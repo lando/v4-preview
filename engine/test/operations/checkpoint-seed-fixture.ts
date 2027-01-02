@@ -150,7 +150,7 @@ export const seedBuildFixture = ({ provider, paths }: App, input: SeedPlans) => 
   });
   const runtime = Layer.mergeAll(
     fileSystemLayer,
-    layerWith({ app: false, user: false }, []),
+    layerWith({ user: false }, []),
     Layer.succeed(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({

@@ -6,7 +6,7 @@ import * as BunFileSystem from "@lando/engine/services/file-system";
 import { Effect, Layer } from "effect";
 import { snapshot, withFixture } from "./translate-lando3-fixture.ts";
 
-const catalog = Layer.merge(pluginRegistryLayer({ user: false, app: false }), BunFileSystem.layer);
+const catalog = Layer.merge(pluginRegistryLayer({ user: false }), BunFileSystem.layer);
 
 const convert = async (app: string, files: Readonly<Record<string, string>> = {}) => {
   let converted = {};

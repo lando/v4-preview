@@ -29,7 +29,7 @@ test("attributes a retained import failure to the requested contribution without
     commands: [],
     hostContext: Context.empty(),
   });
-  const registry = PluginRegistryLayer.layerWith({ app: false, user: false }, []).pipe(Layer.provide(graph));
+  const registry = PluginRegistryLayer.layerWith({ user: false }, []).pipe(Layer.provide(graph));
 
   const result = await Effect.runPromise(
     PluginRegistry.use((service) => service.loadServiceFeature(id, "app-b")).pipe(

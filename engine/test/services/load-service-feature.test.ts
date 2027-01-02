@@ -100,7 +100,7 @@ test("reports the requesting service type for a missing service feature", async 
         featureRefs: [{ id }],
         serviceTypeId: requestedBy,
       }),
-    ).pipe(Effect.result, Effect.provide(PluginRegistryLayer.layerWith({ app: false, user: false }, []))),
+    ).pipe(Effect.result, Effect.provide(PluginRegistryLayer.layerWith({ user: false }, []))),
   );
   expect(loaded).toMatchObject({
     _tag: "Failure",
@@ -145,7 +145,7 @@ test("loads a bundled feature before an external feature with the same id", asyn
   expect(loaded.definition).toBe(feature);
 });
 
-test("uses the first valid external contribution after same-name source overrides", async () => {
+test("uses the first valid external contribution", async () => {
   const feature = await withRegistry(async (root) => {
     const plugin = (name: string, priority: string) => ({
       name,
@@ -157,9 +157,8 @@ test("uses the first valid external contribution after same-name source override
       plugin(pluginName, "10"),
       plugin("@example/other", "20"),
     ]);
-    await writeRegistry(join(root, ".lando", "plugins"), [plugin(pluginName, "30")]);
   }, loadFeature);
-  expect(feature.definition.priority).toBe(30);
+  expect(feature.definition.priority).toBe(10);
 });
 
 test.each([

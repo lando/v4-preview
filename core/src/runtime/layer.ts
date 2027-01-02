@@ -8,7 +8,7 @@ import {
 } from "@lando/engine/runtime/bootstrap-lifecycle";
 import { disablePluginsFromColdConfig, normalizeDisablePlugins } from "@lando/engine/runtime/cli-options";
 import { installSignalHandlers } from "@lando/engine/runtime/interrupt";
-import type { RuntimeLayer } from "@lando/engine/runtime/runtime-layer-factory";
+import type { RuntimeLayer, RuntimeLayerFailure } from "@lando/engine/runtime/runtime-layer-factory";
 import {
   LandoRuntimeOptions,
   type NormalizedPluginPolicy,
@@ -22,7 +22,7 @@ import {
 import { GlobalConfigSnapshot } from "@lando/engine/services/config";
 import { acquireColdConfig } from "@lando/paths";
 import { resolveHostPath } from "@lando/paths/host-directory";
-import { type ConfigError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
+import { LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import {
   HostEnvironment,
   InteractionService as InteractionServiceTag,
@@ -70,7 +70,7 @@ export type AppRuntimeServices = BootstrapServicesByLevel["app"];
 
 type RuntimeLayerError<TBootstrap extends BootstrapLevel> = TBootstrap extends "none"
   ? never
-  : ConfigError | LandoRuntimeBootstrapError;
+  : RuntimeLayerFailure;
 
 export interface LandoGenerationRuntime {
   readonly host: HostLayer;
@@ -96,6 +96,8 @@ export const makeLandoGenerationRuntime = (
       makeGenerationAppBootstrapLayer({
         ...prepared.inputs,
         cwd,
+        // Nobody can answer a question during a call.
+        projectPlugins: "check",
         lifecycle: makeBootstrapLifecycleTracker(),
         minimalContext: host,
       }),
@@ -230,6 +232,9 @@ export const prepareRuntime = (
       ...(invocation.explicitlyTrustedProjectRoot === undefined
         ? {}
         : { explicitlyTrustedProjectRoot: invocation.explicitlyTrustedProjectRoot }),
+      // The command line asks before it builds a runtime, so only a host's callback is asked here.
+      projectPlugins:
+        invocation.projectPlugins ?? (decoded.success.projectHostApproval === undefined ? "check" : "ask"),
       ...(invocation.trustScratch === undefined ? {} : { trustScratch: invocation.trustScratch }),
       ...(invocation.projectApprovalRootPin === undefined
         ? {}

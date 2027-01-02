@@ -480,7 +480,7 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
       running.add(command.workspace.id);
     });
   const store = layerAt(paths.roots);
-  const plugins = registryLayer({ app: false, user: false }, bundledPluginModules());
+  const plugins = registryLayer({ user: false }, bundledPluginModules());
   const environmentResolver = EnvironmentValueResolverLayer.layer.pipe(
     Layer.provide(
       Layer.mergeAll(

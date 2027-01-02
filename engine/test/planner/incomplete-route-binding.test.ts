@@ -22,7 +22,7 @@ test.each([
     declareEndpoints: () => Effect.succeed({ web: ["http:8081"] }),
     apply: () => Effect.void,
   };
-  const registry = Registry.layerWith({ app: false, user: false }, [
+  const registry = Registry.layerWith({ user: false }, [
     ...bundledPluginModules(),
     definePlugin({
       name: "@test/listeners",

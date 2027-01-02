@@ -38,7 +38,7 @@ const planGlobalApp = async (input: {
       }),
       BunFileSystem.layer,
     );
-    const registry = PluginRegistryLayer.layerWith({ user: false, app: false }, [serviceLando]);
+    const registry = PluginRegistryLayer.layerWith({ user: false }, [serviceLando]);
     const layer = Layer.mergeAll(
       infrastructure,
       registry,

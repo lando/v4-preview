@@ -1,5 +1,6 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import {
+  type HostApprovalRequiredError,
   LandoRuntimeBootstrapError,
   PluginDescriptorMismatchError,
   PluginLoadError,
@@ -29,6 +30,7 @@ import {
 import { CatalogDiagnostics } from "./manifest-selection.ts";
 import { type PluginCapabilityIndexError, makePluginCapabilityIndex } from "./module-set.ts";
 import { systemPluginsFromModules } from "./plugin-discovery.ts";
+import { admitProjectPlugins } from "./project-plugins.ts";
 import { pluginSelectionDirectories } from "./selection.ts";
 
 export const buildContributionLayer = <R>(
@@ -88,6 +90,7 @@ export const buildContributionLayer = <R>(
         : Context.getOption(rawContext, PluginManifestResolution);
       const appScope = Context.getOption(rawContext, AppPluginRoot);
       const discoverAppPlugins = policy.externalImports && policy.discovery.app;
+      const services = yield* Effect.context<never>();
       const resolveSelection = ({
         appRoot,
         cwd,
@@ -98,19 +101,31 @@ export const buildContributionLayer = <R>(
         resolvePluginManifests({
           bundled,
           explicit,
-          directories: pluginSelectionDirectories(policy, paths, appRoot),
-          ...(cwd === undefined ? {} : { cwd }),
+          directories: pluginSelectionDirectories(policy, paths),
+          ...(discoverAppPlugins ? { appRoot, ...(cwd === undefined ? {} : { cwd }) } : {}),
           disable: policy.discovery.disable,
         });
-      const resolveAt = (cwd: string) => resolveSelection(discoverAppPlugins ? { cwd } : {});
+      const resolveAt = (cwd: string) => resolveSelection({ cwd });
       const pinnedSelection = Option.map(appScope, (scope) =>
         resolveAtPinnedApp(scope, (appRoot) => resolveSelection({ appRoot })),
       );
-      let selected = Option.isSome(pinnedSelection)
+      const initial = Option.isSome(pinnedSelection)
         ? yield* pinnedSelection.value
         : Option.isSome(suppliedResolution)
           ? suppliedResolution.value
           : yield* resolveAt(policy.cwd);
+      const refresh = Option.getOrElse(pinnedSelection, () => initial.refresh());
+      const mode = policy.projectPlugins ?? "check";
+      const admit = Effect.fnUntraced(function* (
+        selection: ResolvedPluginManifests,
+      ): Effect.fn.Return<ResolvedPluginManifests, HostApprovalRequiredError> {
+        if (!(yield* admitProjectPlugins(selection.projectPlugins, mode))) return selection;
+        const approved = { ...selection, ...(yield* refresh) };
+        // What changed since the question is not what the user approved.
+        yield* admitProjectPlugins(approved.projectPlugins, "check");
+        return approved;
+      });
+      let selected = yield* admit(initial);
       const loadPlugins = (selection: Pick<ResolvedPluginManifests, "plugins" | "globalPlugins">) =>
         Effect.forEach(
           [
@@ -147,7 +162,7 @@ export const buildContributionLayer = <R>(
         );
       let loadedPlugins = yield* loadPlugins(selected);
       if (loadedPlugins.some((plugin) => plugin.loadFailure !== undefined)) {
-        const refreshed = yield* Option.getOrElse(pinnedSelection, selected.refresh);
+        const refreshed = yield* refresh;
         if (
           !samePluginSelection(selected.plugins, refreshed.plugins) ||
           !samePluginSelection(selected.globalPlugins, refreshed.globalPlugins) ||
@@ -155,7 +170,7 @@ export const buildContributionLayer = <R>(
             ({ loadFailure }) => loadFailure !== undefined && isPluginImplementationRace(loadFailure),
           )
         ) {
-          selected = { ...selected, ...refreshed };
+          selected = yield* admit({ ...selected, ...refreshed });
           loadedPlugins = yield* loadPlugins(selected);
         }
       }
@@ -185,11 +200,24 @@ export const buildContributionLayer = <R>(
         matchedDisables: selected.matchedDisables,
         ...diagnostics,
         hostContext: rawContext,
+        projectPluginCoordinates: selected.projectPlugins?.coordinates,
         ...(discoverAppPlugins
           ? {
+              appPluginRefusal: (appRoot) =>
+                resolveSelection({ appRoot }).pipe(
+                  Effect.flatMap(({ projectPlugins }) => admitProjectPlugins(projectPlugins, "check")),
+                  Effect.match({ onSuccess: () => undefined, onFailure: (refusal) => refusal }),
+                  Effect.provide(services),
+                ),
               matchesAppPluginSelection: (appRoot) =>
                 resolveSelection({ appRoot }).pipe(
-                  Effect.map((candidate) => samePluginSelection(selected.plugins, candidate.plugins)),
+                  Effect.map(
+                    (candidate) =>
+                      (candidate.projectPlugins?.waiting.length ?? 0) === 0 &&
+                      (candidate.projectPlugins?.refused.length ?? 0) === 0 &&
+                      samePluginSelection(selected.plugins, candidate.plugins),
+                  ),
+                  Effect.provide(services),
                 ),
             }
           : {}),

@@ -2,6 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { approveProjectPlugins } from "@lando/engine/testing/project-plugins";
+import { makeLandoPaths } from "@lando/paths";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -207,6 +209,14 @@ test.each([
     await Bun.write(
       join(f.root, ".lando", "plugins", "registry.json"),
       JSON.stringify({ [manifest.name]: { name: manifest.name, version: manifest.version, path: plugin } }),
+    );
+    await approveProjectPlugins(
+      f.root,
+      makeLandoPaths({
+        userDataRoot: join(f.root, "data"),
+        userCacheRoot: join(f.root, "cache"),
+        userConfRoot: conf,
+      }),
     );
     // When
     const validation = await run(["meta", "recipes", "validate", f.source], f.root, {

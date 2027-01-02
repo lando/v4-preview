@@ -5,8 +5,8 @@
  * (bundled, explicit, system, user, and the app's `.lando/plugins` registry) and fingerprints
  * every input that selection read: registry bytes (a missing registry is an explicit input, so
  * creating one invalidates an empty selection), each registered package's realpath and
- * `package.json` bytes, each selected package's stat identity, and the discovery policy. It
- * never imports a plugin module.
+ * `package.json` bytes, the full content of each of the app's plugins and whether it is approved,
+ * each selected package's stat identity, and the discovery policy. It never imports a plugin module.
  */
 import { join } from "node:path";
 import type { PluginLoadError } from "@lando/sdk/errors";
@@ -33,23 +33,19 @@ export interface PluginSelectionPolicy {
 }
 
 export interface PluginSelectionDirectory {
-  readonly source: PluginManifestSource;
+  readonly source: Exclude<PluginManifestSource, "app">;
   readonly path: string;
 }
 
-/** The installed-plugin directories a policy reads, in selection order. */
+/** The installed-plugin directories a policy reads, in selection order. An app's own plugins come after them. */
 export const pluginSelectionDirectories = (
   policy: PluginSelectionPolicy,
   roots: { readonly systemPluginsDir: string; readonly pluginsDir: string },
-  appRoot: string | undefined,
 ): ReadonlyArray<PluginSelectionDirectory> =>
   policy.externalImports
     ? [
         ...(policy.discovery.system ? [{ source: "system" as const, path: roots.systemPluginsDir }] : []),
         ...(policy.discovery.user ? [{ source: "user" as const, path: roots.pluginsDir }] : []),
-        ...(policy.discovery.app && appRoot !== undefined
-          ? [{ source: "app" as const, path: join(appRoot, ".lando", "plugins") }]
-          : []),
       ]
     : [];
 
@@ -97,7 +93,7 @@ export const resolvePluginSelection = Effect.fn("PluginSelection.resolve")(funct
   readonly appRoot: string | undefined;
 }): Effect.fn.Return<PluginSelection, PluginLoadError> {
   const { policy, appRoot } = input;
-  const directories = pluginSelectionDirectories(policy, input.roots, appRoot);
+  const directories = pluginSelectionDirectories(policy, input.roots);
   const resolution = yield* resolvePluginManifests({
     bundled: policy.discovery.bundled
       ? input.modules.map((module) => ({ manifest: module.manifest, source: "bundled" as const }))
@@ -106,8 +102,8 @@ export const resolvePluginSelection = Effect.fn("PluginSelection.resolve")(funct
       manifest: manifest.manifest,
       source: "explicit" as const,
     })),
-    directories: directories.filter((directory) => directory.source !== "app"),
-    ...(policy.externalImports && policy.discovery.app && appRoot !== undefined ? { cwd: appRoot } : {}),
+    directories,
+    ...(policy.externalImports && policy.discovery.app ? { appRoot } : {}),
     disable: policy.discovery.disable,
   });
   const selected = [...new Set([...resolution.plugins, ...resolution.globalPlugins])];
@@ -136,6 +132,7 @@ export const resolvePluginSelection = Effect.fn("PluginSelection.resolve")(funct
         bundled: input.modules.map((module) => [module.manifest.name, module.manifest.version]),
         explicit: policy.manifests.map((manifest) => manifest.manifest),
         directories: inputs,
+        projectPlugins: resolution.projectPlugins?.coordinates ?? null,
         entries: entries.map((entry) => [
           entry.plugin.source,
           entry.plugin.manifest.name,

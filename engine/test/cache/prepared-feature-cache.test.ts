@@ -165,7 +165,7 @@ test("cache hits prepare declarations but skip apply and application-only decodi
         },
       }),
     ),
-  ).pipe(Layer.provide(Registry.layerWith({ app: false, user: false }, [plugin])));
+  ).pipe(Layer.provide(Registry.layerWith({ user: false }, [plugin])));
   try {
     const cache = await Effect.runPromise(CacheService.pipe(Effect.provide(Cache.layer)));
     const run = () =>

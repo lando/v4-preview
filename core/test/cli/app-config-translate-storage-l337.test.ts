@@ -14,7 +14,7 @@ import { Effect, Layer } from "effect";
 import { withCwd } from "../_support/temp-cwd.ts";
 import { withFixture } from "./translate-lando3-fixture.ts";
 
-const bundledCatalog = pluginRegistryLayer({ user: false, app: false });
+const bundledCatalog = pluginRegistryLayer({ user: false });
 
 test.each([
   ["Storage QA", "storage-qa"],

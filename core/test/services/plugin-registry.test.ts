@@ -432,7 +432,7 @@ describe("PluginRegistryLayer.layer", () => {
     });
   });
 
-  test("discovers app plugin registry entries from cwd .lando/plugins", async () => {
+  test("leaves out the project's own plugins, which only an approval selects", async () => {
     await writeInstalledPlugin(join(appRoot, ".lando", "plugins"), {
       name: "@example/app-plugin",
       version: "2.0.0",
@@ -443,63 +443,14 @@ describe("PluginRegistryLayer.layer", () => {
       Effect.flatMap(PluginRegistry, (registry) => registry.list),
     );
 
-    expect(manifests.find((manifest) => manifest.name === "@example/app-plugin")).toMatchObject({
-      version: "2.0.0",
-      description: "app source",
-    });
+    expect(manifests.map((manifest) => String(manifest.name))).not.toContain("@example/app-plugin");
   });
 
-  test("discovers app plugin registry entries when userDataRoot is undefined", async () => {
-    await writeInstalledPlugin(join(appRoot, ".lando", "plugins"), {
-      name: "@example/app-without-user-root-plugin",
-      version: "2.2.0",
-      description: "app source without user root",
-    });
-
-    const manifests = await Effect.runPromise(
-      Effect.flatMap(PluginRegistry, (registry) => registry.list).pipe(
-        Effect.provide(pluginRegistryTestLayer(undefined)),
-      ),
-    );
-
-    expect(
-      manifests.find((manifest) => manifest.name === "@example/app-without-user-root-plugin"),
-    ).toMatchObject({
-      version: "2.2.0",
-      description: "app source without user root",
-    });
-  });
-
-  test("discovers app plugin registry entries from the app root when cwd is nested", async () => {
-    await writeInstalledPlugin(join(appRoot, ".lando", "plugins"), {
-      name: "@example/nested-app-plugin",
-      version: "2.1.0",
-      description: "nested app source",
-    });
-    const nestedCwd = join(appRoot, "subdir", "deeper");
-    await mkdir(nestedCwd, { recursive: true });
-    process.chdir(nestedCwd);
-
-    const manifests = await runWithPluginRegistry(
-      Effect.flatMap(PluginRegistry, (registry) => registry.list),
-    );
-
-    expect(manifests.find((manifest) => manifest.name === "@example/nested-app-plugin")).toMatchObject({
-      version: "2.1.0",
-      description: "nested app source",
-    });
-  });
-
-  test("merges sources by app over user over bundled precedence and warns on conflicts", async () => {
+  test("prefers the user source over the bundled one and warns about it", async () => {
     await writeInstalledPlugin(join(userDataRoot, "plugins"), {
       name: "@lando/provider-docker",
       version: "99.0.0",
       description: "user override",
-    });
-    await writeInstalledPlugin(join(appRoot, ".lando", "plugins"), {
-      name: "@lando/provider-docker",
-      version: "100.0.0",
-      description: "app override",
     });
 
     const manifest = await runWithPluginRegistry(
@@ -507,13 +458,10 @@ describe("PluginRegistryLayer.layer", () => {
     );
 
     expect(manifest).toMatchObject({
-      version: "100.0.0",
-      description: "app override",
+      version: "99.0.0",
+      description: "user override",
     });
-    expect(warnings).toEqual([
-      "Plugin @lando/provider-docker from user source overrides bundled source.",
-      "Plugin @lando/provider-docker from app source overrides user source.",
-    ]);
+    expect(warnings).toEqual(["Plugin @lando/provider-docker from user source overrides bundled source."]);
   });
 
   test("keeps system and healthy plugins available when user discovery has an invalid manifest", async () => {
@@ -531,11 +479,6 @@ describe("PluginRegistryLayer.layer", () => {
       { name: "@example/broken-user-plugin", version: "1.0.0", path: brokenUserPackageRoot },
       { name: "@example/healthy-user-plugin", version: "1.1.0", path: healthyUserPackageRoot },
     ]);
-    await writeInstalledPlugin(join(appRoot, ".lando", "plugins"), {
-      name: "@example/healthy-app-plugin",
-      version: "2.3.0",
-      description: "healthy app source",
-    });
 
     const manifests = await runWithPluginRegistry(
       Effect.flatMap(PluginRegistry, (registry) => registry.list),
@@ -546,10 +489,6 @@ describe("PluginRegistryLayer.layer", () => {
     expect(manifests.find((manifest) => manifest.name === "@example/healthy-user-plugin")).toMatchObject({
       version: "1.1.0",
       description: "healthy user source",
-    });
-    expect(manifests.find((manifest) => manifest.name === "@example/healthy-app-plugin")).toMatchObject({
-      version: "2.3.0",
-      description: "healthy app source",
     });
     expect(warnings).toEqual([
       expect.stringContaining("Plugin discovery from user source failed for @example/broken-user-plugin"),

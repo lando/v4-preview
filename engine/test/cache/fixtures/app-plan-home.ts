@@ -50,7 +50,7 @@ const plannerLayer = AppPlannerLayer.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       cacheLayer,
-      PluginRegistryLayer.layerWith({ user: false, app: false }, [serviceLando]),
+      PluginRegistryLayer.layerWith({ user: false }, [serviceLando]),
       pathsServiceLayer(),
     ),
   ),

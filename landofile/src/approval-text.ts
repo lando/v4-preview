@@ -129,6 +129,25 @@ export const typeScriptApproval = (file: string): PendingApproval => ({
   ],
 });
 
+export const pluginApproval = ({
+  name,
+  file,
+  replacesBundled,
+}: {
+  readonly name: string;
+  readonly file: string;
+  readonly replacesBundled: boolean;
+}): PendingApproval => ({
+  kind: "plugin",
+  file,
+  path: [],
+  describe: (text) => [
+    `Run the plugin ${text.quoted(name)} whenever Lando works with the app`,
+    ...(replacesBundled ? [`  It replaces Lando's own ${text.quoted(name)}.`] : []),
+    "  A change to any of its files asks again.",
+  ],
+});
+
 export const environmentApproval = ({ name, source: { file, path } }: EnvironmentRead): PendingApproval => ({
   kind: "environment",
   file,

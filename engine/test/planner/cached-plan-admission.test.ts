@@ -82,9 +82,7 @@ const harness = async (
     ...(options.modules ?? []),
   ];
   const planner = AppPlannerLayer.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(Registry.layerWith({ app: false, user: false }, modules), pathsServiceLayer()),
-    ),
+    Layer.provide(Layer.mergeAll(Registry.layerWith({ user: false }, modules), pathsServiceLayer())),
   );
   const entries: Array<AppPlan | null> = [];
   const original = AppPlanCache.readCachedAppPlan;

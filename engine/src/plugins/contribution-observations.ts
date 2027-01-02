@@ -1,4 +1,4 @@
-import type { LandoRuntimeBootstrapError } from "@lando/sdk/errors";
+import type { HostApprovalRequiredError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import type {
   CertificateAuthorityContribution as CertificateAuthorityFactory,
   ExecutableCommandLoader,
@@ -12,6 +12,7 @@ import type { PluginImplementation } from "./implementation-identity.ts";
 import { type ManifestDiagnostic, selectPluginManifests } from "./manifest-selection.ts";
 import type { DiscoveredPlugin } from "./plugin-discovery.ts";
 import type { PluginPackageRoot } from "./plugin-package-root.ts";
+import type { ProjectPluginMode, ProjectPluginSelection } from "./project-plugins.ts";
 
 export type PluginContributionSource = "bundled" | "system" | "user" | "app" | "explicit";
 
@@ -57,6 +58,10 @@ export interface PluginContributionGraphShape {
   readonly hostContext: Context.Context<never>;
   /** Present only for runtime graphs with app-local discovery enabled. Never imports candidate plugins. */
   readonly matchesAppPluginSelection?: (appRoot: string) => Effect.Effect<boolean>;
+  /** Why this runtime can't use the own plugins of the app at `appRoot`. Present like the one above. */
+  readonly appPluginRefusal?: (appRoot: string) => Effect.Effect<HostApprovalRequiredError | undefined>;
+  /** What the app's own plugins in this graph were selected from. */
+  readonly projectPluginCoordinates?: ProjectPluginSelection["coordinates"] | undefined;
 }
 
 /**
@@ -94,7 +99,7 @@ export class PluginContributionGraph extends Context.Service<
     modules: ReadonlyArray<LandoPluginModule> = bundledPluginModules(),
   ): Layer.Layer<
     PluginContributionGraph,
-    LandoRuntimeBootstrapError,
+    HostApprovalRequiredError | LandoRuntimeBootstrapError,
     PathsService | Exclude<R, Scope.Scope>
   > => {
     // Keep the synchronous factory available without loading installed plugins just to read the graph.
@@ -126,6 +131,8 @@ export interface PluginContributionGraphPolicy<R = unknown> {
   };
   readonly externalImports: boolean;
   readonly cwd: string;
+  /** Left out, nobody is asked, and a plugin of the project that waits for an approval is refused. */
+  readonly projectPlugins?: ProjectPluginMode | undefined;
 }
 
 export const mergeLoadedPluginSources = (

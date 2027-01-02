@@ -59,6 +59,7 @@ test("a leading refusal reads wrapper output intent without loading plugins or r
       join(f.root, ".lando/plugins/@example-trapped/index.ts"),
       `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(marker)}, "imported");`,
     );
+    await f.approve();
     await f.landofile("tooling:\n  wrapped:\n    service: :host\n    cmd: echo wrapper\n    wrapper: true\n");
     const cachePath = appCommandCachePath(
       f.env.LANDO_USER_CACHE_ROOT,

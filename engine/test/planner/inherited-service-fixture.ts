@@ -35,7 +35,7 @@ export const inheritedServiceRegistry = (
         loadServiceType: (id) => (id === child.id ? Effect.succeed(composed) : registry.loadServiceType(id)),
       });
     }),
-  ).pipe(Layer.provide(Registry.layerWith({ user: false, app: false })));
+  ).pipe(Layer.provide(Registry.layerWith({ user: false })));
 
 export const planInherited = (
   parent: string,

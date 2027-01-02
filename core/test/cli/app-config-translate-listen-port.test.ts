@@ -16,7 +16,7 @@ import { withCwd } from "../_support/temp-cwd.ts";
 import { withFixture } from "./translate-lando3-fixture.ts";
 
 // Explicit Node types read package.json for the package manager, so planning needs FileSystem.
-const bundledCatalog = Layer.merge(pluginRegistryLayer({ user: false, app: false }), BunFileSystem.layer);
+const bundledCatalog = Layer.merge(pluginRegistryLayer({ user: false }), BunFileSystem.layer);
 
 test.each([
   ["mysql:8.0", "MYSQL_TCP_PORT", 3307],

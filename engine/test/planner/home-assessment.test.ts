@@ -60,7 +60,7 @@ test.each([
   // When
   const result = await Effect.runPromise(
     Effect.flatMap(PluginRegistry, (registry) => assessServiceHome(registry, "database", service)).pipe(
-      Effect.provide(PluginRegistryLayer.layerWith({ user: false, app: false })),
+      Effect.provide(PluginRegistryLayer.layerWith({ user: false })),
     ),
   );
   // Then

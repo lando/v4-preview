@@ -9,7 +9,7 @@ import { serviceTypeFacts } from "@lando/service-lando";
 import { Effect } from "effect";
 import { withFixture } from "./translate-lando3-fixture.ts";
 
-const bundledCatalog = pluginRegistryLayer({ user: false, app: false });
+const bundledCatalog = pluginRegistryLayer({ user: false });
 const loader = makeConfigTranslators({
   decomposers: new Map(),
   recipeOptions: new Map(),

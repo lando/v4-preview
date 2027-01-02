@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-writer";
 import { appToolingCompilationCachePath } from "@lando/engine/cache/paths";
+import { approveProjectPlugins } from "@lando/engine/testing/project-plugins";
+import { makeLandoPaths } from "@lando/paths";
 import { ToolingInputRevision } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
@@ -31,7 +33,7 @@ const fixture = async () => {
 };
 
 const installLocalPlugin = async (
-  root: string,
+  { root, env }: Pick<Awaited<ReturnType<typeof fixture>>, "root" | "env">,
   marker: string,
   options: { readonly id?: string; readonly summary?: string } = {},
 ) => {
@@ -63,6 +65,7 @@ export const commands = new Map([[${JSON.stringify(id)}, async () => ({
   bootstrap: "plugins", resultSchema: Schema.String, run: () => RuntimeCwd,
 })]]);`,
   );
+  await approveProjectPlugins(root, makeLandoPaths({ env }));
 };
 
 test("bundled commands appear in text, JSON/YAML catalogs and namespace help", async () => {
@@ -218,7 +221,7 @@ test("nested app plugin discovery does not parse a malformed Landofile", async (
   const f = await fixture();
   try {
     await writeFile(join(f.root, ".lando.yml"), "name: [malformed\n");
-    await installLocalPlugin(f.root, join(f.root, "imported"));
+    await installLocalPlugin(f, join(f.root, "imported"));
     const nested = join(f.root, "nested/deeper");
     await mkdir(nested, { recursive: true });
     const result = await f.invoke(["help", "--all", "--format", "json"], nested);
@@ -249,7 +252,7 @@ test("cold root, built-in target and core topic help do not acquire plugin entri
       }),
     );
     const marker = join(f.root, "imported");
-    await installLocalPlugin(f.root, marker);
+    await installLocalPlugin(f, marker);
     await mkdir(f.env.LANDO_USER_DATA_ROOT, { recursive: true });
     await symlink(join(f.root, ".lando/plugins"), join(f.env.LANDO_USER_DATA_ROOT, "plugins"));
     const cold = await f.invoke(["--help"], tmpdir());
@@ -278,7 +281,7 @@ test("repeated programmatic runCli calls acquire discovery for each cwd", async 
   const f = await fixture();
   try {
     await writeFile(join(f.root, ".lando.yml"), "name: repeated-help\n");
-    await installLocalPlugin(f.root, join(f.root, "imported"));
+    await installLocalPlugin(f, join(f.root, "imported"));
     const script = `import {runCli} from ${JSON.stringify(join(repo, "core/src/cli/index.ts"))};
 import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
 for (const cwd of ${JSON.stringify([f.root, tmpdir()])}) await runCli({ argv: ["help", "--format=json"], rootUrl: ${JSON.stringify(cli)}, discovery: {cwd, resolver: makeAppDiscoveryResolver()} });`;
@@ -310,7 +313,7 @@ test("invalid plugin manifests produce diagnostics without collapsing discovery"
   const f = await fixture();
   try {
     await writeFile(join(f.root, ".lando.yml"), "name: unavailable-discovery\n");
-    await installLocalPlugin(f.root, join(f.root, "imported"));
+    await installLocalPlugin(f, join(f.root, "imported"));
     const manifestPath = join(f.root, ".lando/plugins/fixture/package.json");
     const packageJson = await Bun.file(manifestPath).json();
     packageJson.landoPlugin.contributes.commands = ["local:inspect"];
@@ -355,7 +358,7 @@ test.each([
   f.env.LANDO_TEST_API_TOKEN = secret;
   try {
     await writeFile(join(f.root, ".lando.yml"), "name: redacted-help\n");
-    await installLocalPlugin(f.root, join(f.root, "imported"), { summary: `Inspect ${secret}` });
+    await installLocalPlugin(f, join(f.root, "imported"), { summary: `Inspect ${secret}` });
     // When
     const result = await f.invoke(args);
     // Then
@@ -374,7 +377,7 @@ test.each(["fresh", "missing"])(
     const f = await fixture();
     try {
       await writeFile(join(f.root, ".lando.yml"), "name: app-plugin\n");
-      await installLocalPlugin(f.root, join(f.root, "imported"), { id: "app:inspect" });
+      await installLocalPlugin(f, join(f.root, "imported"), { id: "app:inspect" });
       if (state === "fresh")
         await Effect.runPromise(
           writeAppCommandCacheStrict({
@@ -406,7 +409,7 @@ test("programmatic plugin execution uses discovery cwd rather than process cwd",
   const f = await fixture();
   try {
     await writeFile(join(f.root, ".lando.yml"), "name: execution-cwd\n");
-    await installLocalPlugin(f.root, join(f.root, "imported"));
+    await installLocalPlugin(f, join(f.root, "imported"));
     const script = `import {runCli} from ${JSON.stringify(join(repo, "core/src/cli/index.ts"))};
 import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
 await runCli({ argv: ["local:inspect", "--format=json"], rootUrl: ${JSON.stringify(cli)}, discovery: {cwd: ${JSON.stringify(f.root)}, resolver: makeAppDiscoveryResolver()} });`;
@@ -438,7 +441,7 @@ test("full listings omit plugin rows owned by fresh app tooling", async () => {
       join(f.root, ".lando.yml"),
       "name: tooling-winner\ntooling:\n  inspect:\n    cmd: echo tooling\n",
     );
-    await installLocalPlugin(f.root, join(f.root, "imported"), {
+    await installLocalPlugin(f, join(f.root, "imported"), {
       id: "app:inspect",
       summary: "Shadowed plugin fixture",
     });
@@ -491,7 +494,7 @@ test.each(["plain", "lando"])("plugin topic honors active %s renderer on a TTY",
   const f = await fixture();
   try {
     await writeFile(join(f.root, ".lando.yml"), "name: styled-topic\n");
-    await installLocalPlugin(f.root, join(f.root, "imported"));
+    await installLocalPlugin(f, join(f.root, "imported"));
     const script = `import {runCli} from ${JSON.stringify(join(repo, "core/src/cli/index.ts"))};
 Object.defineProperty(process.stdout, "isTTY", { value: true });
 delete process.env.NO_COLOR;

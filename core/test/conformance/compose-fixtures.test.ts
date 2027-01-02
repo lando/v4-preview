@@ -84,7 +84,7 @@ const fixtureCases: ReadonlyArray<FixtureCase> = await Promise.all(
   }),
 );
 
-const registryLayer = PluginRegistryLayer.layerWith({ app: false, user: false });
+const registryLayer = PluginRegistryLayer.layerWith({ user: false });
 const plannerLayer = AppPlannerLayer.layer.pipe(
   Layer.provide(Layer.mergeAll(BunFileSystem.layer, Layer.succeed(PathsService, makeLandoPaths()))),
 );

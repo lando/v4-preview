@@ -41,10 +41,56 @@ From an app root (or a nested cwd inside it), Lando also reads `<appRoot>/.lando
 
 App entries override the same plugin name from the user root or the bundled set. A bad user manifest does not hide a healthy bundled plugin.
 
+Each entry in the registry names a plugin and the folder it lives in. A relative `path` starts at the app root:
+
+```json
+{
+  "@example/demo": {
+    "name": "@example/demo",
+    "version": "1.0.0",
+    "path": "./.lando/plugins/demo"
+  }
+}
+```
+
+### Approve an app's plugins
+
+A plugin in a project is code that runs on your computer, so Lando asks before it runs one. Review the plugin's files, then run this from the app directory on your host:
+
+```sh
+lando app:trust
+```
+
+Without that, a command that reads or runs the app asks in a terminal:
+
+```text
+  Run the plugin @example/demo whenever Lando works with the app
+    A change to any of its files asks again.
+    from .lando/plugins/demo/package.json
+```
+
+The question also says when the plugin replaces one of Lando's own. Where Lando can't ask, such as in a script or with `--format=json`, the command fails with `HostApprovalRequiredError` and lists every plugin that waits. [Approve what a project can do on your computer](../config/project-approval.mdx) covers scripts, `--trust-project`, and how to revoke an approval.
+
+Your approval covers every file in the plugin's folder, including `node_modules`. If one is added, changed, or removed, Lando asks again. Going back to files you approved before doesn't ask. Lando runs its own copy of the files you approved, so an edit has no effect until you approve it. Files that a plugin writes into that copy don't stay there, so a plugin keeps its data in [`PluginState`](./authoring-new-plugin.mdx#store-state-and-coordinate-concurrent-runs). While you write a plugin, [link it](./link-local-plugin.mdx) instead, and your edits apply to the next command without a question.
+
+Some commands don't need the plugins, so they leave them out and don't ask: help, shell completion, `lando doctor`, `lando app:trust list`, and `lando app:trust revoke`. `lando help --all` and `lando doctor` name the plugins that wait. Shell completion doesn't offer the commands of an app's own plugins.
+
+`lando app:trust` reads the whole project with its plugins, so one run is enough, also when a service gets its type from one of them. If a plugin is missing, broken, or can't load, the command names it and approves nothing.
+
 When you [fork an app with `lando scratch --fork --source`](../scratch/fork-existing-app.mdx#fork-an-app-from-another-directory),
 Lando reads the source app's registry instead of the working directory's
-app registry. Local plugins run as host code without a separate prompt.
-Only point `--source` at an app whose local plugins you trust.
+app registry, and uses what you approved for the source app.
+
+### Keep a plugin inside its folder
+
+Lando refuses an app plugin that it can't copy as a whole. The error names the file and what to do:
+
+- A link that leads outside the plugin's folder, or to nothing. Put the files in the folder instead.
+- A file that isn't a regular file, folder, or link, such as a socket.
+- More than 20,000 files and folders, or more than 256 MiB.
+- A `package.json` whose plugin name differs from the name in the registry.
+
+A plugin can't load packages from the `node_modules` folder of the app around it. Install what it needs in the plugin's own folder.
 
 ## Verify
 

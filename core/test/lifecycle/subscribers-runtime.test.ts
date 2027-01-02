@@ -3,8 +3,10 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeBootstrapLifecycleTracker } from "@lando/engine/runtime/bootstrap-lifecycle";
+import { approveProjectPlugins } from "@lando/engine/testing/project-plugins";
 import { McpRuntimeConfig, type McpRuntimeConfigShape, McpService } from "@lando/mcp/service";
 import { makeStdioClient, testAppGenerations } from "@lando/mcp/testing";
+import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { taggedErrorJson } from "@lando/sdk/command-result";
@@ -375,6 +377,7 @@ describe("subscriber runtime integration", () => {
         process.chdir(appRoot);
         process.env.LANDO_USER_CONF_ROOT = join(root, "config");
         process.env.LANDO_USER_DATA_ROOT = join(root, "data");
+        await approveProjectPlugins(appRoot, makeLandoPaths({ env: process.env }));
         const effectiveManifest = await Effect.runPromise(
           Effect.gen(function* () {
             const plugins = yield* PluginRegistry;

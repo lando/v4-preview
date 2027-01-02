@@ -288,20 +288,20 @@ const normalizeExternalContributionModules = async (
   };
 };
 
-export const loadInstalledPluginManifest = async (
-  root: string | PluginPackageRoot,
-): Promise<PluginManifest> => {
-  const packageRoot = typeof root === "string" ? await pinPluginPackageRoot(root) : root;
-  const packageJsonPath = join(packageRoot.canonical, "package.json");
+const pluginPackageJsonError = (packageJsonPath: string, cause: unknown) =>
+  pluginManifestError(
+    `Plugin package.json is invalid: ${packageJsonPath}`,
+    cause,
+    `Make ${packageJsonPath} readable and fix its JSON syntax.`,
+  );
+
+/** The manifest in the text of a package.json. Its module paths are still as written. */
+export const parseInstalledPluginManifest = (text: string, packageJsonPath: string): PluginManifest => {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await readFile(packageJsonPath, "utf8"));
+    parsed = JSON.parse(text);
   } catch (cause) {
-    throw pluginManifestError(
-      `Plugin package.json is invalid: ${packageJsonPath}`,
-      cause,
-      `Make ${packageJsonPath} readable and fix its JSON syntax.`,
-    );
+    throw pluginPackageJsonError(packageJsonPath, cause);
   }
   const candidate = pluginManifestCandidate(parsed);
   const decoded = Schema.decodeUnknownResult(PluginManifest)(candidate, { onExcessProperty: "error" });
@@ -312,7 +312,21 @@ export const loadInstalledPluginManifest = async (
       `Correct the reported manifest fields in ${packageJsonPath}.`,
     );
   }
-  return normalizeExternalContributionModules(packageRoot, decoded.success);
+  return decoded.success;
+};
+
+export const loadInstalledPluginManifest = async (
+  root: string | PluginPackageRoot,
+): Promise<PluginManifest> => {
+  const packageRoot = typeof root === "string" ? await pinPluginPackageRoot(root) : root;
+  const packageJsonPath = join(packageRoot.canonical, "package.json");
+  const text = await readFile(packageJsonPath, "utf8").catch((cause: unknown) => {
+    throw pluginPackageJsonError(packageJsonPath, cause);
+  });
+  return normalizeExternalContributionModules(
+    packageRoot,
+    parseInstalledPluginManifest(text, packageJsonPath),
+  );
 };
 
 export const loadInstalledPlugin = async (

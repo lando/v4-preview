@@ -203,7 +203,7 @@ export const appliedClientFixture = (
     Layer.provide(
       input.inherited === undefined
         ? Registry.layerWith({ bundled: false }, [])
-        : Registry.layerWith({ user: false, app: false }),
+        : Registry.layerWith({ user: false }),
     ),
   );
   const layer = Layer.mergeAll(

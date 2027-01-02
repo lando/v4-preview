@@ -1,10 +1,11 @@
+import { dirname, relative } from "node:path";
 import { hasCapturedLandofile } from "@lando/landofile/app-resolution";
 import { presentLandofileLayers, representativeLandofileLayer } from "@lando/landofile/layers";
 import { shellArg } from "@lando/paths/shell-quote";
 import { planRedactionValues } from "@lando/redaction/plan-values";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
-import { LandofileValidationError, StateStoreError } from "@lando/sdk/errors";
+import { HostApprovalRequiredError, LandofileValidationError, StateStoreError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import {
   type AbsolutePath,
@@ -22,6 +23,7 @@ import {
 import { storeErrorRemediation } from "@lando/state-store";
 import { DateTime, Effect, Option, Result, Schema } from "effect";
 import { type ResolvedAppTarget, loadUserLandofileAt } from "../landofile/app-resolution.ts";
+import { PluginContributionGraph } from "../plugins/contribution-graph.ts";
 import { isMissingGrant } from "../project-approval/authorize.ts";
 import { STOP_EVENTS, firedEventNeeds, requireFiredEvents } from "../project-approval/plan-exposure.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -94,6 +96,22 @@ const errorText = (error: unknown): string => {
   return `${at}${message.replace(/\.$/u, "")}${more}`;
 };
 
+/** An approval that is missing names what waits, since a notice lists no items. */
+const skipForError = (root: string, reason: string, error: unknown): LandofileEventSource => {
+  if (!Schema.is(HostApprovalRequiredError)(error)) return skip("warn", reason, errorText(error));
+  const waiting = error.items.map(({ kind, file }) => {
+    const path = relative(root, file);
+    return kind === "plugin" ? `the plugin in ${dirname(path)}` : path;
+  });
+  return {
+    kind: "skip",
+    level: "warn",
+    reason,
+    remediation: error.remediation,
+    detail: isMissingGrant(error) ? `Lando needs your approval for ${waiting.join(", ")}` : errorText(error),
+  };
+};
+
 /** Whether the applied root itself holds a Landofile; a Landofile in a parent folder is another app's. */
 export const landofilePresentAt = (root: string): Effect.Effect<Result.Result<boolean, string>> =>
   presentLandofileLayers(root).pipe(
@@ -118,10 +136,21 @@ const planLandofileEvents = Effect.fnUntraced(function* (
   const landofileService = yield* LandofileService;
   const planned = yield* loadUserLandofileAt(landofileService, root).pipe(
     Effect.flatMap((landofile) =>
-      AppPlanner.use((planner) => planner.plan(landofile, { purpose: "existing" })),
+      AppPlanner.use((planner) => planner.plan(landofile, { purpose: "existing" })).pipe(
+        // A plugin that waits leaves its service types unknown, which says nothing about why.
+        Effect.catch(
+          Effect.fnUntraced(function* (error) {
+            const graph = yield* Effect.serviceOption(PluginContributionGraph);
+            const refusal = Option.isNone(graph)
+              ? undefined
+              : yield* graph.value.appPluginRefusal?.(root) ?? Effect.void;
+            return yield* Effect.fail(refusal ?? error);
+          }),
+        ),
+      ),
     ),
     Effect.map((plan): LandofileEventSource => ({ kind: "plan", plan })),
-    Effect.catch((error) => Effect.succeed(skip("warn", loadFailure, errorText(error)))),
+    Effect.catch((error) => Effect.succeed(skipForError(root, loadFailure, error))),
   );
   if (planned.kind === "skip") return planned;
   const desired = planned.plan;

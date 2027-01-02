@@ -355,7 +355,7 @@ test("a process user planned by a service type feature wins", async () => {
         planApp(
           { purpose: "create", landofile, providerCapabilities: keepId, host },
           Layer.merge(
-            Registry.layerWith({ app: false, user: false }, [...bundledPluginModules(), plugin]),
+            Registry.layerWith({ user: false }, [...bundledPluginModules(), plugin]),
             fileSyncEngineLayer({ ...TestFileSyncEngine, id: "mutagen" }),
           ),
         ),

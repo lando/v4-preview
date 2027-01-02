@@ -50,9 +50,10 @@ subdirectory of `site` works too. If Lando can't find an app from that
 directory, it fails without creating a scratch.
 
 The `lando scratch` command uses the source app's local plugins, not the
-plugins from the directory where you run it. These plugins run as host code,
-just as they would if you ran Lando inside the source app. Only fork apps whose
-[local plugins you trust](../plugins/discovery-scopes.mdx#app).
+plugins from the directory where you run it. Lando runs them if you approved
+them in the source app, and asks otherwise. A yes to the fork's question counts
+for that fork only. To approve them for later forks too, run `lando app:trust`
+in the source app. See [Approve an app's plugins](../plugins/discovery-scopes.mdx#approve-an-apps-plugins).
 
 If you call scratch from an existing runtime, the runtime keeps the plugins
 it has already loaded. With app-local discovery enabled, it refuses a source
@@ -499,7 +500,7 @@ yield* Effect.promise(async () => {
   await Bun.write(join(context.testDir, "refused", ".lando.stop"), "");
 });
 const fork = (source: string, extra: readonly string[] = []) =>
-  context.runCli(["lando", "scratch", "--fork", "--source", source, "--detach", "--format=json", ...extra]);
+  context.runCli(["lando", "scratch", "--fork", "--source", source, "--detach", "--trust-project", "--format=json", ...extra]);
 const failures = [
   ["source app", ["--from", "lamp"], 1, { _tag: "ScratchSourceUnresolvedError" }],
   ["source app", ["--from= "], 1, { _tag: "ScratchSourceUnresolvedError" }],

@@ -71,7 +71,7 @@ const plan = (services: Readonly<Record<string, unknown>>, overrides = false) =>
           providerCapabilities: { ...TestRuntimeProvider.capabilities, artifactBuild: true },
         },
         overrides
-          ? PluginRegistry.layerWith({ app: false, user: false }, [...bundledPluginModules(), plugin])
+          ? PluginRegistry.layerWith({ user: false }, [...bundledPluginModules(), plugin])
           : PluginRegistry.layer,
       );
     }),

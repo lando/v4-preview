@@ -29,9 +29,7 @@ const registry = makeTestRuntimeProviderRegistry({
 const runSelection = async (profiles: readonly string[]) => {
   const root = AbsolutePath.make(await realpath(await mkdtemp(join(tmpdir(), "lando-worktree-profile-"))));
   const planner = plannerLayer.pipe(
-    Layer.provide(
-      Layer.mergeAll(layerWith({ app: false, user: false }, bundledPluginModules()), pathsServiceLayer()),
-    ),
+    Layer.provide(Layer.mergeAll(layerWith({ user: false }, bundledPluginModules()), pathsServiceLayer())),
   );
   const service = { type: "lando", image: "alpine:3", home: false };
   try {

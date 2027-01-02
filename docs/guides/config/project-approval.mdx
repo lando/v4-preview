@@ -60,7 +60,7 @@ Approved for /home/you/work/shop:
 
 ## What Lando asks about
 
-| In your Landofile | The question |
+| In your project | The question |
 | --- | --- |
 | A mount, config file, or [secret file](./secret-files.mdx) from outside the project | Let a service read, or read and change, that file or folder. |
 | `env_file` outside the project, on a service or in `serviceDefaults` | Let the service read the file. Its values become environment variables. |
@@ -72,6 +72,7 @@ Approved for /home/you/work/shop:
 | A readiness command with [`target: host`](../services/wait-for-your-app.mdx) | Run that command on your computer while the service starts. |
 | Host tooling, event steps that run on your computer, and project scripts | Run those commands. [Run tasks at app lifecycle events](../landofile/events.mdx) shows the question and its rules, and [Run host scripts with Bun Shell](../tooling/bun-shell-scripts.mdx) covers scripts. |
 | A [TypeScript Landofile layer](../landofile/your-landofile.mdx#replace-or-remove-a-value-with-override-and-reset) | Run that file and its imports on your computer. |
+| A plugin in the project's `.lando/plugins` folder | Run that plugin whenever Lando works with the app. [Approve an app's plugins](../plugins/discovery-scopes.mdx#approve-an-apps-plugins) says what the approval covers. |
 | A [Git include](../landofile/includes-and-lockfile.mdx#pin-a-remote-include) that needs your credentials | Sign in to fetch it. |
 | A variable set in your host environment | Let the project read that variable, including when a container task uses it or a secret takes its value from it. |
 | A [`${secret:...}` reference](./secret-stores.mdx) | Read that secret, from 1Password or from a `LANDO_SECRET_` variable. |
@@ -124,7 +125,7 @@ Two settings fail `lando app:config:lint` and `lando start`, and no approval all
 
 ## When Lando asks again
 
-`lando start` puts everything that is new or changed in one question, before it starts anything. Lando asks earlier for a TypeScript layer, an include that uses a variable from your environment, or a Git include that needs your credentials. If you answer no, the command stops and asks nothing else.
+`lando start` puts everything that is new or changed in one question, before it starts anything. Lando asks earlier for a TypeScript layer or a plugin of the project, an include that uses a variable from your environment, or a Git include that needs your credentials. If you answer no, the command stops and asks nothing else.
 
 The question marks a setting that you approved before with another value: `This changed since you approved it.` In JSON, that item has `"changed": true`. Lando can't tell this for an entry of `env_file`, or for a step of an event unless a task or script that it runs changed.
 
@@ -133,6 +134,8 @@ Taking something away doesn't ask again. You can remove a device or a power from
 Your answer adds to what you approved before, so going back to an earlier version of your Landofile doesn't ask again. `lando app:trust` replaces it: only what the project needs now stays approved, plus access to your Git credentials. Use it to review the whole project at once, or to drop approvals for old versions.
 
 If the project has an error that hides what a setting allows, such as a seccomp profile that doesn't exist, `lando app:trust` approves nothing. It names the reason and points you to `lando app:config:lint`.
+
+It also approves nothing if one of the [project's own plugins](../plugins/discovery-scopes.mdx#approve-an-apps-plugins) is missing, broken, or can't load.
 
 ## Approve in a script
 

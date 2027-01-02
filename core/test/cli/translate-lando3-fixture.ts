@@ -20,7 +20,7 @@ import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 
 // The bundled service catalog and the file system the CLI supplies through its plugin bootstrap.
-const bundledCatalog = Layer.merge(pluginRegistryLayer({ user: false, app: false }), BunFileSystem.layer);
+const bundledCatalog = Layer.merge(pluginRegistryLayer({ user: false }), BunFileSystem.layer);
 
 export const originals = {
   ".lando.yml": "name: commit-test\nrecipe: lamp\nconfig: {php: '8.3'}\n",

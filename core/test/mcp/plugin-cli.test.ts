@@ -2,10 +2,18 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { approveProjectPlugins } from "@lando/engine/testing/project-plugins";
+import { makeLandoPaths } from "@lando/paths";
 import { Schema } from "effect";
 import { McpListResultSchema } from "../../src/cli/commands/meta/mcp-list";
 
 let root: string;
+const env = () => ({
+  ...process.env,
+  LANDO_USER_DATA_ROOT: join(root, "data"),
+  LANDO_USER_CACHE_ROOT: join(root, "cache"),
+  LANDO_USER_CONF_ROOT: join(root, "conf"),
+});
 const cli = resolve(import.meta.dir, "../../bin/lando.ts");
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), "lando-mcp-plugin-cli-"));
@@ -40,6 +48,7 @@ export const commands = new Map(${JSON.stringify(manifest.contributes.commands)}
   run: () => Effect.succeed("fixture"),
 })]));`,
   );
+  await approveProjectPlugins(root, makeLandoPaths({ env: env() }));
 });
 afterAll(async () => {
   if (root !== undefined) await rm(root, { recursive: true, force: true });
@@ -54,12 +63,7 @@ test.each([
 ])("source --list honors external eligibility and deny for $flags", async ({ flags, listed }) => {
   const child = Bun.spawn([process.execPath, cli, "mcp", "--list", "--format", "json", ...flags], {
     cwd: root,
-    env: {
-      ...process.env,
-      LANDO_USER_DATA_ROOT: join(root, "data"),
-      LANDO_USER_CACHE_ROOT: join(root, "cache"),
-      LANDO_USER_CONF_ROOT: join(root, "conf"),
-    },
+    env: env(),
     stdout: "pipe",
     stderr: "pipe",
   });

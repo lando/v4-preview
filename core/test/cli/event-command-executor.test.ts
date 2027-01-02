@@ -13,6 +13,7 @@ import { SCRATCH_EXTENSION_KEY } from "@lando/engine/scratch-app/identity";
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { makeShellRunnerService } from "@lando/engine/services/shell-runner";
+import { approveProjectPlugins, projectPluginServices } from "@lando/engine/testing/project-plugins";
 import { withResolvedCwd } from "@lando/landofile/app-resolution";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { makeLandoPaths } from "@lando/paths";
@@ -2092,8 +2093,16 @@ test("an event step inside an app generation validates with the host's plugins, 
       join(root, "small", "recipe.yml"),
       "id: small\ntitle: Small\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  services:\n    web:\n      type: app-thing\n",
     );
+    const paths = makeLandoPaths({
+      userDataRoot: join(root, "data"),
+      userCacheRoot: join(root, "cache"),
+      userConfRoot: join(root, "conf"),
+    });
+    await approveProjectPlugins(app, paths);
     const resolution = await Effect.runPromise(
-      resolvePluginManifests({ bundled: [], directories: [], cwd: app }),
+      resolvePluginManifests({ bundled: [], directories: [], cwd: app }).pipe(
+        Effect.provide(projectPluginServices(paths)),
+      ),
     );
     expect(resolution.plugins.map(({ manifest }) => String(manifest.name))).toContain(manifest.name);
     const host = await Effect.runPromise(hostPlugins);
@@ -2109,11 +2118,6 @@ test("an event step inside an app generation validates with the host's plugins, 
       hostContext: Context.empty(),
     });
     const harness = makeHarness();
-    const paths = makeLandoPaths({
-      userDataRoot: join(root, "data"),
-      userCacheRoot: join(root, "cache"),
-      userConfRoot: join(root, "conf"),
-    });
     const context = harness.context.pipe(
       Context.add(PathsService, paths),
       Context.add(PluginManifestResolution, resolution),
@@ -2177,6 +2181,7 @@ test("an app that shadows a user plugin's certificate authority does not change 
       userCacheRoot: join(root, "cache"),
       userConfRoot: join(root, "conf"),
     });
+    await approveProjectPlugins(app, paths);
     const graph = await Effect.runPromise(
       Effect.scoped(
         Layer.build(
@@ -2193,7 +2198,7 @@ test("an app that shadows a user plugin's certificate authority does not change 
         ),
       ).pipe(
         Effect.map((context) => Context.get(context, PluginContributionGraph)),
-        Effect.provideService(PathsService, paths),
+        Effect.provide(projectPluginServices(paths)),
       ),
     );
     expect(graph.plugins.find(({ manifest }) => manifest.name === "@example/ca")?.source).toBe("app");

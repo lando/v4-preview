@@ -47,6 +47,8 @@ export class PathsService extends Context.Service<
     readonly platform: HostPlatform;
     // userData-scoped
     readonly pluginsDir: string;
+    /** Lando's own copies of the project plugins you approved, one directory for each approved content. */
+    readonly projectPluginsDir: string;
     readonly pluginStateDir: (pluginId: string) => string;
     readonly appPluginsDir: (appId: string) => string;
     readonly binDir: string;

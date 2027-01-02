@@ -25,7 +25,7 @@ describe("library shell failure characterization", () => {
             renderer: format === "text" ? "plain" : "json",
             plugins: { policy: "bundled-only", layers: [renderer] },
           } as const;
-          const program =
+          const program: Effect.Effect<never, unknown> =
             seam === "layer"
               ? scenario.effect().pipe(Effect.provide(makeLandoRuntime({ ...options, bootstrap: "minimal" })))
               : Effect.scoped(

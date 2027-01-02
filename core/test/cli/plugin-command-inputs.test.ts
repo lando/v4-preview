@@ -64,7 +64,7 @@ describe("recording what a plugin command accepts", () => {
 
   test("keeps a pass-through tail declaration", async () => {
     await f.install(
-      "app",
+      "user",
       "@example/fx",
       [{ id: "fx:run" }],
       commandModule({ "fx:run": `strict: false, args: { command: { type: "string", multiple: true } },` }),
@@ -173,7 +173,7 @@ describe("a value the command's own parser refuses", () => {
 
 describe("reading plugin commands cold", () => {
   test("lists bundled commands with their generated inputs", async () => {
-    const commands = await f.read({ outsideApp: true });
+    const commands = await f.read();
     expect(commands.map(({ id }) => id).sort()).toEqual(
       BUNDLED_COMMAND_DESCRIPTORS.map(({ id }) => id).sort(),
     );
@@ -233,15 +233,9 @@ describe("reading plugin commands cold", () => {
     expect(commands.some(({ id }) => id === "db:export")).toBe(false);
   });
 
-  test("app plugins count only inside their app", async () => {
-    await f.install("app", "@example/fx", [{ id: "fx:one" }], commandModule({ "fx:one": "" }));
-    expect((await f.find("fx:one"))?.source).toBe("app");
-    expect((await f.read({ outsideApp: true })).some(({ id }) => id === "fx:one")).toBe(false);
-  });
-
   test("a broken package or registry loses only its own commands", async () => {
     await f.install("user", "@example/good", [{ id: "good:run" }], commandModule({ "good:run": "" }));
-    await f.install("app", "@example/also", [{ id: "also:run" }], commandModule({ "also:run": "" }));
+    await f.install("system", "@example/also", [{ id: "also:run" }], commandModule({ "also:run": "" }));
     const bad = await f.install(
       "user",
       "@example/bad",
@@ -249,9 +243,9 @@ describe("reading plugin commands cold", () => {
       commandModule({ "bad:run": "" }),
     );
     const ids = async () => (await f.read()).filter(({ source }) => source !== "bundled").map(({ id }) => id);
-    expect(await ids()).toEqual(["good:run", "bad:run", "also:run"]);
+    expect(await ids()).toEqual(["also:run", "good:run", "bad:run"]);
     await writeFile(join(bad, "package.json"), "{");
-    expect(await ids()).toEqual(["good:run", "also:run"]);
+    expect(await ids()).toEqual(["also:run", "good:run"]);
     await writeFile(join(f.pluginsRoots.user, "registry.json"), "[]");
     expect(await ids()).toEqual(["also:run"]);
   });

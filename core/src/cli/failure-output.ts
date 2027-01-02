@@ -4,7 +4,6 @@ import {
   disablePluginsFromSources,
   withCliOutputSelections,
 } from "@lando/engine/runtime/cli-options";
-import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
 import { Cause, Effect, Layer } from "effect";
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import { resolveBuiltInCommand } from "./built-in-command-registry";
@@ -86,21 +85,16 @@ export const staticDispatcherSplit = (argv: ReadonlyArray<string>, head: Invocat
 export const staticCommandTailGlobals = (argv: ReadonlyArray<string>, head?: InvocationHead) =>
   staticCommandTailSplit(argv, head)?.globals ?? argv;
 
-type FailureContext = Pick<CliInvocationContext, "env" | "coldConfig" | "cwd">;
+type FailureContext = Pick<CliInvocationContext, "env" | "coldConfig">;
 
 /** The plugin command dispatch would pick for a canonical id or alias, from manifests alone. */
-const selectedPluginCommandMetadata = async (token: string, { env, coldConfig, cwd }: FailureContext) => {
+const selectedPluginCommandMetadata = async (token: string, { env, coldConfig }: FailureContext) => {
   const paths = { env, coldConfig };
-  // Unresolvable roots or an unreadable parent leave no app, and so no app-local plugins.
-  const app = await makeAppDiscoveryResolver(undefined, undefined, paths)
-    .resolve(cwd)
-    .catch(() => undefined);
   const { readColdPluginCommands } = await import("./plugin-command-inputs");
   const commands = await readColdPluginCommands({
     env,
     paths,
     disable: disablePluginsFromSources(paths),
-    ...(app?.kind === "found" ? { appRoot: app.directory } : {}),
   });
   const command =
     commands.find(({ id }) => id === token) ??

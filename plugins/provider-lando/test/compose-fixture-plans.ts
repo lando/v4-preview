@@ -87,7 +87,7 @@ export const planComposeFixture = Effect.fnUntraced(function* (input: {
     Layer.provide(
       Layer.mergeAll(
         BunFileSystem.layer,
-        PluginRegistryLayer.layerWith({ app: false, user: false }),
+        PluginRegistryLayer.layerWith({ user: false }),
         Layer.succeed(PathsService, input.paths),
       ),
     ),

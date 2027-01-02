@@ -124,7 +124,7 @@ export async function lintConverted(
       const status = invalid.length ? "invalid" : skipped.length ? "incomplete" : "valid";
       return { status, findings, invalid, skipped } as const;
     }),
-  ).pipe(Effect.provide(pluginRegistryLayer({ user: false, app: false })));
+  ).pipe(Effect.provide(pluginRegistryLayer({ user: false })));
   try {
     const result = await Effect.runPromise(run.pipe(Effect.result));
     if (Result.isSuccess(result)) return result.success;

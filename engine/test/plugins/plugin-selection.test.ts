@@ -2,11 +2,11 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
+import { makeLandoPaths } from "@lando/paths";
 import { Effect } from "effect";
-
 import { loadInstalledPlugin } from "../../src/plugins/installed-plugin-loader.ts";
 import { type PluginSelectionPolicy, resolvePluginSelection } from "../../src/plugins/selection.ts";
+import { approveProjectPlugins, projectPluginServices } from "../../src/testing/project-plugins.ts";
 
 const policy: PluginSelectionPolicy = {
   discovery: { bundled: false, system: false, user: true, app: true, disable: [] },
@@ -38,6 +38,9 @@ const installPlugin = async (pluginsDir: string, name: string, entrySource: stri
   return path;
 };
 
+const pathsIn = (root: string) =>
+  makeLandoPaths({ userDataRoot: join(root, "data"), userConfRoot: join(root, "conf") });
+
 const select = (root: string, appRoot: string) =>
   Effect.runPromise(
     resolvePluginSelection({
@@ -45,10 +48,10 @@ const select = (root: string, appRoot: string) =>
       roots: { systemPluginsDir: join(root, "system"), pluginsDir: join(root, "user") },
       modules: [],
       appRoot,
-    }),
+    }).pipe(Effect.provide(projectPluginServices(pathsIn(root)))),
   );
 
-test("the selection fingerprint is stable, sees a newly created app registry, and sees entry edits", () =>
+test("the selection fingerprint is stable and sees a new app registry, its approval, and entry edits", () =>
   withRoot(async (root) => {
     // Given an app with no app-local plugin registry yet
     const app = join(root, "app");
@@ -59,6 +62,8 @@ test("the selection fingerprint is stable, sees a newly created app registry, an
     // When the same inputs are read again, a registry is created, and its entry is edited
     const repeat = await select(root, app);
     await installPlugin(join(app, ".lando/plugins"), "@example/selection", "export const v = 1;\n");
+    const waiting = await select(root, app);
+    await approveProjectPlugins(app, pathsIn(root));
     const installed = await select(root, app);
     await writeFile(join(app, ".lando/plugins/@example/selection/index.ts"), "export const v = 2;\n");
     const edited = await select(root, app);
@@ -66,7 +71,8 @@ test("the selection fingerprint is stable, sees a newly created app registry, an
     // Then only changed inputs change the fingerprint, and the new selection names the app plugin
     expect(repeat.fingerprint).toBe(empty.fingerprint);
     expect(empty.resolution.plugins).toEqual([]);
-    expect(installed.fingerprint).not.toBe(empty.fingerprint);
+    expect(waiting.resolution.plugins).toEqual([]);
+    expect(new Set([empty, waiting, installed].map(({ fingerprint }) => fingerprint)).size).toBe(3);
     expect(
       installed.resolution.plugins.map((plugin) => [plugin.source, String(plugin.manifest.name)]),
     ).toEqual([["app", "@example/selection"]]);
@@ -75,12 +81,12 @@ test("the selection fingerprint is stable, sees a newly created app registry, an
 
 test("an imported entry reloads after an edit", () =>
   withRoot(async (root) => {
-    // Given an app plugin whose entry this process imported
+    // Given an installed plugin whose entry this process imported
     const app = join(root, "app");
     await mkdir(app);
     await writeFile(join(app, ".lando.yml"), "name: stale\n");
     const path = await installPlugin(
-      join(app, ".lando/plugins"),
+      join(root, "user"),
       "@example/stale-entry",
       "export const loaded = 'first';\n",
     );

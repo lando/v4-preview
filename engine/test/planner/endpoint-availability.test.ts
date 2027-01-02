@@ -70,7 +70,7 @@ const resolve = (
       ]),
     ),
   });
-  const registry = Registry.layerWith({ app: false, user: false }, [plugin]);
+  const registry = Registry.layerWith({ user: false }, [plugin]);
   const failedRegistry = Layer.effect(
     PluginRegistry,
     Effect.map(PluginRegistry, (base) =>

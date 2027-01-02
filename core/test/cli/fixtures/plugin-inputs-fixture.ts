@@ -5,7 +5,7 @@ import { createBufferedRendererIO } from "@lando/renderer/io";
 import { runCli } from "../../../src/cli/index.ts";
 import { type ColdPluginCommand, readColdPluginCommands } from "../../../src/cli/plugin-command-inputs.ts";
 
-type PluginSource = "system" | "user" | "app";
+type PluginSource = "system" | "user";
 
 /** One command module body: everything between `resultSchema` and the closing brace is the caller's. */
 export const commandModule = (commands: Readonly<Record<string, string>>, prelude = ""): string =>
@@ -45,7 +45,6 @@ export const createPluginInputsFixture = async () => {
   const pluginsRoots: Readonly<Record<PluginSource, string>> = {
     system: join(root, "system", "plugins"),
     user: join(root, "data", "plugins"),
-    app: join(app, ".lando", "plugins"),
   };
   await mkdir(app, { recursive: true });
   await writeFile(join(app, ".lando.yml"), "name: plugin-inputs\n");
@@ -55,7 +54,7 @@ export const createPluginInputsFixture = async () => {
     await writeFile(join(path, "package.json"), manifest);
     await writeFile(join(path, "index.ts"), module);
   };
-  const registries: Record<PluginSource, Record<string, unknown>> = { system: {}, user: {}, app: {} };
+  const registries: Record<PluginSource, Record<string, unknown>> = { system: {}, user: {} };
   const install = async (
     source: PluginSource,
     name: string,
@@ -93,12 +92,11 @@ export const createPluginInputsFixture = async () => {
     });
     return { code, stdout: io.stdout(), stderr: io.stderr() };
   };
-  const read = (options: { readonly disable?: readonly string[]; readonly outsideApp?: true } = {}) =>
+  const read = (options: { readonly disable?: readonly string[] } = {}) =>
     readColdPluginCommands({
       env,
       paths: {},
       disable: options.disable ?? [],
-      ...(options.outsideApp === true ? {} : { appRoot: app }),
     });
   const find = async (id: string): Promise<ColdPluginCommand | undefined> =>
     (await read()).find((command) => command.id === id);

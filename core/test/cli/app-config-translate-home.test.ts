@@ -17,7 +17,7 @@ import {
 import { loadLando3TranslatorPorts } from "../../src/recipes/lando3-ports.ts";
 
 // The bundled service catalog the CLI supplies through its plugin bootstrap.
-const bundledCatalog = pluginRegistryLayer({ user: false, app: false });
+const bundledCatalog = pluginRegistryLayer({ user: false });
 
 test.each([
   ["backdrop", true, ""],

@@ -1,9 +1,10 @@
 import { assertTopLevelAliasesClaimable } from "@lando/engine/operations/reserved-aliases";
 import type { BootstrapLevel } from "@lando/engine/runtime/bootstrap";
+import type { RuntimeLayerFailure } from "@lando/engine/runtime/runtime-layer-factory";
 import type { LandoRuntimeOptions } from "@lando/engine/runtime/runtime-options";
 import { assertMcpAllowlistSafe } from "@lando/mcp/allowlist";
 import type { ProjectedFailure } from "@lando/sdk/command-result";
-import type { CommandInputValidationError, ConfigError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
+import type { CommandInputValidationError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import { NotImplementedError } from "@lando/sdk/errors";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import type { CommandCompletion, DeprecationNotice, StreamFrameSchema } from "@lando/sdk/schema";
@@ -64,14 +65,14 @@ export interface BuiltInExecutionContext {
   readonly selections: CliOutputSelection;
   readonly signal?: AbortSignal;
   readonly hostProxy?: HostProxyLandoCall;
-  readonly makeRuntime: (
-    options: LandoRuntimeOptions,
-  ) => Layer.Layer<never, ConfigError | LandoRuntimeBootstrapError>;
+  readonly makeRuntime: (options: LandoRuntimeOptions) => Layer.Layer<never, RuntimeLayerFailure>;
 }
 
 export interface BuiltInPreparedExecution<A = unknown, E = unknown, R = unknown> {
   readonly operation?: Effect.Effect<A, E, R>;
   readonly layers?: ReadonlyArray<Layer.Any>;
+  /** Leaves out the plugins of the app in this directory, even those that are approved. */
+  readonly withoutAppPlugins?: true;
   readonly runtime?: Layer.Layer<never, unknown>;
   readonly render?: {
     bivarianceHack(result: A, ctx: RenderContext): RenderedResult;
@@ -91,10 +92,10 @@ export interface BuiltInDispatchContext extends BuiltInExecutionContext {
   readonly resolveRuntime: (
     commandId: string,
     declaredBootstrap: BootstrapLevel,
-    runtime: Layer.Layer<never, ConfigError | LandoRuntimeBootstrapError>,
+    runtime: Layer.Layer<never, RuntimeLayerFailure>,
     context?: CliInvocationContext,
     selections?: CliOutputSelection,
-  ) => Layer.Layer<never, ConfigError | LandoRuntimeBootstrapError>;
+  ) => Layer.Layer<never, RuntimeLayerFailure>;
   readonly formatCommandError: (
     failure: ProjectedFailure,
     commandId: string,

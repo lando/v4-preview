@@ -1,8 +1,10 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { approveProjectPlugins } from "@lando/engine/testing/project-plugins";
 import { runDiscoveryOperation } from "@lando/landofile/operation-scope";
 import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
+import { makeLandoPaths } from "@lando/paths";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { Effect } from "effect";
 import type { HelpTokenResolution } from "../../../src/cli/cli-help.ts";
@@ -210,6 +212,7 @@ export const makeParityApp = async (): Promise<ParityApp> => {
     ["# ---", "# desc: [unterminated", "# ---", "echo broken", ""].join("\n"),
   );
   await installAppPlugin(app);
+  await approveProjectPlugins(app, makeLandoPaths({ env }));
   const { appToolingCompilationCachePath } = await import("@lando/engine/cache/paths");
   const fixture: ParityApp = {
     root,

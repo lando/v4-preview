@@ -18,6 +18,10 @@ import {
 } from "../../src/plugins/contribution-graph.ts";
 import { PluginManifestResolution, resolvePluginManifests } from "../../src/plugins/manifest-resolution.ts";
 import { systemPluginsFromModules } from "../../src/plugins/plugin-discovery.ts";
+import { approveProjectPlugins, projectPluginServices } from "../../src/testing/project-plugins.ts";
+
+const isolatedPaths = (root: string) =>
+  makeLandoPaths({ userDataRoot: join(root, "data"), userConfRoot: join(root, "conf") });
 
 const loaded = (source: LoadedPluginContribution["source"], version: string): LoadedPluginContribution => {
   const manifest = Schema.decodeSync(PluginManifest)({
@@ -46,6 +50,7 @@ describe("plugin contribution source merge", () => {
           [manifest.name]: { name: manifest.name, version: manifest.version, path: pluginPath },
         }),
       );
+      await approveProjectPlugins(root, isolatedPaths(root));
       const graphLayer = PluginContributionGraph.layer<never>(
         {
           cwd: root,
@@ -55,7 +60,7 @@ describe("plugin contribution source merge", () => {
           discovery: { bundled: false, system: false, user: false, app: true, disable: [] },
         },
         [],
-      ).pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths())));
+      ).pipe(Layer.provide(projectPluginServices(isolatedPaths(root))));
       // When
       const plugins = await Effect.runPromise(
         Effect.scoped(
@@ -91,6 +96,7 @@ describe("plugin contribution source merge", () => {
           join(registry, "registry.json"),
           JSON.stringify({ [manifest.name]: { name: manifest.name, version: manifest.version, path } }),
         );
+        await approveProjectPlugins(app, isolatedPaths(root));
       }
       const layer = PluginContributionGraph.layer<never>(
         {
@@ -101,7 +107,7 @@ describe("plugin contribution source merge", () => {
           discovery: { bundled: false, system: false, user: false, app: true, disable: [] },
         },
         [],
-      ).pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths())));
+      ).pipe(Layer.provide(projectPluginServices(isolatedPaths(root))));
       const matches = await Effect.runPromise(
         Effect.scoped(
           Effect.gen(function* () {
@@ -159,7 +165,7 @@ describe("plugin contribution source merge", () => {
       const selected = await Effect.runPromise(
         resolvePluginManifests({
           bundled: [],
-          directories: [{ source: "app", path: registry }],
+          directories: [{ source: "user", path: registry }],
         }),
       );
 

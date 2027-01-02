@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { pinProjectApprovalRoot } from "@lando/engine/project-approval/authorize";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
-import { saveRoutedProjectApprovals } from "../../src/cli/project-typescript-approval.ts";
+import { saveRoutedProjectApprovals } from "../../src/cli/project-code-approval.ts";
 import { processInvocationContext } from "../../src/runtime/invocation-context.ts";
 
 const cli = resolve(import.meta.dirname, "../../bin/lando.ts");
