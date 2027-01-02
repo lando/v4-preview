@@ -991,6 +991,214 @@
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
   },
   {
+    "fixture": "php/examples/5.6",
+    "outcome": {
+      "stage": "lint",
+      "valid": false,
+      "violations": [
+        {
+          "rule": "landofile.validation",
+          "path": ["services", "custom", "configFiles", "php"],
+          "message": "path config/php.ini is missing, unreadable, or a dangling symlink. Create a readable source inside the app and repair any broken symlinks."
+        }
+      ]
+    },
+    "category": "missing-external-context",
+    "reason": "The Landofile references a config file that is not part of the Landofile-only corpus. No missing file or include content is fabricated."
+  },
+  {
+    "fixture": "php/examples/7.0",
+    "outcome": {
+      "stage": "lint",
+      "valid": false,
+      "violations": [
+        {
+          "rule": "landofile.validation",
+          "path": ["services", "custom", "configFiles", "php"],
+          "message": "path config/php.ini is missing, unreadable, or a dangling symlink. Create a readable source inside the app and repair any broken symlinks."
+        }
+      ]
+    },
+    "category": "missing-external-context",
+    "reason": "The Landofile references a config file that is not part of the Landofile-only corpus. No missing file or include content is fabricated."
+  },
+  {
+    "fixture": "php/examples/7.1",
+    "outcome": {
+      "stage": "lint",
+      "valid": false,
+      "violations": [
+        {
+          "rule": "landofile.validation",
+          "path": ["services", "custom", "configFiles", "php"],
+          "message": "path config/php.ini is missing, unreadable, or a dangling symlink. Create a readable source inside the app and repair any broken symlinks."
+        }
+      ]
+    },
+    "category": "missing-external-context",
+    "reason": "The Landofile references a config file that is not part of the Landofile-only corpus. No missing file or include content is fabricated."
+  },
+  {
+    "fixture": "php/examples/7.2",
+    "outcome": {
+      "stage": "lint",
+      "valid": false,
+      "violations": [
+        {
+          "rule": "landofile.validation",
+          "path": ["services", "custom", "configFiles", "php"],
+          "message": "path config/php.ini is missing, unreadable, or a dangling symlink. Create a readable source inside the app and repair any broken symlinks."
+        }
+      ]
+    },
+    "category": "missing-external-context",
+    "reason": "The Landofile references a config file that is not part of the Landofile-only corpus. No missing file or include content is fabricated."
+  },
+  {
+    "fixture": "php/examples/7.3",
+    "outcome": {
+      "stage": "lint",
+      "valid": false,
+      "violations": [
+        {
+          "rule": "landofile.validation",
+          "path": ["services", "custom", "configFiles", "php"],
+          "message": "path config/php.ini is missing, unreadable, or a dangling symlink. Create a readable source inside the app and repair any broken symlinks."
+        }
+      ]
+    },
+    "category": "missing-external-context",
+    "reason": "The Landofile references a config file that is not part of the Landofile-only corpus. No missing file or include content is fabricated."
+  },
+  {
+    "fixture": "php/examples/7.4",
+    "outcome": {
+      "stage": "lint",
+      "valid": false,
+      "violations": [
+        {
+          "rule": "landofile.validation",
+          "path": ["services", "custom", "configFiles", "php"],
+          "message": "path config/php.ini is missing, unreadable, or a dangling symlink. Create a readable source inside the app and repair any broken symlinks."
+        }
+      ]
+    },
+    "category": "missing-external-context",
+    "reason": "The Landofile references a config file that is not part of the Landofile-only corpus. No missing file or include content is fabricated."
+  },
+  {
+    "fixture": "php/examples/8.0",
+    "outcome": {
+      "stage": "lint",
+      "valid": false,
+      "violations": [
+        {
+          "rule": "landofile.validation",
+          "path": ["services", "custom", "configFiles", "php"],
+          "message": "path config/php.ini is missing, unreadable, or a dangling symlink. Create a readable source inside the app and repair any broken symlinks."
+        }
+      ]
+    },
+    "category": "missing-external-context",
+    "reason": "The Landofile references a config file that is not part of the Landofile-only corpus. No missing file or include content is fabricated."
+  },
+  {
+    "fixture": "php/examples/8.1",
+    "outcome": {
+      "stage": "lint",
+      "valid": false,
+      "violations": [
+        {
+          "rule": "landofile.validation",
+          "path": ["services", "custom", "configFiles", "php"],
+          "message": "path config/php.ini is missing, unreadable, or a dangling symlink. Create a readable source inside the app and repair any broken symlinks."
+        }
+      ]
+    },
+    "category": "missing-external-context",
+    "reason": "The Landofile references a config file that is not part of the Landofile-only corpus. No missing file or include content is fabricated."
+  },
+  {
+    "fixture": "php/examples/8.2",
+    "outcome": {
+      "stage": "lint",
+      "valid": false,
+      "violations": [
+        {
+          "rule": "landofile.validation",
+          "path": ["services", "custom", "configFiles", "php"],
+          "message": "path config/php.ini is missing, unreadable, or a dangling symlink. Create a readable source inside the app and repair any broken symlinks."
+        }
+      ]
+    },
+    "category": "missing-external-context",
+    "reason": "The Landofile references a config file that is not part of the Landofile-only corpus. No missing file or include content is fabricated."
+  },
+  {
+    "fixture": "php/examples/8.3",
+    "outcome": {
+      "stage": "lint",
+      "valid": false,
+      "violations": [
+        {
+          "rule": "landofile.validation",
+          "path": ["services", "custom", "configFiles", "php"],
+          "message": "path config/php.ini is missing, unreadable, or a dangling symlink. Create a readable source inside the app and repair any broken symlinks."
+        }
+      ]
+    },
+    "category": "missing-external-context",
+    "reason": "The Landofile references a config file that is not part of the Landofile-only corpus. No missing file or include content is fabricated."
+  },
+  {
+    "fixture": "php/examples/8.4",
+    "outcome": {
+      "stage": "lint",
+      "valid": false,
+      "violations": [
+        {
+          "rule": "landofile.validation",
+          "path": ["services", "custom", "configFiles", "php"],
+          "message": "path config/php.ini is missing, unreadable, or a dangling symlink. Create a readable source inside the app and repair any broken symlinks."
+        }
+      ]
+    },
+    "category": "missing-external-context",
+    "reason": "The Landofile references a config file that is not part of the Landofile-only corpus. No missing file or include content is fabricated."
+  },
+  {
+    "fixture": "php/examples/8.5",
+    "outcome": {
+      "stage": "lint",
+      "valid": false,
+      "violations": [
+        {
+          "rule": "landofile.validation",
+          "path": ["services", "custom", "configFiles", "php"],
+          "message": "path config/php.ini is missing, unreadable, or a dangling symlink. Create a readable source inside the app and repair any broken symlinks."
+        }
+      ]
+    },
+    "category": "missing-external-context",
+    "reason": "The Landofile references a config file that is not part of the Landofile-only corpus. No missing file or include content is fabricated."
+  },
+  {
+    "fixture": "php/examples/custom",
+    "outcome": {
+      "stage": "lint",
+      "valid": false,
+      "violations": [
+        {
+          "rule": "landofile.validation",
+          "path": ["services", "custom81", "configFiles", "php"],
+          "message": "path config/php.ini is missing, unreadable, or a dangling symlink. Create a readable source inside the app and repair any broken symlinks."
+        }
+      ]
+    },
+    "category": "missing-external-context",
+    "reason": "The Landofile references a config file that is not part of the Landofile-only corpus. No missing file or include content is fabricated."
+  },
+  {
     "fixture": "postgres/examples/custom",
     "outcome": {
       "stage": "lint",
