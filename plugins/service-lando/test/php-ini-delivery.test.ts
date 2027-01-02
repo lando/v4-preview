@@ -6,6 +6,7 @@ import { withPathEntries } from "@lando/container-runtime/environment-path-entri
 import { ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { php83ServiceType } from "../src/services/php.ts";
+import { buildStepsOf } from "./support/error-pages.ts";
 import { planMysqlApp as planApp } from "./support/mysql-planner.ts";
 import { refusedIssues } from "./support/refused-plan.ts";
 
@@ -135,9 +136,17 @@ describe("the lando xdebug switch", () => {
   test.each([
     { input: {}, directory: STOCK },
     { input: { environment: { PHP_INI_SCAN_DIR: "/custom" } }, directory: LANDO },
-  ])("writes to $directory on a stock image with $input", async ({ input, directory }) => {
-    expect(await switchFile(input)).toBe(`${directory}/zz-lando-xdebug.ini`);
-  });
+  ])(
+    "writes to $directory on a stock image with $input, as the image build does",
+    async ({ input, directory }) => {
+      const file = `${directory}/zz-lando-xdebug.ini`;
+      expect(await switchFile(input)).toBe(file);
+      const install = buildStepsOf(await planWeb({ ...input, xdebug: "develop" })).find(
+        ({ id }) => id === "service-lando.php:xdebug",
+      );
+      expect(String(install?.command)).toEndWith(` > ${file}`);
+    },
+  );
 
   test.each(authorOwned)("writes to Lando's directory, which %j reads last", async (runtime) => {
     expect(await switchFile(runtime)).toBe(`${LANDO}/zz-lando-xdebug.ini`);

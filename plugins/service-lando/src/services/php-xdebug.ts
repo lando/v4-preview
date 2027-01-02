@@ -5,7 +5,6 @@ import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 import { ServiceConfigIssue } from "./_feature-helpers.ts";
 import type { PhpVia, SupportedPhpVersion } from "./default-images.ts";
 import { phpPinnedFileAcquisition } from "./php-file-acquisition.ts";
-import { STOCK_PHP_INI_DIRECTORY } from "./php-ini-delivery.ts";
 import { peclBuildCommands, peclTarballPath } from "./php-pecl-build.ts";
 import pins from "./php-xdebug-pins.json" with { type: "json" };
 
@@ -82,6 +81,7 @@ export const phpXdebugConfigEnv = (): Readonly<Record<string, string>> => ({
 export const phpXdebugBuildStep = (
   phpVersion: SupportedPhpVersion,
   xdebug: Exclude<PhpXdebug, false>,
+  iniDirectory: string,
 ): ServiceBuildStepIntent => {
   const { mode } = xdebug;
   const { version, sha256, url } = XDEBUG_RELEASE_BY_PHP_VERSION[phpVersion];
@@ -89,7 +89,8 @@ export const phpXdebugBuildStep = (
   const command = [
     "set -eux",
     ...peclBuildCommands(build),
-    `printf "xdebug.mode=${mode}\\nxdebug.client_host=${PHP_XDEBUG_CLIENT_HOST}\\nxdebug.client_port=${String(PHP_XDEBUG_PORT)}\\n" > ${STOCK_PHP_INI_DIRECTORY}/${PHP_XDEBUG_FILE}`,
+    `mkdir -p ${iniDirectory}`,
+    `printf "xdebug.mode=${mode}\\nxdebug.client_host=${PHP_XDEBUG_CLIENT_HOST}\\nxdebug.client_port=${String(PHP_XDEBUG_PORT)}\\n" > ${iniDirectory}/${PHP_XDEBUG_FILE}`,
   ].join(" && ");
 
   return {
