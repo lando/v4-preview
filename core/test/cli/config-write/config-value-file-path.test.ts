@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { link, mkdtemp, open, rm, stat, writeFile } from "node:fs/promises";
+import { link, mkdtemp, open, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { type ValueFileSource, readFileValue } from "../../../src/cli/commands/config-value-file-path.ts";
 
 let dir = "";
@@ -40,7 +40,13 @@ test.skipIf(!posix).each(["value.txt", "hardlink.txt"])(
           `,
           join(dir, name),
         ],
-        { stdin: stdin.fd, stdout: "pipe", stderr: "inherit", timeout: 5_000 },
+        {
+          cwd: resolve(import.meta.dirname, "../../../.."),
+          stdin: stdin.fd,
+          stdout: "pipe",
+          stderr: "inherit",
+          timeout: 5_000,
+        },
       );
       expect(child.exitCode).toBe(0);
       expect(JSON.parse(child.stdout.toString())).toEqual({
@@ -52,6 +58,60 @@ test.skipIf(!posix).each(["value.txt", "hardlink.txt"])(
     }
   },
 );
+
+test.skipIf(!posix)("stdin aliases read injected input or refuse a terminal", async () => {
+  await symlink("/dev/stdin", join(dir, "stdin-link"));
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      `
+        import { existsSync } from "node:fs";
+        import { createBufferedRendererIO } from "@lando/renderer/io";
+        import { Effect } from "effect";
+        import { resolveConfigSetValue } from "./core/src/cli/commands/config-value-file.ts";
+        import { CliInvocation } from "./core/src/runtime/invocation-context.ts";
+        const cwd = process.argv.at(-1);
+        const read = (valueFile, io) => Effect.runPromise(resolveConfigSetValue(
+          {},
+          { command: "app:config:set", label: "app:config", subcommand: "set", key: "name", valueFile },
+        ).pipe(Effect.provideService(CliInvocation, { cwd, env: {}, io, setExitCode: () => {} }), Effect.result));
+        const aliases = [
+          "/dev/stdin",
+          "/dev/./stdin",
+          "//dev/stdin",
+          "/dev/fd/0",
+          "/proc/self/fd/0",
+          "/proc/thread-self/fd/0",
+        ].filter((alias) => existsSync(alias));
+        const outcomes = [await read("stdin-link", createBufferedRendererIO({ stdinIsTTY: true }))];
+        for (const alias of [...aliases, "stdin-link"]) {
+          outcomes.push([alias, await read(alias, createBufferedRendererIO({ stdin: "via " + alias + "\\n" }))]);
+        }
+        console.log(JSON.stringify(outcomes));
+      `,
+      dir,
+    ],
+    {
+      cwd: resolve(import.meta.dirname, "../../../.."),
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "inherit",
+      signal: AbortSignal.timeout(5_000),
+    },
+  );
+  const stdout = await new Response(child.stdout).text();
+  expect(await child.exited).toBe(0);
+  const [terminal, ...aliases]: readonly [unknown, ...(readonly [string, unknown])[]] = JSON.parse(stdout);
+  expect(terminal).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "CommandStdioError", stream: "stdin", reason: "terminal" },
+  });
+  expect(aliases.map(([alias]) => alias)).toEqual(expect.arrayContaining(["/dev/stdin", "stdin-link"]));
+  for (const [alias, result] of aliases) {
+    expect(result, alias).toMatchObject({ _tag: "Success", success: { value: `via ${alias}` } });
+  }
+});
 
 test("aborting a device read after EAGAIN discards partial bytes and closes the file", async () => {
   const retrying = Promise.withResolvers<void>();
