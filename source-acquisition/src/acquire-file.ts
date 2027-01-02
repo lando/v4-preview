@@ -1,30 +1,18 @@
-import { lstat, readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { sha256Hex } from "@lando/sdk/digest";
-import { isErrnoCode } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { archiveTransport } from "./acquire-archive.ts";
 import { SourceAcquisitionError, displaySource } from "./errors.ts";
+import { BLOB } from "./file-tree.ts";
 import { type Storage, io } from "./storage.ts";
 import { acquireTransport } from "./transport.ts";
 import { containedPath } from "./tree.ts";
 import type { FilePin, FileSnapshot, SourceKey, SourceSnapshot, SourceStoreOptions } from "./types.ts";
 
-const BLOB = "file";
-
 const withPath = (snapshot: SourceSnapshot<FilePin>): FileSnapshot => ({
   ...snapshot,
   path: containedPath(snapshot.root, BLOB),
 });
-
-const blobDigest = async (path: string): Promise<string | undefined> => {
-  try {
-    const stats = await lstat(path);
-    return stats.isFile() ? sha256Hex(await readFile(path)) : undefined;
-  } catch (cause) {
-    if (isErrnoCode(cause, "ENOENT")) return undefined;
-    throw cause;
-  }
-};
 
 export const fileAcquisition = (options: SourceStoreOptions, storage: Storage) => ({
   acquireFile: Effect.fn("SourceSession.acquireFile")(function* (locator: {
@@ -44,10 +32,7 @@ export const fileAcquisition = (options: SourceStoreOptions, storage: Storage) =
     const key: SourceKey = { kind: "file", sha256: locator.sha256 };
     const pin: FilePin = { kind: "file", url: locator.url, sha256: locator.sha256 };
     const cached = yield* storage.open(key, pin);
-    if (cached !== undefined) {
-      const snapshot = withPath(cached);
-      if ((yield* io(source, () => blobDigest(snapshot.path))) === locator.sha256) return snapshot;
-    }
+    if (cached !== undefined) return withPath(cached);
     const transport = yield* archiveTransport(options, locator.url);
     const bytes = yield* acquireTransport(locator.url, (signal) => transport.fetch(locator.url, { signal }));
     const actual = sha256Hex(bytes);
@@ -65,9 +50,7 @@ export const fileAcquisition = (options: SourceStoreOptions, storage: Storage) =
       );
     const published = yield* storage.stage((stage) =>
       io(source, () => writeFile(containedPath(stage, "tree", BLOB), bytes, { mode: 0o644 })).pipe(
-        Effect.andThen(
-          storage.publish({ key, pin, stage, source: locator.url, repair: cached !== undefined }),
-        ),
+        Effect.andThen(storage.publish({ key, pin, stage, source: locator.url, repair: true })),
       ),
     );
     return withPath(published);
