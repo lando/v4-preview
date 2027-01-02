@@ -8,7 +8,7 @@ import type { HostEnv } from "./homebrew-trust.ts";
 import { parseCertificate } from "./host-trust.ts";
 import { failureDetail } from "./mkcert-command.ts";
 import { type NssDatabase, inventoryNssDatabases } from "./nss-databases.ts";
-import { type NssStore, inspectNssStore, usableNssLabel } from "./nss-store.ts";
+import { type NssStore, inspectNssStore, nssDisplayText, usableNssLabel } from "./nss-store.ts";
 import {
   installNssCertutil,
   nssInstallLimit,
@@ -45,7 +45,7 @@ const verdict = (database: NssDatabase, store: NssStore): NssVerdict => {
         status: status({
           state: "unknown",
           reason: "inspection-failed",
-          detail: store.reason,
+          detail: `Lando could not read the database: ${nssDisplayText(store.reason)}`,
           remediation: `Close ${database.browser} if the database is locked, then run \`lando doctor\`.`,
         }),
       };
@@ -64,14 +64,17 @@ const verdict = (database: NssDatabase, store: NssStore): NssVerdict => {
       if (legacy === "trusted" && (modern === "missing" || modern === "trusted")) {
         return { action: "leave", status: status({ state: "trusted" }) };
       }
-      if ((legacy === "missing" || legacy === "unsigned-trust") && modern === "trusted") {
+      if (
+        (legacy === "missing" || legacy === "none" || legacy === "unsigned-trust") &&
+        modern === "trusted"
+      ) {
         return {
           action: "repair",
           status: status({
             state: "unknown",
             reason: "older-browsers",
             detail:
-              "Newer browsers trust the local CA here, but a browser with NSS older than 3.114 does not read this entry. Lando cannot tell which NSS version the browser uses.",
+              "Newer browsers trust the local CA here, but browsers with NSS older than 3.114 lack a compatible trust entry. Lando cannot tell which NSS version the browser uses.",
             remediation: "Run `lando setup` to add trust for older browsers.",
           }),
         };
@@ -140,7 +143,8 @@ export const makeNssTrust = ({ processRunner, env, platform, exists = existsSync
     const after = inspectNssStore(database, input.root);
     if (added.exitCode !== 0) {
       let detail = failureDetail(added);
-      const lockedToken = /SEC_ERROR_(?:TOKEN_NOT_LOGGED_IN|BAD_PASSWORD)/u.test(detail);
+      const lockedToken =
+        detail.includes("SEC_ERROR_TOKEN_NOT_LOGGED_IN") || detail.includes("SEC_ERROR_BAD_PASSWORD");
       if (
         before.kind === "absent" &&
         after.kind === "present" &&
@@ -154,7 +158,7 @@ export const makeNssTrust = ({ processRunner, env, platform, exists = existsSync
         if (removed.exitCode !== 0)
           detail += ` Could not remove the incomplete import: ${failureDetail(removed)}`;
       } else if (before.kind === "absent" && after.kind === "unreadable") {
-        detail += ` Could not check for an incomplete import: ${after.reason}`;
+        detail += ` Could not check for an incomplete import: ${nssDisplayText(after.reason)}`;
       }
       return {
         ...unchanged,

@@ -153,7 +153,7 @@ Uninstall leaves the local CA that `lando setup` created in place and trusted, i
 
 If the shared mkcert directory (`CAROOT`) sits inside a directory purge would delete, purge keeps that directory and deletes the rest. The dry run names the path it will keep. Uninstall still finishes, including removal of the CLI. `CAROOT` stays because other tools and other Lando installs on this machine may use it. Keep `rootCA-key.pem` private. If purge cannot tell whether a protected path is inside a directory it would delete, it stops and leaves the CLI in place so you can fix access and run it again.
 
-The plan lists the CA as a manual step in both modes. It gives you the fingerprint, the directory that holds the CA and its private key, and removal instructions for the trust stores Lando knows about. For browser certificate databases, it gives a removal command only when it finds the CA and can name the entry safely. If it can't inspect a database, it tells you why. Remove the CA yourself from any other store where you added it. The commands use your operating system's tools, not Lando, so they still work after `--purge` removes Lando. Preview them with:
+The plan lists the CA as a manual step in both modes. It gives you the fingerprint, the directory that holds the CA and its private key, and removal instructions for the trust stores Lando knows about. For browser certificate databases, it prints a removal command only when it finds the CA and can name the entry safely. Those commands require NSS's `certutil`. If Lando can't read a database, it tells you why. Remove the CA yourself from any other store where you added it. None of the commands needs Lando, so they still work after `--purge`. Preview them with:
 
 ```sh
 lando uninstall --purge --dry-run

@@ -71,10 +71,7 @@ const trustValue = (row: TrustRow, modern: boolean): Exclude<TrustRecord, "missi
   const value = hex(modern ? row.modernValue : row.legacyValue);
   if (value === (modern ? "00000002" : "ce534352")) return "trusted";
   if (value === (modern ? "00000003" : "ce53435a")) return "distrusted";
-  // This includes peer-only trust, not trust as a CA. NSS stores an empty blob as a5005a.
-  const noCaTrust = modern ? ["00000001", "00000004"] : ["ce534351", "ce534353", "ce53435b"];
-  if (value === "a5005a" || noCaTrust.includes(value)) return "none";
-  throw new BrowserDatabaseError("Unknown NSS TLS trust value");
+  return "none";
 };
 
 const sameBytes = (value: unknown, expected: Buffer): boolean =>
@@ -162,8 +159,10 @@ const inspectContents = (cert: Database, keys: Database, root: CertificateFields
   return { kind: "present", label, uniqueLabel: labelRows.length === 1, ...records };
 };
 
+export const nssDisplayText = (text: string): string => text.replace(/[`\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?");
+
 export const usableNssLabel = (store: Extract<NssContents, { kind: "present" }>): boolean =>
-  store.uniqueLabel && store.label.length > 0 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(store.label);
+  store.uniqueLabel && store.label.length > 0 && nssDisplayText(store.label) === store.label;
 
 export const inspectNssStore = (database: NssDatabase, pem: string): NssStore => {
   try {

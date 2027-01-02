@@ -18,7 +18,7 @@ import {
   type HostChangeProposal,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Option, Result } from "effect";
-import { trustStoreSentence } from "../trust-store-sentence";
+import { trustStoreDisplayText, trustStoreSentence } from "../trust-store-sentence";
 import { inputBooleanFlag } from "./setup-inputs";
 import { recordAbsentHostIntegration } from "./setup-service-steps";
 import type { SetupReadinessRecorder } from "./setup-steps";
@@ -54,7 +54,7 @@ const trustSummary = (stores: ReadonlyArray<TrustStoreChange>): string =>
   stores
     .map(
       ({ name, location, state, changed }) =>
-        `${name}${location === undefined ? "" : ` (${location})`}: ${state}${changed ? ", updated" : ""}.`,
+        `${trustStoreDisplayText(name)}${location === undefined ? "" : ` (${trustStoreDisplayText(location)})`}: ${state}${changed ? ", updated" : ""}.`,
     )
     .join(" ");
 
@@ -147,8 +147,8 @@ export const runCaSetupStep = Effect.fn("SetupCommand.runCaSetupStep")(function*
     })
     .pipe(Effect.tapError((cause) => recorder.recordFailure("ca", cause)));
   for (const { name, location, detail } of trustStores.filter(({ changed }) => changed)) {
-    const where = location === undefined ? "" : ` (${location})`;
-    const body = `Trusted the local CA in ${name}${where}.${detail === undefined ? "" : ` ${detail}`}`;
+    const where = location === undefined ? "" : ` (${trustStoreDisplayText(location)})`;
+    const body = `Trusted the local CA in ${trustStoreDisplayText(name)}${where}.${detail === undefined ? "" : ` ${detail}`}`;
     yield* narrate(MessageInfoEvent.make({ body, timestamp: yield* DateTime.now }));
   }
   // Skipping trust installation leaves stores untrusted on purpose; only an installing run warns.

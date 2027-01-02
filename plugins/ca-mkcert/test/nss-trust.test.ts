@@ -891,6 +891,8 @@ describe("NSS trust", () => {
         "-A",
         "-d",
         `sql:${legacyChromium()}`,
+        "-f",
+        "/dev/null",
         "-t",
         "C,,",
         "-n",
@@ -969,9 +971,13 @@ describe("NSS trust", () => {
   });
 
   test("a missing key4.db is unknown, never an invitation to write", async () => {
-    await writeCert9(legacyChromium());
-    const certutil = makeFakeCertutil({});
-    const [row] = await inspect(certutil, await onPath("certutil"));
+    const certutil = makeFakeCertutil({ [legacyChromium()]: [] });
+    await rm(join(legacyChromium(), "key4.db"));
+    await writeFile(join(home, "rootCA.pem"), rootA);
+    const trust = nss(certutil, await onPath("certutil"));
+    const before = await Effect.runPromise(trust.inspect(rootA));
+    const [row] = await Effect.runPromise(trust.install(home, rootA, before));
+    expect(certutil.calls()).toEqual([]);
     expect(row?.status).toMatchObject({ state: "unknown", reason: "inspection-failed" });
     expect(row?.status.detail).toContain("key4.db");
   });

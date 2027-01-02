@@ -1,11 +1,12 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { readdirSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TEST_CERTIFICATES } from "@lando/sdk/test";
 import { Effect } from "effect";
-
+import { readBrowserSqlite } from "../src/browser-sqlite.ts";
 import { inventoryNssDatabases } from "../src/nss-databases.ts";
 import { makeNssTrust } from "../src/nss-trust.ts";
 import { type NssEntry, makeFakeCertutil } from "./support/fake-certutil.ts";
@@ -56,6 +57,13 @@ test.each([
     state: "untrusted",
     reason: "not-trusted-for-tls",
     changed: false,
+  },
+  {
+    name: "legacy no opinion but modern trusted",
+    entries: [entry(",C,", "nss"), entry("C,,", "pkcs11")],
+    state: "unknown",
+    reason: "older-browsers",
+    changed: true,
   },
   {
     name: "modern distrust",
@@ -174,6 +182,39 @@ test("an unknown modern hash mechanism does not authorize a repair", async () =>
   expect(rows.map(({ status }) => [status.state, status.reason])).toEqual([["unknown", "inspection-failed"]]);
 });
 
+test.each([
+  ["nss", "ace536358", "ce534355"],
+  ["pkcs11", "a62c", "00000000"],
+] as const)(
+  "the %s trust-unknown value leaves the CA present without TLS trust",
+  async (format, column, value) => {
+    const { trust } = fixture([entry(",C,", format)]);
+    using cert = new Database(join(dir, "cert9.db"));
+    cert.run(`UPDATE nssPublic SET ${column} = ? WHERE ${column} IS NOT NULL`, [Buffer.from(value, "hex")]);
+
+    const rows = await Effect.runPromise(trust.inspect(rootA));
+    expect(rows.map(({ status }) => [status.state, status.reason])).toEqual([
+      ["untrusted", "not-trusted-for-tls"],
+    ]);
+  },
+);
+
+test("reading a closed WAL database creates no sidecars, even during the read", async () => {
+  fixture([entry("C,,", "nss")]);
+  const file = join(dir, "cert9.db");
+  {
+    using db = new Database(file);
+    db.run("PRAGMA journal_mode=WAL");
+  }
+  const before = (await readdir(dir)).sort();
+  expect(before).toEqual(["cert9.db", "key4.db"]);
+  readBrowserSqlite(file, (db) => {
+    db.query("SELECT id FROM nssPublic").all();
+    expect(readdirSync(dir).sort()).toEqual(before);
+  });
+  expect((await readdir(dir)).sort()).toEqual(before);
+});
+
 test("setup rolls back only the certificate left by a failed primary-password write", async () => {
   const { trust } = fixture([], { addError: "SEC_ERROR_TOKEN_NOT_LOGGED_IN" });
 
@@ -185,6 +226,17 @@ test("setup rolls back only the certificate left by a failed primary-password wr
   });
   const second = await Effect.runPromise(trust.inspect(rootA));
   expect(second[0]?.status.reason).toBe("missing");
+});
+
+test("a failed repair retains the certificate that predated the write", async () => {
+  const { trust } = fixture([{ ...entry("C,,", "nss", true), nickname: "mkcert development CA 4096" }], {
+    addError: "SEC_ERROR_TOKEN_NOT_LOGGED_IN",
+  });
+  const before = await Effect.runPromise(trust.inspect(rootA));
+  const after = await Effect.runPromise(trust.install(home, rootA, before));
+  expect(after[0]?.status.reason).toBe("install-failed");
+  const second = await Effect.runPromise(trust.inspect(rootA));
+  expect(second[0]?.status.reason).toBe("not-trusted-for-tls");
 });
 
 test("Firefox ignores a Profile Groups view that names a profile", async () => {

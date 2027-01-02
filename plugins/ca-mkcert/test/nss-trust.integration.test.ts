@@ -9,6 +9,7 @@ import { TEST_CERTIFICATES } from "@lando/sdk/test";
 import { type Context, Effect, Stream } from "effect";
 
 import { makeNssTrust } from "../src/nss-trust.ts";
+import { makeLocalCaHostMaintainer } from "../src/uninstall-trust.ts";
 
 const socket = process.env.LANDO_TEST_DOCKER_SOCKET;
 const docker = (args: readonly string[]): Promise<ProcessResult> => {
@@ -33,6 +34,7 @@ const checked = async (result: Promise<ProcessResult>): Promise<string> => {
 
 const ROOT = TEST_CERTIFICATES.rootA;
 const LABEL = "independent oracle";
+const QUOTED_LABEL = "Owner's dev CA";
 const CASES = [
   { name: "trusted", legacy: "C,,", listed: "C,,", state: "trusted", reason: undefined },
   { name: "distrusted", legacy: "p,,", listed: "p,,", state: "untrusted", reason: "not-trusted-for-tls" },
@@ -40,6 +42,14 @@ const CASES = [
   { name: "absent", listed: undefined, state: "untrusted", reason: "missing" },
   { name: "both", modern: "C,,", legacy: "C,,", listed: "C,,", state: "trusted", reason: undefined },
   { name: "modern-only", modern: "C,,", listed: "C,,", state: "unknown", reason: "older-browsers" },
+  {
+    name: "modern-with-legacy-no-opinion",
+    modern: "C,,",
+    legacy: ",C,",
+    listed: "C,,",
+    state: "unknown",
+    reason: "older-browsers",
+  },
   {
     name: "unsigned-legacy",
     legacy: "C,,",
@@ -72,7 +82,7 @@ const containerWriter = (exec: Exec): Context.Service.Shape<typeof ProcessRunner
         "-ec",
         `db=$(mktemp -d); trap 'rm -r "$db"' EXIT
        ln -s "$1" "$db/cert9.db"; ln -s "$2" "$db/key4.db"; shift 2
-       cmd=$1; shift; certutil "$cmd" -d "sql:$db" "$@"`,
+       cmd=$1; shift; timeout 5s certutil "$cmd" -d "sql:$db" "$@"`,
         "sh",
         await readlink(join(dir, "cert9.db")),
         await readlink(join(dir, "key4.db")),
@@ -82,6 +92,19 @@ const containerWriter = (exec: Exec): Context.Service.Shape<typeof ProcessRunner
   stream: () => Stream.die("unused"),
   streamWithExit: () => Stream.die("unused"),
 });
+
+const removePrintedEntry = async (exec: Exec, home: string, caroot: string) => {
+  const maintainer = makeLocalCaHostMaintainer({ env: { HOME: home, CAROOT: caroot, PATH: "" } });
+  const plan = await Effect.runPromise(
+    maintainer.uninstall?.plan({ platform: "linux", userDataRoot: caroot, receipts: [] }) ??
+      Effect.die("no uninstall"),
+  );
+  const command = plan
+    .flatMap(({ detail }) => detail?.split("`") ?? [])
+    .find((part) => part.includes("certutil -D"));
+  if (command === undefined) throw new Error("No removal command was printed for the NSS fixture");
+  await checked(exec(["sh", "-ec", command]));
+};
 
 test.skipIf(socket === undefined || process.platform !== "linux")(
   "reads and repairs real NSS stores across Debian 12, Ubuntu 24.04 and Ubuntu 26.04",
@@ -119,10 +142,12 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
           );
           const exec: Exec = (args) =>
             docker(["exec", "--user", `${uid}:${gid}`, "-e", "NSS_TRUST_TYPE=NSS", name, ...args]);
+          const tty: Exec = (args) =>
+            docker(["exec", "-t", "--user", `${uid}:${gid}`, "-e", "NSS_TRUST_TYPE=NSS", name, ...args]);
           const list = (dir: string) => checked(exec(["certutil", "-L", "-d", `sql:${dir}`]));
           const trustFor = (home: string, path = "") =>
             makeNssTrust({
-              processRunner: containerWriter(exec),
+              processRunner: containerWriter(tty),
               env: { HOME: home, PATH: path },
               platform: "linux",
             });
@@ -135,6 +160,7 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
             if ("modern" in entry && image !== "ubuntu:26.04") continue;
             const home = join(root, `${image.replace(":", "-")}-${entry.name}`);
             const dir = join(home, ".pki", "nssdb");
+            const label = entry.name === "trusted" && image === "ubuntu:26.04" ? QUOTED_LABEL : LABEL;
             await mkdir(dir, { recursive: true });
             await checked(
               exec([
@@ -156,7 +182,7 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
                   "-d",
                   `sql:${dir}`,
                   "-n",
-                  LABEL,
+                  label,
                   "-t",
                   entry.modern,
                   "-i",
@@ -166,7 +192,7 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
             }
             if ("legacy" in entry) {
               await checked(
-                exec(["certutil", "-A", "-d", `sql:${dir}`, "-n", LABEL, "-t", entry.legacy, "-i", pem]),
+                exec(["certutil", "-A", "-d", `sql:${dir}`, "-n", label, "-t", entry.legacy, "-i", pem]),
               );
             }
             if ("unsigned" in entry) {
@@ -175,7 +201,7 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
             }
             const listed = (await list(dir))
               .split("\n")
-              .find((line) => line.startsWith(LABEL))
+              .find((line) => line.startsWith(label))
               ?.trim()
               .split(/\s+/u)
               .at(-1);
@@ -186,36 +212,29 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
               entry.reason,
             ]);
             if (entry.name === "primary-password") {
-              const rawAdd = await exec([
-                "certutil",
-                "-A",
-                "-d",
-                `sql:${dir}`,
-                "-n",
-                LABEL,
-                "-t",
-                "C,,",
-                "-i",
-                pem,
-              ]);
-              expect(rawAdd.stderr).toMatch(/SEC_ERROR_(?:TOKEN_NOT_LOGGED_IN|BAD_PASSWORD)/u);
-              if (image === "ubuntu:26.04") expect(await list(dir)).toContain(LABEL);
-              if ((await list(dir)).includes(LABEL)) {
-                await checked(exec(["certutil", "-D", "-d", `sql:${dir}`, "-n", LABEL]));
-              }
               const [after] = await install(home);
               expect(after?.status).toMatchObject({
                 reason: "install-failed",
+                detail: expect.stringMatching(/SEC_ERROR_(?:TOKEN_NOT_LOGGED_IN|BAD_PASSWORD)/u),
                 remediation: expect.stringContaining(pem),
               });
+              expect(after?.status.detail).not.toMatch(/enter password|password or pin/iu);
               expect(await list(dir)).not.toContain("mkcert development CA");
               const [again] = await Effect.runPromise(trustFor(home).inspect(ROOT));
               expect(again?.status.reason).toBe("missing");
             }
-            if (entry.name === "modern-only" || entry.name === "unsigned-legacy") {
+            if (
+              entry.name === "modern-only" ||
+              entry.name === "modern-with-legacy-no-opinion" ||
+              entry.name === "unsigned-legacy"
+            ) {
               const [after] = await install(home);
               expect(after).toMatchObject({ changed: true, status: { state: "trusted" } });
               expect(await list(dir)).toMatch(/independent oracle\s+C,,/u);
+            }
+            if (label === QUOTED_LABEL) {
+              await removePrintedEntry(exec, home, root);
+              expect(await list(dir)).not.toContain(QUOTED_LABEL);
             }
           }
           const sharedDb = join(shared, ".pki", "nssdb");

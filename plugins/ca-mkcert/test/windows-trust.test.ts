@@ -192,5 +192,8 @@ describe("Windows certificate store under WSL", () => {
   ] as const)("is unknown when $name", async ({ answers, onPath, reason }) => {
     const { rows } = await inspect(fakeRunner(answers), { onPath });
     expect(rows).toEqual([expect.objectContaining({ ...STORE, state: "unknown", reason })]);
+    if (reason === "inspection-failed") {
+      expect(rows[0]?.detail).toContain("Lando could not read the Windows Root stores");
+    }
   });
 });

@@ -1,5 +1,5 @@
 import { Database, constants } from "bun:sqlite";
-import { lstatSync, realpathSync } from "node:fs";
+import { closeSync, constants as fsFlags, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { isErrnoCode } from "@lando/sdk/errors";
 
@@ -24,24 +24,24 @@ export const scopedDatabaseFile = (path: string, allowed: (real: string) => bool
 const FLAGS = constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_NOFOLLOW;
 
 export const readBrowserSqlite = <A>(path: string, read: (db: Database) => A): A => {
+  const header = Buffer.alloc(2);
+  const fd = openSync(path, fsFlags.O_RDONLY | fsFlags.O_NOFOLLOW | fsFlags.O_NONBLOCK);
+  try {
+    readSync(fd, header, 0, header.length, 18);
+  } finally {
+    closeSync(fd);
+  }
   const walPresent = regularFile(`${path}-wal`);
   regularFile(`${path}-shm`);
   regularFile(`${path}-journal`);
-  const query = (target: string, flags: number): A => {
-    using db = new Database(target, flags);
-    db.run("PRAGMA trusted_schema=OFF");
-    db.run("PRAGMA busy_timeout=100");
-    return db.transaction(() => read(db))();
-  };
-  try {
-    return query(path, FLAGS);
-  } catch (cause) {
-    // A read-only directory cannot create -shm. Never ignore a WAL or fall back on SQLITE_BUSY.
-    const readOnlyDirectory =
-      isErrnoCode(cause, "SQLITE_READONLY_DIRECTORY") || isErrnoCode(cause, "SQLITE_READONLY_CANTLOCK");
-    if (walPresent || !readOnlyDirectory || regularFile(`${path}-wal`)) throw cause;
-    return query(`${pathToFileURL(path).href}?immutable=1`, FLAGS | constants.SQLITE_OPEN_URI);
-  }
+  // SQLite otherwise creates -wal and -shm for a closed WAL database, even with READONLY.
+  const immutable = header[0] === 2 && header[1] === 2 && !walPresent;
+  using db = immutable
+    ? new Database(`${pathToFileURL(path).href}?immutable=1`, FLAGS | constants.SQLITE_OPEN_URI)
+    : new Database(path, FLAGS);
+  db.run("PRAGMA trusted_schema=OFF");
+  db.run("PRAGMA busy_timeout=100");
+  return db.transaction(() => read(db))();
 };
 
 export const plainTableColumns = (db: Database, table: "Profiles" | "nssPublic" | "metaData") => {

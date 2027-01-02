@@ -41,7 +41,8 @@ export const makeNssWriter =
     withDatabaseView(files, (view) =>
       processRunner.run({
         cmd: binary,
-        args: [args[0], "-d", `sql:${view}`, ...args.slice(1)],
+        // Closing stdin alone doesn't prevent certutil from prompting on /dev/tty.
+        args: [args[0], "-d", `sql:${view}`, "-f", "/dev/null", ...args.slice(1)],
         // New NSS defaults to a record that older browsers cannot read.
         env: { NSS_TRUST_TYPE: "NSS" },
         stdin: "",

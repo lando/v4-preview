@@ -30,7 +30,7 @@ import { Effect } from "effect";
 import { mkcertCaRoot, protectedMkcertPaths } from "./caroot-location.ts";
 import { type HostEnv, locateBundles } from "./homebrew-trust.ts";
 import { SYSTEM_NSS_DATABASE, inventoryNssDatabases } from "./nss-databases.ts";
-import { inspectNssStore, usableNssLabel } from "./nss-store.ts";
+import { inspectNssStore, nssDisplayText, usableNssLabel } from "./nss-store.ts";
 import {
   LANDO_ANCHOR_NAME,
   LINUX_ANCHOR_STORES,
@@ -91,15 +91,20 @@ interface Host {
 const nssRemoval = async ({ platform, access }: Host, pem: string): Promise<ReadonlyArray<string>> =>
   (await inventoryNssDatabases(access.env, platform)).flatMap((database) => {
     const store = inspectNssStore(database, pem);
+    const displayDir = nssDisplayText(database.dir);
     switch (store.kind) {
       case "absent":
         return [];
       case "unreadable":
-        return [`Lando could not inspect ${database.dir}: ${store.reason}.`];
+        return [`Lando could not inspect ${displayDir}: ${nssDisplayText(store.reason)}.`];
       case "present": {
-        if (!usableNssLabel(store)) {
+        if (
+          !usableNssLabel(store) ||
+          displayDir !== database.dir ||
+          [store.files.cert9, store.files.key4].some((file) => nssDisplayText(file) !== file)
+        ) {
           return [
-            `Remove the local CA from ${database.dir} in your browser's certificate settings; Lando cannot safely name the entry in a command.`,
+            `Remove the local CA from ${displayDir} in your browser's certificate settings; Lando cannot safely name the entry in a command.`,
           ];
         }
         const nickname = quote(store.label);
