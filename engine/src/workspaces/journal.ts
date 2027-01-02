@@ -121,7 +121,11 @@ export const confirmStep = (
       const completed = input.completed;
       const result: TargetWorkspace =
         completed.step === "checkout"
-          ? { ...updated, checkout: completed.checkout }
+          ? {
+              ...updated,
+              checkout: completed.checkout,
+              ...(completed.projectAccess === undefined ? {} : { projectAccess: completed.projectAccess }),
+            }
           : completed.step === "activate"
             ? {
                 ...updated,

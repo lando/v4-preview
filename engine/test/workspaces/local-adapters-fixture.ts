@@ -215,6 +215,8 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
     id: ProviderId.make("test"),
     capabilities: {
       ...testProvider.capabilities,
+      agentSocket: { delivery: "bind-directory" },
+      composeKnobs: { supported: ["cap_add"] },
       composeServiceFields: { supported: ["labels", "configs"] },
     },
     apply: (plan: AppPlan, applyOptions: Parameters<typeof testProvider.apply>[1]) =>
@@ -312,6 +314,7 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
     HOME: home,
     XDG_CONFIG_HOME: xdg,
     GIT_CONFIG_NOSYSTEM: "1",
+    LANDO_SECRET_SHOP_KEY: "key",
     ...(process.env.SystemRoot === undefined ? {} : { SystemRoot: process.env.SystemRoot }),
   };
   const git = (cwd: string, ...args: readonly string[]) => {

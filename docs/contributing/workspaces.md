@@ -38,6 +38,16 @@ Actions marked `on: "target"` are for a person at the host: display them, never 
 
 A denied quote is `refused` with its denial code and no capacity figures; `budget-unknown` includes only known figures; `unreachable` means no answer.
 
+## Ask only about what the project hasn't approved
+
+A local workspace can use the host access that its project's configuration used when the workspace was created, such as an outside mount, a secret file, or the SSH agent, whenever that access is approved for the project. Lando applies this wherever it looks up a saved approval for the folder, so `lando start`, tooling, and one-off containers there get the same answer as `workspace:start`. An adapter has nothing to copy or confirm.
+
+- `HostApprovalRequiredError` lists only the items that still need an answer. Show those, and point a person at the host to `lando workspace:start <name>` in a terminal.
+- Host code, such as a TypeScript Landofile or a `:host` step, always needs the workspace's own approval. So does access that the workspace's Landofile adds or widens.
+- `trust: "inherited"` in a receipt means that the last activation used at least one of the project's approvals. Revoking in the project with `lando app:trust --revoke` ends that access at the next check.
+
+Nothing is saved for the workspace folder. The record of what the project used is part of the workspace's row in `target.json`, and the rule is in [`workspace-access.ts`](../../engine/src/project-approval/workspace-access.ts). Never decide from a file inside the workspace, because its containers can write there.
+
 ## Resume explicitly
 
 A `resume` action resends the frozen request under its stored scope; it does not let you edit the intent or choose another destination. On `workspace:status`, a request ID only selects which request to ask about and sends nothing.

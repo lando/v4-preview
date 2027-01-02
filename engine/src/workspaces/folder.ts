@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 /** The first eight characters of a workspace id after its `ws_` prefix. */
 export const id8 = (workspaceId: string) => workspaceId.replace(/^ws_/u, "").slice(0, 8).toLowerCase();
@@ -15,3 +15,9 @@ export const workspacesFolder = (repositoryRoot: string) => `${repositoryRoot}.w
 
 export const workspaceFolder = (repositoryRoot: string, name: string, workspaceId: string) =>
   join(workspacesFolder(repositoryRoot), isolationSlug(name, workspaceId));
+
+/**
+ * Whether `root`, a physical path, ends in a name that Lando gives a workspace's folder. Judge only that
+ * name, because `<project>.workspaces` may link to a folder elsewhere.
+ */
+export const hasWorkspaceFolderName = (root: string) => /-[0-9a-f]{8}$/u.test(basename(root));

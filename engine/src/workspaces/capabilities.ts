@@ -80,7 +80,10 @@ export type RemovalGuard =
   | { readonly _tag: "Absent" };
 export type CompletedStep =
   | { readonly step: "stop" | "destroy" | "prune" }
-  | { readonly step: "checkout"; readonly checkout: GitWorktreePin }
+  | ({ readonly step: "checkout"; readonly checkout: GitWorktreePin } & Pick<
+      TargetWorkspace,
+      "projectAccess"
+    >)
   | {
       readonly step: "activate";
       readonly activation: Activation & { readonly routes?: readonly string[] } & (

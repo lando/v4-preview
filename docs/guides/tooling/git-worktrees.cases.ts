@@ -44,6 +44,7 @@ import {
   workspaceFetchCommits,
   workspaceFetchShallow,
   workspaceList,
+  workspaceProjectAccess,
   workspaceReceipt,
   workspaceRefuse,
   workspaceRemoveRefusals,
@@ -718,6 +719,14 @@ export const cases: readonly GuideCase[] = [
     tags: ["workspace", "git", "landofile"],
     layer: "scenario",
     run: workspaceApprovalRequired,
+  },
+  {
+    id: "workspace-project-access",
+    reason:
+      "Without a terminal, a workspace uses the outside mount its project has approved, until the project's approval is revoked.",
+    tags: ["workspace", "git", "landofile"],
+    layer: "scenario",
+    run: workspaceProjectAccess,
   },
   {
     id: "workspace-create-trust-project",

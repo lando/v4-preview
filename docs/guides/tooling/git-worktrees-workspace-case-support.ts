@@ -180,6 +180,45 @@ events:
     expect(replay.stderr).not.toContain("app:trust");
   });
 
+export const workspaceProjectAccess: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const shared = join(context.testDir, "shared");
+    yield* Effect.promise(() => mkdir(shared));
+    const shop = yield* repository(context, "shop", {
+      landofile: `${unroutedWorkspaceApp}    mounts:
+      - type: bind
+        source: ${JSON.stringify(shared)}
+        target: /shared
+        readOnly: true
+`,
+    });
+    yield* succeed(context, shop, ["app:trust"]);
+    const created = yield* workspaceReceipt(context, shop, [
+      "workspace:create",
+      "spike",
+      ...smallWorkspaceClaim,
+    ]);
+    const folder = created.workspace?.directory;
+    if (folder === undefined) throw new Error("Workspace checkout was not published.");
+    expect(created.workspace).toMatchObject({ state: "running", trust: "inherited" });
+    yield* workspaceReceipt(context, shop, ["workspace:start", "spike"]);
+    yield* succeed(context, folder, ["start"]);
+    expect((yield* succeed(context, shop, ["app:trust", "list"])).result()).toEqual({
+      action: "list",
+      roots: [shop],
+    });
+
+    yield* succeed(context, shop, ["app:trust", "--revoke"]);
+    const mount = [expect.objectContaining({ kind: "bind-mount" })];
+    const { error } = yield* workspaceRefuse(context, shop, ["workspace:start", "spike"]);
+    expect(error).toMatchObject({ _tag: "HostApprovalRequiredError", items: mount });
+    expect(error.remediation).toBe("Run `lando workspace:start spike` in a terminal.");
+    expect((yield* workspaceRefuse(context, folder, ["restart"])).error).toMatchObject({
+      _tag: "HostApprovalRequiredError",
+      items: mount,
+    });
+  });
+
 export const workspaceStartApproval: GuideCase["run"] = (context) =>
   Effect.gen(function* () {
     const shop = yield* repository(context, "shop", { landofile: unroutedWorkspaceApp });

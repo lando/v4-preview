@@ -100,6 +100,15 @@ const TargetWorkspace = Schema.Struct({
   machine: WorkspaceIdentifier,
   repository: GitWorktreePin,
   checkout: Schema.optionalKey(GitWorktreePin),
+  /** The host access that the project had when `checkout` ran and that this workspace may use through it. */
+  projectAccess: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        scope: Schema.String,
+        digest: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)),
+      }),
+    ),
+  ),
   commit: WorkspaceCommit,
   sandbox: Schema.optionalKey(HostAliasName),
   claim: WorkspaceClaim,

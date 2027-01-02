@@ -14,6 +14,8 @@ const consistentWorkspace = (
   edges: WorkspaceEdges,
 ) => {
   if (!Schema.is(WorkspaceCpus)(item.claim.cpus)) return false;
+  if (item.projectAccess !== undefined && (item.checkout === undefined || item.scope.offer !== undefined))
+    return false;
   if (
     item.expiryStop !== undefined &&
     (item.state !== "running" ||

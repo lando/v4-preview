@@ -15,6 +15,7 @@ import {
   scratchSubject,
 } from "./scratch-approval.ts";
 import { type PendingApprovals, PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
+import { withoutProjectAccess } from "./workspace-access.ts";
 
 const readProjectIdentity = async (directory: string) => {
   const root = await realpath(directory);
@@ -263,7 +264,11 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
           }),
   );
   const store = yield* makeHostApprovalStore(stateStore).pipe(stored);
-  const missing = yield* store.missing(canonicalRoot, wanted).pipe(stored);
+  const unapprovedGrants = store.missing(canonicalRoot, wanted).pipe(
+    Effect.flatMap((some) => withoutProjectAccess(stateStore, canonicalRoot, some)),
+    stored,
+  );
+  const missing = yield* unapprovedGrants;
   const changed =
     missing.length === 0 ? new Set() : yield* store.changed(canonicalRoot, missing).pipe(stored);
   const itemsOf = (some: Grants) =>
@@ -349,7 +354,7 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
   }
   // Checked again while the store is locked: the question and the lock can both take any time.
   yield* store.approve(canonicalRoot, missing, verify, wanted).pipe(stored);
-  const removed = yield* store.missing(canonicalRoot, wanted).pipe(stored);
+  const removed = yield* unapprovedGrants;
   if (Arr.isReadonlyArrayNonEmpty(removed))
     return yield* new HostApprovalRequiredError({
       appRoot: canonicalRoot,

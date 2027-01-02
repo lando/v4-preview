@@ -43,6 +43,7 @@ import {
   declinedApprovalMessage,
   declinedApprovalRemediation,
 } from "../../project-approval/authorize.ts";
+import { planExposureGrants } from "../../project-approval/exposure.ts";
 import { makeHostApprovalStore } from "../../project-approval/store.ts";
 import { admitProjectTypeScript } from "../../project-approval/typescript.ts";
 import { prepareProvider } from "../../providers/prepared.ts";
@@ -242,6 +243,14 @@ const activationFailure = (
     : error;
 };
 
+/** What let the app that just started use the host. */
+const activatedTrust = Effect.fnUntraced(function* (root: AbsolutePath, plan: AppPlan) {
+  const store = yield* makeHostApprovalStore(yield* StateStore);
+  const grants = yield* planExposureGrants(plan).pipe(Effect.orElseSucceed(() => []));
+  if ((yield* store.missing(String(root), grants)).length > 0) return "inherited";
+  return (yield* store.listRoots).includes(String(root)) ? "workspace-approved" : "none-required";
+});
+
 export const activateEvidence = Effect.fnUntraced(
   function* ({ workspace }: StepCommand<"activate">) {
     const unknown = { outcome: "unknown" } as const;
@@ -312,9 +321,7 @@ export const performActivate = Effect.fnUntraced(function* <R>(
       launch,
       enforced ? { transformPlan: (plan) => applyWorkspaceResourceCeiling(plan, ceiling) } : undefined,
     );
-    const store = yield* makeHostApprovalStore(yield* StateStore);
-    const roots = yield* store.listRoots;
-    const trust = roots.includes(String(root)) ? ("workspace-approved" as const) : ("none-required" as const);
+    const trust = yield* activatedTrust(root, launch.target.plan);
     const services =
       launch.services ?? Object.values(launch.target.plan.services).map(({ name }) => String(name));
     return {
